@@ -103,7 +103,7 @@ neo-line 会为 Connect API 和 MCP tool 调用记录操作日志：
 - 运行日志：通过 `slog` 输出，包含来源、动作、资源类型、资源 ID、状态、耗时等字段。
 - 持久化日志：写入 MongoDB `audit_logs` collection。审计写入失败只记录错误日志，不阻塞原 API 或 MCP 操作。
 - Connect API：统一挂载在 `/api/grpc`，覆盖公开读接口与 Admin 写接口。已登录 Admin 请求会记录 `actor_id` 与 `actor_email`。审计拦截器位于鉴权拦截器外层，因此被鉴权拒绝（401/403）的请求同样会留下审计记录。
-- MCP：覆盖所有 MCP tools，记录 tool 名、token 前缀、token 来源、资源类型、资源 ID、成功/失败与耗时。`ssh_exec` 等带命令的工具会把命令内容（截断至 500 字符）记录到 `metadata.command`，SSH 工具的 `resource_type` 为 `ssh`。
+- MCP：覆盖所有 MCP tools，记录 tool 名、token 前缀、token 来源、资源类型、资源 ID（异步 SSH 任务工具优先记录 `job_id`）、成功/失败与耗时。`ssh_exec`、`ssh_exec_start` 等带命令的工具会把命令内容（截断至 500 字符）记录到 `metadata.command`，SSH 工具的 `resource_type` 为 `ssh`。
 - 敏感信息：不会记录 Authorization header、MCP token 明文、登录密码、MCP token 创建接口返回的一次性 secret、通知通道 secret 等完整请求/响应体。
 - 查询入口：Admin 可通过 Connect API `AuditLogService.ListAuditLogs` 或 Web 控制台「审计」页面查询日志，支持 `source`、`action`、`resource_type`、`resource_id`、`actor_email`、`token_prefix`、`success`、`start_time`、`end_time`、`page_size`、`page_token` 过滤与分页。
 
@@ -680,6 +680,7 @@ SSH MCP 工具（仅当配置了全局 `ssh.key_path` 时才注册）：
 
 - `ssh_exec`：在指定 server 上通过 SSH 执行 shell 命令，入参 `server_id`、`command`、可选 `timeout_seconds`（默认 30），返回 `stdout`、`stderr`、`exit_code`。命令的非零退出码通过 `exit_code` 返回，不视为错误；连接或握手失败才返回错误。
 - `ssh_test_connection`：对指定 server 建立 SSH 连接并执行一条 `echo` 命令，用于验证连通性与密钥认证。
+- `ssh_exec_start` / `ssh_job_get` / `ssh_job_cancel` / `ssh_job_list`：异步长命令工具，在后台执行耗时数分钟的命令并按游标增量拉取输出，详见下文「异步 SSH 长命令」。
 
 详见下文「SSH 远程执行」。
 
@@ -745,6 +746,81 @@ MCP 工具：
 
 - 当前为**无限制**版本：`SshService.Exec` / `ssh_exec` 可执行任意命令，没有命令白名单或只读限制。访问控制依赖 Admin Bearer token 或 MCP token 鉴权，生产环境务必谨慎分发相关凭证。
 - SSH API 调用和 MCP 工具调用都会写入 `audit_logs` 审计记录。
+
+### 异步 SSH 长命令
+
+**状态：** 已实现（仅 MCP 工具；不提供 Connect API 与 Web 界面）
+
+`ssh_exec` 在整个命令执行期间占用一次 MCP HTTP 请求：反向代理或客户端超时断连会取消请求上下文，随即中止远端命令；同时输出要等命令结束后一次性返回。对软件升级、镜像构建、全量备份、大日志分析等耗时命令，请改用异步工具。`ssh_exec` 与 `ssh_test_connection` 行为保持不变。
+
+工作方式（服务端后台执行 + Redis 共享状态）：
+
+- 收到 `ssh_exec_start` 的 neo-line 实例在后台 goroutine 中建立并持有真实 SSH 会话，把 `stdout` / `stderr` 实时分块写入 Redis；目标机无需安装 `tmux` / `screen`，也不落地临时文件。
+- 任务元数据、输出与取消信号都存放在 Redis（复用启动时已强依赖的 Redis 客户端，即 `redis.session_client_key` 对应的 `store.redis.<key>`），MongoDB 只保存 `Server` 配置与 `audit_logs`。因此多副本部署时，`ssh_job_get` / `ssh_job_cancel` 落到任意副本都能读取输出或取消任务。
+- 因为会话由启动它的实例持有，neo-line 重启不会让远端命令继续运行：优雅关闭时本实例未完成的任务会被中止并标记为 `lost`。
+
+MCP 工具（仅当配置了全局 `ssh.key_path` 时才注册；全部经过 MCP token 鉴权，并遵守 `ssh.enabled` 校验）：
+
+- `ssh_exec_start`：入参 `server_id`、`command`（非空白）、可选 `timeout_seconds`（`1`–`3600`，默认 `600`）、可选 `wait_seconds`（`0`–`25`，默认 `0`）。立即返回 `job_id`；`wait_seconds > 0` 时最多等待到任务结束，快命令可在一次调用内带回完整结果，慢命令返回 `running` 并附带已产生的首批输出。返回字段：`job_id`、`server_id`、`host`、`status`、`exit_code`、`error`、`stdout`、`stderr`、`next_cursor`、`has_more`、`truncated`、`started_at`、`finished_at`。
+- `ssh_job_get`：入参 `job_id`、可选 `cursor`（上次返回的 `next_cursor`，为空表示从头读取）、可选 `wait_seconds`（`0`–`25`，长轮询：没有新输出且任务仍在运行时阻塞，直到有新输出、任务结束或超时）、可选 `max_bytes`（默认 `65536`，上限 `262144`）。除上述字段外还返回 `command` 与 `heartbeat_at`。`has_more = true` 表示还有未读输出，请用 `next_cursor` 继续拉取。`stdout` 与 `stderr` 分别返回，同一次调用内保持各自的先后顺序。
+- `ssh_job_cancel`：入参 `job_id`，返回 `job_id`、`status`、`canceled`。通过 Redis Pub/Sub 通知持有会话的实例中止远端命令，并最多等待 `3s` 让状态收敛。幂等：任务已处于终态时直接返回该终态与 `canceled = false`。
+- `ssh_job_list`：入参可选 `server_id`、`status`、`limit`（默认 `20`，最大 `100`），按创建时间倒序返回任务摘要（不含输出正文）。
+
+任务状态：
+
+| 状态 | 含义 |
+| --- | --- |
+| `running` | 任务已创建并在执行 |
+| `succeeded` | 命令结束且 `exit_code == 0` |
+| `failed` | 命令 `exit_code != 0`，或 SSH 拨号 / 握手 / 会话建立失败（`error` 给出原因；此时 `exit_code` 不返回） |
+| `timed_out` | 达到 `timeout_seconds` 后被中止 |
+| `canceled` | 响应取消请求被中止 |
+| `lost` | 持有会话的实例关闭，或 `running` 任务超过 `20s` 没有心跳 |
+
+终态不可逆：重复取消或迟到的回调不会覆盖已写入的终态与退出码。
+
+默认运行参数：
+
+| 参数 | 默认值 |
+| --- | --- |
+| 任务超时 `timeout_seconds` | 默认 `600s`，范围 `1`–`3600s`，超出返回参数错误 |
+| 长轮询 `wait_seconds` | 默认 `0s`，范围 `0`–`25s` |
+| 心跳周期 / 失联阈值 | 每 `5s` 刷新 `heartbeat_at`；超过 `20s` 无心跳视为 `lost` |
+| 单 Server 最大并发任务 | `4`，超限拒绝启动；崩溃遗留的失联任务会在启动新任务前自动回收名额 |
+| 单任务输出上限 | `stdout` + `stderr` 合计 `4 MiB`，单个存储块 `16 KiB`；超限后丢弃后续输出并置 `truncated = true`，命令继续运行到结束 |
+| 单次读取上限 `max_bytes` | 默认 `64 KiB`，上限 `256 KiB`；实际返回最多可能多出一个 `16 KiB` 存储块 |
+| 结果保留 | 任务进入终态后元数据与输出保留 `24h`；运行期间的兜底 TTL 为 `timeout_seconds + 24h` |
+
+Redis 键（统一前缀 `neo-line:ssh-job:`）：
+
+| 键 | 结构 | 说明 |
+| --- | --- | --- |
+| `neo-line:ssh-job:<job_id>:meta` | Hash | `job_id`、`server_id`、`host`、`command`（展示用，截断至 2000 字符）、`status`、`exit_code`、`error`、`owner_instance`、`created_at`、`started_at`、`finished_at`、`heartbeat_at`、`timeout_seconds`、`stdout_bytes`、`stderr_bytes`、`truncated` |
+| `neo-line:ssh-job:<job_id>:out` | Stream | 每条记录含 `stream`（`stdout` / `stderr`）与 `data`；Stream ID 即 `cursor`。终态时会追加一条内部控制记录（`stream = ctl`）用于唤醒长轮询，不会返回给调用方 |
+| `neo-line:ssh-job:<job_id>:ctrl` | Pub/Sub | 任意实例发布 `cancel`，持有会话的实例订阅并中止命令；同时在元数据中记录取消请求，由心跳兜底 |
+| `neo-line:ssh-job:index` | Sorted Set | 全局任务索引，score 为创建时间戳，查询时惰性清理已过期成员 |
+| `neo-line:ssh-job:server:<server_id>:index` | Sorted Set | 按 Server 的任务索引 |
+| `neo-line:ssh-job:active:<server_id>` | Hash | 当前占用并发名额的 `job_id` |
+
+错误处理：
+
+- Redis 暂时不可用时异步任务工具快速返回 `ssh job store unavailable: ...`，不会静默降级或挂起。
+- 目标 Server 不存在、未开启 `ssh.enabled`、`job_id` 不存在、`cursor` 格式非法、参数越界都会返回明确的错误信息。
+
+审计：四个新工具的每次调用都写入 `audit_logs`，`resource_type` 为 `ssh`。`ssh_exec_start` 的 `resource_id` 为 `server_id` 并在 `metadata.command` 记录截断至 500 字符的命令；`ssh_job_get` 与 `ssh_job_cancel` 的 `resource_id` 为 `job_id`；`ssh_job_list` 在传入 `server_id` 时记录该值。
+
+使用示例（Agent 视角）：
+
+```text
+ssh_exec_start {server_id: "srv_1", command: "apt-get -y upgrade", wait_seconds: 20}
+  -> {job_id: "…", status: "running", stdout: "…", next_cursor: "1730-0"}
+ssh_job_get   {job_id: "…", cursor: "1730-0", wait_seconds: 25}
+  -> {status: "running", stdout: "<new output only>", next_cursor: "1731-0"}
+ssh_job_get   {job_id: "…", cursor: "1731-0", wait_seconds: 25}
+  -> {status: "succeeded", exit_code: 0, stdout: "…", has_more: false}
+```
+
+不在范围内：目标机 detached 进程（`nohup` / `tmux` / `systemd-run`，不支持重启后接管）、交互式终端（PTY / stdin）、Connect API 与 Web 界面、日志长期归档，以及按 MCP token 隔离任务可见性（沿用全局管理访问模型，责任通过 `audit_logs` 的 `token_prefix` 追溯）。
 
 MongoDB `servers` 文档中的 SSH 子文档示例：
 

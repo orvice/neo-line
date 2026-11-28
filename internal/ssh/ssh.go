@@ -213,3 +213,131 @@ func truncate(s string, max int) string {
 	}
 	return s
 }
+
+// Stream names reported to a [ChunkFunc].
+const (
+	StreamStdout = "stdout"
+	StreamStderr = "stderr"
+)
+
+// ChunkFunc receives a block of remote output as it is produced. The slice is
+// only valid for the duration of the call; implementations must copy it to
+// retain it. It may be called concurrently for stdout and stderr.
+type ChunkFunc func(stream string, data []byte)
+
+type chunkWriter struct {
+	stream string
+	fn     ChunkFunc
+}
+
+func (w chunkWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		w.fn(w.stream, p)
+	}
+	return len(p), nil
+}
+
+// ExecStream dials the target and runs command, pushing stdout and stderr to
+// onChunk as they are produced instead of buffering them. Unlike [Runner.Exec]
+// it applies no timeout of its own beyond a bounded dial: the caller owns the
+// lifetime through ctx. When ctx ends the remote command is signalled, the
+// session and TCP connection are closed, and ctx.Err() is returned.
+//
+// A non-zero exit code is returned as exitCode with a nil error; an error is
+// returned only for connection, protocol, or cancellation failures.
+func (r *Runner) ExecStream(ctx context.Context, target Target, command string, onChunk ChunkFunc) (int, error) {
+	if r == nil {
+		return 0, ErrDisabled
+	}
+	if target.Host == "" {
+		return 0, errors.New("ssh target host is empty")
+	}
+	if onChunk == nil {
+		onChunk = func(string, []byte) {}
+	}
+	user := target.User
+	if user == "" {
+		user = r.user
+	}
+	port := target.Port
+	if port == 0 {
+		port = r.port
+	}
+	const dialTimeout = 15 * time.Second
+
+	addr := net.JoinHostPort(target.Host, strconv.Itoa(port))
+	logger := slog.Default().With("component", "ssh", "addr", addr, "user", user)
+	start := time.Now()
+	logger.DebugContext(ctx, "ssh stream exec starting", "command", truncate(command, 500))
+
+	clientCfg := &ssh.ClientConfig{
+		User:            user,
+		Auth:            []ssh.AuthMethod{ssh.PublicKeys(r.signer)},
+		HostKeyCallback: r.hostKeyCb,
+		Timeout:         dialTimeout,
+	}
+
+	dialer := net.Dialer{Timeout: dialTimeout}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return 0, fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer conn.Close()
+	// Closing the connection unblocks the handshake and any later phase
+	// the moment ctx ends.
+	stopClose := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stopClose()
+
+	// Bound the handshake independently of ctx so a silent peer cannot hold
+	// the job in "running" forever when the caller's timeout is long.
+	_ = conn.SetDeadline(time.Now().Add(dialTimeout))
+	sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, clientCfg)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return 0, fmt.Errorf("ssh handshake %s: %w", addr, err)
+	}
+	_ = conn.SetDeadline(time.Time{})
+	client := ssh.NewClient(sshConn, chans, reqs)
+	defer client.Close()
+
+	session, err := client.NewSession()
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return 0, fmt.Errorf("ssh session: %w", err)
+	}
+	defer session.Close()
+
+	session.Stdout = chunkWriter{stream: StreamStdout, fn: onChunk}
+	session.Stderr = chunkWriter{stream: StreamStderr, fn: onChunk}
+
+	done := make(chan error, 1)
+	go func() { done <- session.Run(command) }()
+
+	var runErr error
+	select {
+	case <-ctx.Done():
+		_ = session.Signal(ssh.SIGKILL)
+		session.Close()
+		conn.Close()
+		<-done
+		logger.WarnContext(ctx, "ssh stream exec aborted", "error", ctx.Err().Error(), "elapsed", time.Since(start).String())
+		return 0, ctx.Err()
+	case runErr = <-done:
+	}
+
+	var exitErr *ssh.ExitError
+	if errors.As(runErr, &exitErr) {
+		return exitErr.ExitStatus(), nil
+	}
+	if runErr != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return 0, runErr
+	}
+	return 0, nil
+}

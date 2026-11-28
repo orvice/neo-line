@@ -11,6 +11,7 @@ import (
 
 	"butterfly.orx.me/core/app"
 	corelog "butterfly.orx.me/core/log"
+	bfredis "butterfly.orx.me/core/store/redis"
 	bfs3 "butterfly.orx.me/core/store/s3"
 	"github.com/gin-gonic/gin"
 	"github.com/orvice/neo-line/internal/alert"
@@ -21,6 +22,7 @@ import (
 	"github.com/orvice/neo-line/internal/mcpserver"
 	"github.com/orvice/neo-line/internal/scheduler"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
+	"github.com/orvice/neo-line/internal/sshjob"
 	"github.com/orvice/neo-line/internal/store"
 )
 
@@ -81,6 +83,7 @@ func main() {
 	var certRuntime *bootstrap.CertificateRuntime
 	var certRunnerCancel context.CancelFunc
 	var sshRunner *nlssh.Runner
+	var sshJobs *sshjob.Manager
 	var archiver archive.Archiver = archive.Noop{}
 	archiveEnabled := false
 	appCfg := &runtimeConfig{}
@@ -98,7 +101,7 @@ func main() {
 				c.JSON(http.StatusOK, gin.H{"message": "pong"})
 			})
 			connectapi.Register(r, mongoStore, certRuntime.Manager, sshRunner)
-			mcpserver.Register(r, mongoStore, sshRunner)
+			mcpserver.Register(r, mongoStore, sshRunner, sshJobs)
 		},
 		InitFunc: []func() error{
 			func() error {
@@ -155,6 +158,18 @@ func main() {
 				}
 				if sshRunner != nil {
 					log.Println("SSH remote execution enabled")
+					// Async SSH jobs keep their runtime state in the same
+					// Redis instance that already backs sessions.
+					redisKey := appCfg.Redis.SessionClientKey
+					if redisKey == "" {
+						redisKey = "session"
+					}
+					rdb := bfredis.GetClient(redisKey)
+					if rdb == nil {
+						return fmt.Errorf("init ssh jobs: redis client %q is not configured", redisKey)
+					}
+					sshJobs = sshjob.NewManager(sshjob.NewRedisStore(rdb, sshjob.RedisStoreOptions{}), sshRunner, sshjob.Config{})
+					log.Println("async SSH jobs enabled")
 				}
 				certRuntime = bootstrap.InitCertificates(mongoStore, corelog.FromContext(context.Background()))
 				return nil
@@ -178,6 +193,13 @@ func main() {
 		},
 		TeardownFunc: []func() error{
 			func() error {
+				// Abort this instance's async SSH jobs and mark them lost
+				// while Redis is still open.
+				if sshJobs != nil {
+					jobsCtx, jobsCancel := context.WithTimeout(context.Background(), 10*time.Second)
+					sshJobs.Shutdown(jobsCtx)
+					jobsCancel()
+				}
 				cancelSched()
 				if certRunnerCancel != nil {
 					certRunnerCancel()

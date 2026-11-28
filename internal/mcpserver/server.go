@@ -10,15 +10,18 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
+	"github.com/orvice/neo-line/internal/sshjob"
 	"github.com/orvice/neo-line/internal/statusview"
 	"github.com/orvice/neo-line/internal/store"
 )
 
 // NewServer builds an MCP server with read and write monitoring tools. When ssh
-// is non-nil, SSH command tools (ssh_exec, ssh_test_connection) are registered.
-func NewServer(st store.Store, ssh *nlssh.Runner) *mcp.Server {
+// is non-nil, SSH command tools (ssh_exec, ssh_test_connection) are registered;
+// when jobs is also non-nil, the asynchronous long-running command tools
+// (ssh_exec_start, ssh_job_get, ssh_job_cancel, ssh_job_list) are registered.
+func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "neo-line", Version: "v1.0.0"}, nil)
-	t := &tools{store: st, ssh: ssh}
+	t := &tools{store: st, ssh: ssh, jobs: jobs}
 
 	addAuditedTool(srv, &mcp.Tool{
 		Name:        "list_servers",
@@ -160,6 +163,31 @@ func NewServer(st store.Store, ssh *nlssh.Runner) *mcp.Server {
 			Name:        "ssh_test_connection",
 			Description: "Open an SSH connection to a server and run a trivial command to verify connectivity and authentication.",
 		}, st, t.sshTestConnection)
+
+		if jobs != nil {
+			addAuditedTool(srv, &mcp.Tool{
+				Name: "ssh_exec_start",
+				Description: "Start a long-running shell command on a server over SSH in the background and return a job_id immediately. " +
+					"Use this instead of ssh_exec for commands that may run for minutes. Optional wait_seconds (0-25) waits for fast commands to finish and returns their output in the same call. " +
+					"Poll with ssh_job_get; the server must have ssh.enabled set.",
+			}, st, t.sshExecStart)
+
+			addAuditedTool(srv, &mcp.Tool{
+				Name: "ssh_job_get",
+				Description: "Get the status, exit code and new stdout/stderr of a background SSH job. Pass the previous next_cursor to receive only new output; " +
+					"set wait_seconds (0-25) to long-poll for new output or completion. Statuses: running, succeeded, failed, timed_out, canceled, lost.",
+			}, st, t.sshJobGet)
+
+			addAuditedTool(srv, &mcp.Tool{
+				Name:        "ssh_job_cancel",
+				Description: "Cancel a running background SSH job and abort its remote command. Idempotent: cancelling a finished job returns its final status.",
+			}, st, t.sshJobCancel)
+
+			addAuditedTool(srv, &mcp.Tool{
+				Name:        "ssh_job_list",
+				Description: "List recent background SSH jobs, newest first, optionally filtered by server_id and status. Output bodies are not included; use ssh_job_get.",
+			}, st, t.sshJobList)
+		}
 	}
 
 	return srv
@@ -168,6 +196,7 @@ func NewServer(st store.Store, ssh *nlssh.Runner) *mcp.Server {
 type tools struct {
 	store store.Store
 	ssh   *nlssh.Runner
+	jobs  *sshjob.Manager
 }
 
 type emptyInput struct{}
