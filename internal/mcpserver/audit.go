@@ -126,7 +126,7 @@ func resourceID(input any) string {
 	if value.Kind() != reflect.Struct {
 		return ""
 	}
-	for _, name := range []string{"MonitorID", "ID", "GroupID", "NotifyGroupID", "ServerID"} {
+	for _, name := range []string{"JobID", "MonitorID", "ID", "GroupID", "NotifyGroupID", "ServerID"} {
 		field := value.FieldByName(name)
 		if field.IsValid() && field.Kind() == reflect.String && field.String() != "" {
 			return field.String()
