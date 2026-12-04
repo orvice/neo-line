@@ -7,7 +7,63 @@ import (
 
 	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
+
+// MonitorMeta is the minimal, non-sensitive identity of a monitor used for
+// observability labels: only IDs and configured display names. It must never
+// grow target URLs, hosts, headers or credentials.
+type MonitorMeta struct {
+	ServerID    string
+	ServerName  string
+	MonitorID   string
+	MonitorName string
+}
+
+// ListMonitorMeta returns the ID/display-name pair of every configured monitor
+// together with its owning server, regardless of enabled state, so metric
+// series that outlive a disable can still be resolved to names. Monitors whose
+// server no longer exists are skipped.
+func (s *MongoStore) ListMonitorMeta(ctx context.Context) ([]MonitorMeta, error) {
+	srvCursor, err := s.servers().Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"id": 1, "name": 1}))
+	if err != nil {
+		return nil, err
+	}
+	defer srvCursor.Close(ctx)
+	serverNames := make(map[string]string)
+	for srvCursor.Next(ctx) {
+		var server Server
+		if err := srvCursor.Decode(&server); err != nil {
+			return nil, err
+		}
+		serverNames[server.ID] = server.Name
+	}
+	if err := srvCursor.Err(); err != nil {
+		return nil, err
+	}
+
+	monCursor, err := s.monitors().Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"id": 1, "server_id": 1, "name": 1}))
+	if err != nil {
+		return nil, err
+	}
+	defer monCursor.Close(ctx)
+	var out []MonitorMeta
+	for monCursor.Next(ctx) {
+		var m Monitor
+		if err := monCursor.Decode(&m); err != nil {
+			return nil, err
+		}
+		name, ok := serverNames[m.ServerID]
+		if !ok {
+			continue
+		}
+		out = append(out, MonitorMeta{ServerID: m.ServerID, ServerName: name, MonitorID: m.ID, MonitorName: m.Name})
+	}
+	if err := monCursor.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
 
 // ListEnabledMonitors returns every enabled monitor that belongs to an enabled
 // server. Empty monitor hosts inherit the owning server host for runtime probes.

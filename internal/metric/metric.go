@@ -4,6 +4,9 @@
 package metric
 
 import (
+	"strings"
+	"sync"
+
 	"butterfly.orx.me/core/observe/otel"
 	"github.com/orvice/neo-line/internal/store"
 	"github.com/prometheus/client_golang/prometheus"
@@ -131,6 +134,7 @@ var (
 
 func init() {
 	otel.PrometheusRegistry().MustRegister(
+		MonitorInfo,
 		ProbesTotal,
 		ProbeDuration,
 		ProbeErrorsTotal,
@@ -175,4 +179,83 @@ func StatusCode(status string) float64 {
 	default:
 		return 0
 	}
+}
+
+// MonitorInfoEntry is one row of monitor display metadata.
+type MonitorInfoEntry struct {
+	ServerID    string
+	ServerName  string
+	MonitorID   string
+	MonitorName string
+}
+
+// monitorInfoCollector exports neoline_monitor_info from a snapshot that is
+// replaced wholesale on every refresh. Replacing (rather than incrementally
+// setting a GaugeVec) guarantees that renamed or deleted monitors disappear in
+// one step and that a scrape never observes a half-built set.
+type monitorInfoCollector struct {
+	desc *prometheus.Desc
+
+	mu      sync.RWMutex
+	entries []MonitorInfoEntry
+}
+
+// MonitorInfo exposes neoline_monitor_info{server_id,monitor_id,server_name,
+// monitor_name} = 1. Names live only in this metadata series so that the
+// labels of the health, certificate and probe metrics stay unchanged. Join it
+// on (server_id, monitor_id); see docs/features.md for PromQL examples.
+var MonitorInfo = newMonitorInfoCollector()
+
+func newMonitorInfoCollector() *monitorInfoCollector {
+	return &monitorInfoCollector{
+		desc: prometheus.NewDesc(
+			"neoline_monitor_info",
+			"Display names of monitors and their servers (value is always 1). Join on server_id and monitor_id.",
+			[]string{"server_id", "monitor_id", "server_name", "monitor_name"},
+			nil,
+		),
+	}
+}
+
+// Describe implements prometheus.Collector.
+func (c *monitorInfoCollector) Describe(ch chan<- *prometheus.Desc) { ch <- c.desc }
+
+// Collect implements prometheus.Collector.
+func (c *monitorInfoCollector) Collect(ch chan<- prometheus.Metric) {
+	c.mu.RLock()
+	entries := c.entries
+	c.mu.RUnlock()
+	for _, e := range entries {
+		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.GaugeValue, 1,
+			e.ServerID, e.MonitorID, e.ServerName, e.MonitorName)
+	}
+}
+
+// Replace swaps the exported snapshot. Entries are de-duplicated on
+// (server_id, monitor_id), first occurrence wins, so a single scrape target
+// never exposes two metadata rows for the same pair. Entries with an empty ID
+// are dropped and label values are made valid UTF-8.
+func (c *monitorInfoCollector) Replace(entries []MonitorInfoEntry) {
+	type key struct{ server, monitor string }
+	seen := make(map[key]struct{}, len(entries))
+	clean := make([]MonitorInfoEntry, 0, len(entries))
+	for _, e := range entries {
+		if e.ServerID == "" || e.MonitorID == "" {
+			continue
+		}
+		k := key{e.ServerID, e.MonitorID}
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		clean = append(clean, MonitorInfoEntry{
+			ServerID:    strings.ToValidUTF8(e.ServerID, "\uFFFD"),
+			MonitorID:   strings.ToValidUTF8(e.MonitorID, "\uFFFD"),
+			ServerName:  strings.ToValidUTF8(e.ServerName, "\uFFFD"),
+			MonitorName: strings.ToValidUTF8(e.MonitorName, "\uFFFD"),
+		})
+	}
+	c.mu.Lock()
+	c.entries = clean
+	c.mu.Unlock()
 }

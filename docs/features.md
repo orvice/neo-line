@@ -408,6 +408,7 @@ neo-line 在 Butterfly 框架自动暴露的 Prometheus registry 上注册自身
 - `neoline_monitor_status_changes_total{kind,previous_status,status}`：monitor 状态切换计数。
 - `neoline_monitor_status{monitor_id,server_id,kind}`：每个 monitor 的当前健康状态（数值编码：`0=Unknown`、`1=Healthy`、`2=Warning`、`3=Critical`、`4=Down`）。
 - `neoline_certificate_days_remaining{monitor_id,server_id}`：观测到 TLS 证书时，距离过期的剩余天数。
+- `neoline_monitor_info{server_id,monitor_id,server_name,monitor_name}`：monitor 与所属 server 的显示名称元数据，样本值恒为 `1`（详见下文「名称元数据指标」）。
 - `neoline_enabled_monitors`：当前已启用的 monitor 数量。
 - `neoline_scheduler_reconcile_total`：调度器 reconcile tick 总数。
 - `neoline_managed_cert_validity{validity}`：ManagedCertificate 按 active validity 状态的数量（Missing / Valid / RenewalDue / Expired / Revoked）。
@@ -419,6 +420,78 @@ neo-line 在 Butterfly 框架自动暴露的 Prometheus registry 上注册自身
 证书指标 **不使用** certificate ID 作为 label，避免高基数。Monitor 探测指标 `neoline_certificate_days_remaining` 仍按 monitor/server 标注，与 ManagedCertificate 生命周期独立。
 
 指标定义集中在 `internal/metric`，由该包 `init()` 注册到 `otel.PrometheusRegistry()`。
+
+### 名称元数据指标 `neoline_monitor_info`
+
+**状态：** 已实现
+
+Grafana 的 Monitor 健康状态、证书剩余天数表格与筛选器原本只能显示 ID。`neoline_monitor_info` 把 server / monitor 的显示名称放到独立的元数据指标里，现有 `neoline_monitor_status`、`neoline_certificate_days_remaining` 以及其他探测指标的标签和值**保持不变**，不会因此产生新的时间序列。
+
+- 标签：`server_id`、`monitor_id`、`server_name`、`monitor_name`；样本值恒为 `1`。
+- 数据来源：MongoDB 中 `servers.name` 与 `monitors.name`。调度器每个 reconcile tick（5s）整体重建一次快照，并覆盖已禁用的 server / monitor，使仍保留历史序列的 monitor 也能解析出名称。
+- 一对 `(server_id, monitor_id)` 在单个抓取目标上最多只有一条元数据。server / monitor 改名后旧名称组合在下一个 tick 即从导出中消失；删除后整条序列消失；同名资源仍按 ID 区分。没有对应 server 的孤儿 monitor 不导出。
+- 读取 MongoDB 失败时沿用上一次快照，不会让仪表盘名称瞬间清空。
+- 仅暴露 ID 与配置的显示名称，不包含目标 URL、host、地址、请求头或凭据。指标仍只在内部 Prometheus 端点（默认 `:2223/metrics`）暴露，公开状态页的数据与可见性语义不受影响。
+- 值为 `1` 的元数据指标在新实例滚动上线后约 5s（首个 reconcile tick）内可能缺失，Grafana 查询应按下面的方式回退到 ID 显示。
+
+#### PromQL 示例
+
+按 `server_id, monitor_id` 关联健康状态并带上名称（`* on(...) group_left(...)` 保持原值，因为元数据值为 1）：
+
+```promql
+neoline_monitor_status
+  * on (server_id, monitor_id) group_left (server_name, monitor_name)
+    neoline_monitor_info
+```
+
+证书剩余天数同理：
+
+```promql
+neoline_certificate_days_remaining
+  * on (server_id, monitor_id) group_left (server_name, monitor_name)
+    neoline_monitor_info
+```
+
+元数据缺失（滚动部署、抓取间隙）时回退到 ID 显示：已关联的序列与「没有元数据」的序列合并，后者把 ID 复制到名称标签：
+
+```promql
+(
+  neoline_monitor_status
+    * on (server_id, monitor_id) group_left (server_name, monitor_name)
+      neoline_monitor_info
+)
+or
+label_replace(
+  label_replace(
+    neoline_monitor_status unless on (server_id, monitor_id) neoline_monitor_info,
+    "server_name", "$1", "server_id", "(.*)"
+  ),
+  "monitor_name", "$1", "monitor_id", "(.*)"
+)
+```
+
+如果同一个 neo-line 被多个实例（多副本）抓取，请在 `on(...)` 里加上 `instance`（`on (instance, server_id, monitor_id)`），避免不同副本的元数据互相匹配。
+
+#### Grafana 接入示例
+
+- 表格 / 状态面板：使用上面的「回退到 ID」查询，Format 选 `Table`；用 `Organize fields` / `Hide` 隐藏 `server_id`、`monitor_id`，展示 `server_name`、`monitor_name`、`Value`（用 Value mappings 把 `0..4` 映射为 `Unknown/Healthy/Warning/Critical/Down`）。
+- 名称显示、ID 筛选的变量（Query 类型，Prometheus 数据源，Query type 选 `Query result`）：
+
+  ```
+  # $monitor：下拉显示 monitor 名称，变量值为 monitor_id
+  query_result(neoline_monitor_info)
+  Regex: /.*monitor_id="(?<value>[^"]+)".*monitor_name="(?<text>[^"]+)".*/
+  ```
+
+  Prometheus 序列文本中标签按字母序排列（`monitor_id`、`monitor_name`、`server_id`、`server_name`），所以 Regex 里 `monitor_id` 在前。需要按 server 筛选时，同理把 `server_id` / `server_name` 映射为 `$server`。面板查询按 ID 过滤，因此同名 monitor 不会混淆；变量缺失元数据时仍可通过 `label_values(neoline_monitor_status, monitor_id)` 回退到 ID 列表：
+
+  ```promql
+  neoline_monitor_status{server_id=~"$server", monitor_id=~"$monitor"}
+    * on (server_id, monitor_id) group_left (server_name, monitor_name)
+      neoline_monitor_info
+  ```
+
+- 实际线上 Dashboard（`neoline-monitoring`）的接入在该指标上线并确认 Prometheus 已抓到后再进行。
 
 ## 可用率与心跳
 
