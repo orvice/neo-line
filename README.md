@@ -27,7 +27,7 @@ MongoDB 是监控业务配置和运行状态的主要数据源；Redis 用于登
 
 ## 运行要求
 
-- Go `1.26.2`
+- Go `1.27.4`
 - MongoDB
 - Redis
 - Node.js + pnpm（前端开发需要，当前前端声明 `pnpm@10.15.1`）
