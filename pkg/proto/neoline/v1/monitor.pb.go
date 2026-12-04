@@ -145,8 +145,11 @@ type Monitor struct {
 	Certificate         *CertificateInfo       `protobuf:"bytes,24,opt,name=certificate,proto3" json:"certificate,omitempty"`
 	CreatedAt           *timestamppb.Timestamp `protobuf:"bytes,25,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	UpdatedAt           *timestamppb.Timestamp `protobuf:"bytes,26,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// visibility defaults to public. It is also governed by the owning
+	// server: a login-required server hides every monitor from visitors.
+	Visibility    Visibility `protobuf:"varint,27,opt,name=visibility,proto3,enum=neoline.v1.Visibility" json:"visibility,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Monitor) Reset() {
@@ -359,6 +362,13 @@ func (x *Monitor) GetUpdatedAt() *timestamppb.Timestamp {
 		return x.UpdatedAt
 	}
 	return nil
+}
+
+func (x *Monitor) GetVisibility() Visibility {
+	if x != nil {
+		return x.Visibility
+	}
+	return Visibility_VISIBILITY_UNSPECIFIED
 }
 
 // CheckResult is the outcome of a single monitor execution.
@@ -1434,7 +1444,7 @@ var File_neoline_v1_monitor_proto protoreflect.FileDescriptor
 const file_neoline_v1_monitor_proto_rawDesc = "" +
 	"\n" +
 	"\x18neoline/v1/monitor.proto\x12\n" +
-	"neoline.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa0\x02\n" +
+	"neoline.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1bneoline/v1/visibility.proto\"\xa0\x02\n" +
 	"\x0fCertificateInfo\x12\x18\n" +
 	"\asubject\x18\x01 \x01(\tR\asubject\x12\x16\n" +
 	"\x06issuer\x18\x02 \x01(\tR\x06issuer\x12\x1b\n" +
@@ -1443,7 +1453,7 @@ const file_neoline_v1_monitor_proto_rawDesc = "" +
 	"\n" +
 	"not_before\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tnotBefore\x127\n" +
 	"\tnot_after\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfter\x12%\n" +
-	"\x0edays_remaining\x18\a \x01(\x05R\rdaysRemaining\"\xf3\a\n" +
+	"\x0edays_remaining\x18\a \x01(\x05R\rdaysRemaining\"\xab\b\n" +
 	"\aMonitor\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x1b\n" +
@@ -1474,7 +1484,10 @@ const file_neoline_v1_monitor_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x19 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\x1a \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x1a:\n" +
+	"updated_at\x18\x1a \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x126\n" +
+	"\n" +
+	"visibility\x18\x1b \x01(\x0e2\x16.neoline.v1.VisibilityR\n" +
+	"visibility\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xee\x03\n" +
@@ -1615,6 +1628,7 @@ var file_neoline_v1_monitor_proto_goTypes = []any{
 	nil,                              // 20: neoline.v1.Monitor.HeadersEntry
 	nil,                              // 21: neoline.v1.MonitorUptime.WindowsEntry
 	(*timestamppb.Timestamp)(nil),    // 22: google.protobuf.Timestamp
+	(Visibility)(0),                  // 23: neoline.v1.Visibility
 }
 var file_neoline_v1_monitor_proto_depIdxs = []int32{
 	22, // 0: neoline.v1.CertificateInfo.not_before:type_name -> google.protobuf.Timestamp
@@ -1625,42 +1639,43 @@ var file_neoline_v1_monitor_proto_depIdxs = []int32{
 	0,  // 5: neoline.v1.Monitor.certificate:type_name -> neoline.v1.CertificateInfo
 	22, // 6: neoline.v1.Monitor.created_at:type_name -> google.protobuf.Timestamp
 	22, // 7: neoline.v1.Monitor.updated_at:type_name -> google.protobuf.Timestamp
-	22, // 8: neoline.v1.CheckResult.started_at:type_name -> google.protobuf.Timestamp
-	22, // 9: neoline.v1.CheckResult.ended_at:type_name -> google.protobuf.Timestamp
-	0,  // 10: neoline.v1.CheckResult.certificate:type_name -> neoline.v1.CertificateInfo
-	22, // 11: neoline.v1.Heartbeat.started_at:type_name -> google.protobuf.Timestamp
-	21, // 12: neoline.v1.MonitorUptime.windows:type_name -> neoline.v1.MonitorUptime.WindowsEntry
-	4,  // 13: neoline.v1.MonitorUptime.heartbeats:type_name -> neoline.v1.Heartbeat
-	1,  // 14: neoline.v1.ListMonitorsResponse.monitors:type_name -> neoline.v1.Monitor
-	1,  // 15: neoline.v1.CreateMonitorRequest.monitor:type_name -> neoline.v1.Monitor
-	1,  // 16: neoline.v1.CreateMonitorResponse.monitor:type_name -> neoline.v1.Monitor
-	1,  // 17: neoline.v1.GetMonitorResponse.monitor:type_name -> neoline.v1.Monitor
-	1,  // 18: neoline.v1.UpdateMonitorRequest.monitor:type_name -> neoline.v1.Monitor
-	1,  // 19: neoline.v1.UpdateMonitorResponse.monitor:type_name -> neoline.v1.Monitor
-	22, // 20: neoline.v1.ListCheckResultsRequest.start_time:type_name -> google.protobuf.Timestamp
-	22, // 21: neoline.v1.ListCheckResultsRequest.end_time:type_name -> google.protobuf.Timestamp
-	2,  // 22: neoline.v1.ListCheckResultsResponse.results:type_name -> neoline.v1.CheckResult
-	5,  // 23: neoline.v1.GetMonitorUptimeResponse.uptime:type_name -> neoline.v1.MonitorUptime
-	3,  // 24: neoline.v1.MonitorUptime.WindowsEntry.value:type_name -> neoline.v1.UptimeWindow
-	6,  // 25: neoline.v1.MonitorService.ListMonitors:input_type -> neoline.v1.ListMonitorsRequest
-	8,  // 26: neoline.v1.MonitorService.CreateMonitor:input_type -> neoline.v1.CreateMonitorRequest
-	10, // 27: neoline.v1.MonitorService.GetMonitor:input_type -> neoline.v1.GetMonitorRequest
-	12, // 28: neoline.v1.MonitorService.UpdateMonitor:input_type -> neoline.v1.UpdateMonitorRequest
-	14, // 29: neoline.v1.MonitorService.DeleteMonitor:input_type -> neoline.v1.DeleteMonitorRequest
-	16, // 30: neoline.v1.MonitorService.ListCheckResults:input_type -> neoline.v1.ListCheckResultsRequest
-	18, // 31: neoline.v1.MonitorService.GetMonitorUptime:input_type -> neoline.v1.GetMonitorUptimeRequest
-	7,  // 32: neoline.v1.MonitorService.ListMonitors:output_type -> neoline.v1.ListMonitorsResponse
-	9,  // 33: neoline.v1.MonitorService.CreateMonitor:output_type -> neoline.v1.CreateMonitorResponse
-	11, // 34: neoline.v1.MonitorService.GetMonitor:output_type -> neoline.v1.GetMonitorResponse
-	13, // 35: neoline.v1.MonitorService.UpdateMonitor:output_type -> neoline.v1.UpdateMonitorResponse
-	15, // 36: neoline.v1.MonitorService.DeleteMonitor:output_type -> neoline.v1.DeleteMonitorResponse
-	17, // 37: neoline.v1.MonitorService.ListCheckResults:output_type -> neoline.v1.ListCheckResultsResponse
-	19, // 38: neoline.v1.MonitorService.GetMonitorUptime:output_type -> neoline.v1.GetMonitorUptimeResponse
-	32, // [32:39] is the sub-list for method output_type
-	25, // [25:32] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	23, // 8: neoline.v1.Monitor.visibility:type_name -> neoline.v1.Visibility
+	22, // 9: neoline.v1.CheckResult.started_at:type_name -> google.protobuf.Timestamp
+	22, // 10: neoline.v1.CheckResult.ended_at:type_name -> google.protobuf.Timestamp
+	0,  // 11: neoline.v1.CheckResult.certificate:type_name -> neoline.v1.CertificateInfo
+	22, // 12: neoline.v1.Heartbeat.started_at:type_name -> google.protobuf.Timestamp
+	21, // 13: neoline.v1.MonitorUptime.windows:type_name -> neoline.v1.MonitorUptime.WindowsEntry
+	4,  // 14: neoline.v1.MonitorUptime.heartbeats:type_name -> neoline.v1.Heartbeat
+	1,  // 15: neoline.v1.ListMonitorsResponse.monitors:type_name -> neoline.v1.Monitor
+	1,  // 16: neoline.v1.CreateMonitorRequest.monitor:type_name -> neoline.v1.Monitor
+	1,  // 17: neoline.v1.CreateMonitorResponse.monitor:type_name -> neoline.v1.Monitor
+	1,  // 18: neoline.v1.GetMonitorResponse.monitor:type_name -> neoline.v1.Monitor
+	1,  // 19: neoline.v1.UpdateMonitorRequest.monitor:type_name -> neoline.v1.Monitor
+	1,  // 20: neoline.v1.UpdateMonitorResponse.monitor:type_name -> neoline.v1.Monitor
+	22, // 21: neoline.v1.ListCheckResultsRequest.start_time:type_name -> google.protobuf.Timestamp
+	22, // 22: neoline.v1.ListCheckResultsRequest.end_time:type_name -> google.protobuf.Timestamp
+	2,  // 23: neoline.v1.ListCheckResultsResponse.results:type_name -> neoline.v1.CheckResult
+	5,  // 24: neoline.v1.GetMonitorUptimeResponse.uptime:type_name -> neoline.v1.MonitorUptime
+	3,  // 25: neoline.v1.MonitorUptime.WindowsEntry.value:type_name -> neoline.v1.UptimeWindow
+	6,  // 26: neoline.v1.MonitorService.ListMonitors:input_type -> neoline.v1.ListMonitorsRequest
+	8,  // 27: neoline.v1.MonitorService.CreateMonitor:input_type -> neoline.v1.CreateMonitorRequest
+	10, // 28: neoline.v1.MonitorService.GetMonitor:input_type -> neoline.v1.GetMonitorRequest
+	12, // 29: neoline.v1.MonitorService.UpdateMonitor:input_type -> neoline.v1.UpdateMonitorRequest
+	14, // 30: neoline.v1.MonitorService.DeleteMonitor:input_type -> neoline.v1.DeleteMonitorRequest
+	16, // 31: neoline.v1.MonitorService.ListCheckResults:input_type -> neoline.v1.ListCheckResultsRequest
+	18, // 32: neoline.v1.MonitorService.GetMonitorUptime:input_type -> neoline.v1.GetMonitorUptimeRequest
+	7,  // 33: neoline.v1.MonitorService.ListMonitors:output_type -> neoline.v1.ListMonitorsResponse
+	9,  // 34: neoline.v1.MonitorService.CreateMonitor:output_type -> neoline.v1.CreateMonitorResponse
+	11, // 35: neoline.v1.MonitorService.GetMonitor:output_type -> neoline.v1.GetMonitorResponse
+	13, // 36: neoline.v1.MonitorService.UpdateMonitor:output_type -> neoline.v1.UpdateMonitorResponse
+	15, // 37: neoline.v1.MonitorService.DeleteMonitor:output_type -> neoline.v1.DeleteMonitorResponse
+	17, // 38: neoline.v1.MonitorService.ListCheckResults:output_type -> neoline.v1.ListCheckResultsResponse
+	19, // 39: neoline.v1.MonitorService.GetMonitorUptime:output_type -> neoline.v1.GetMonitorUptimeResponse
+	33, // [33:40] is the sub-list for method output_type
+	26, // [26:33] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_neoline_v1_monitor_proto_init() }
@@ -1668,6 +1683,7 @@ func file_neoline_v1_monitor_proto_init() {
 	if File_neoline_v1_monitor_proto != nil {
 		return
 	}
+	file_neoline_v1_visibility_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

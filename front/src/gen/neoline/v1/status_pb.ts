@@ -8,13 +8,15 @@ import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import type { MonitorUptime } from "./monitor_pb.js";
 import { file_neoline_v1_monitor } from "./monitor_pb.js";
+import type { Visibility } from "./visibility_pb.js";
+import { file_neoline_v1_visibility } from "./visibility_pb.js";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file neoline/v1/status.proto.
  */
 export const file_neoline_v1_status: GenFile = /*@__PURE__*/
-  fileDesc("ChduZW9saW5lL3YxL3N0YXR1cy5wcm90bxIKbmVvbGluZS52MSKKAQoRUHVibGljQ2VydGlmaWNhdGUSLgoKbm90X2JlZm9yZRgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJbm90X2FmdGVyGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIWCg5kYXlzX3JlbWFpbmluZxgDIAEoBSKzAgoNU3RhdHVzTW9uaXRvchIKCgJpZBgBIAEoCRIRCglzZXJ2ZXJfaWQYAiABKAkSDAoEbmFtZRgDIAEoCRIMCgRraW5kGAQgASgJEg4KBnN0YXR1cxgFIAEoCRIYChBpbnRlcnZhbF9zZWNvbmRzGAYgASgNEjEKDWxhc3RfY2hlY2tfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhQKDHdhcm5pbmdfZGF5cxgIIAEoDRIVCg1jcml0aWNhbF9kYXlzGAkgASgNEjIKC2NlcnRpZmljYXRlGAogASgLMh0ubmVvbGluZS52MS5QdWJsaWNDZXJ0aWZpY2F0ZRIpCgZ1cHRpbWUYCyABKAsyGS5uZW9saW5lLnYxLk1vbml0b3JVcHRpbWUieAoMU3RhdHVzU2VydmVyEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSDAoEdGFncxgEIAMoCRIrCghtb25pdG9ycxgFIAMoCzIZLm5lb2xpbmUudjEuU3RhdHVzTW9uaXRvciJ7CgtTdGF0dXNHcm91cBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhMKC2Rlc2NyaXB0aW9uGAMgASgJEhIKCnNvcnRfb3JkZXIYBCABKA0SKQoHc2VydmVycxgFIAMoCzIYLm5lb2xpbmUudjEuU3RhdHVzU2VydmVyIhoKGEdldFN0YXR1c092ZXJ2aWV3UmVxdWVzdCJEChlHZXRTdGF0dXNPdmVydmlld1Jlc3BvbnNlEicKBmdyb3VwcxgBIAMoCzIXLm5lb2xpbmUudjEuU3RhdHVzR3JvdXAycwoNU3RhdHVzU2VydmljZRJiChFHZXRTdGF0dXNPdmVydmlldxIkLm5lb2xpbmUudjEuR2V0U3RhdHVzT3ZlcnZpZXdSZXF1ZXN0GiUubmVvbGluZS52MS5HZXRTdGF0dXNPdmVydmlld1Jlc3BvbnNlIgBCO1o5Z2l0aHViLmNvbS9vcnZpY2UvbmVvLWxpbmUvcGtnL3Byb3RvL25lb2xpbmUvdjE7bmVvbGluZXYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_neoline_v1_monitor]);
+  fileDesc("ChduZW9saW5lL3YxL3N0YXR1cy5wcm90bxIKbmVvbGluZS52MSKKAQoRUHVibGljQ2VydGlmaWNhdGUSLgoKbm90X2JlZm9yZRgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJbm90X2FmdGVyGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIWCg5kYXlzX3JlbWFpbmluZxgDIAEoBSLfAgoNU3RhdHVzTW9uaXRvchIKCgJpZBgBIAEoCRIRCglzZXJ2ZXJfaWQYAiABKAkSDAoEbmFtZRgDIAEoCRIMCgRraW5kGAQgASgJEg4KBnN0YXR1cxgFIAEoCRIYChBpbnRlcnZhbF9zZWNvbmRzGAYgASgNEjEKDWxhc3RfY2hlY2tfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhQKDHdhcm5pbmdfZGF5cxgIIAEoDRIVCg1jcml0aWNhbF9kYXlzGAkgASgNEjIKC2NlcnRpZmljYXRlGAogASgLMh0ubmVvbGluZS52MS5QdWJsaWNDZXJ0aWZpY2F0ZRIpCgZ1cHRpbWUYCyABKAsyGS5uZW9saW5lLnYxLk1vbml0b3JVcHRpbWUSKgoKdmlzaWJpbGl0eRgMIAEoDjIWLm5lb2xpbmUudjEuVmlzaWJpbGl0eSKkAQoMU3RhdHVzU2VydmVyEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSDAoEdGFncxgEIAMoCRIrCghtb25pdG9ycxgFIAMoCzIZLm5lb2xpbmUudjEuU3RhdHVzTW9uaXRvchIqCgp2aXNpYmlsaXR5GAYgASgOMhYubmVvbGluZS52MS5WaXNpYmlsaXR5InsKC1N0YXR1c0dyb3VwEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkSEgoKc29ydF9vcmRlchgEIAEoDRIpCgdzZXJ2ZXJzGAUgAygLMhgubmVvbGluZS52MS5TdGF0dXNTZXJ2ZXIiGgoYR2V0U3RhdHVzT3ZlcnZpZXdSZXF1ZXN0IkQKGUdldFN0YXR1c092ZXJ2aWV3UmVzcG9uc2USJwoGZ3JvdXBzGAEgAygLMhcubmVvbGluZS52MS5TdGF0dXNHcm91cDJzCg1TdGF0dXNTZXJ2aWNlEmIKEUdldFN0YXR1c092ZXJ2aWV3EiQubmVvbGluZS52MS5HZXRTdGF0dXNPdmVydmlld1JlcXVlc3QaJS5uZW9saW5lLnYxLkdldFN0YXR1c092ZXJ2aWV3UmVzcG9uc2UiAEI7WjlnaXRodWIuY29tL29ydmljZS9uZW8tbGluZS9wa2cvcHJvdG8vbmVvbGluZS92MTtuZW9saW5ldjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_neoline_v1_monitor, file_neoline_v1_visibility]);
 
 /**
  * PublicCertificate carries only certificate validity timing, never the
@@ -106,6 +108,14 @@ export type StatusMonitor = Message<"neoline.v1.StatusMonitor"> & {
    * @generated from field: neoline.v1.MonitorUptime uptime = 11;
    */
   uptime?: MonitorUptime | undefined;
+
+  /**
+   * visibility is the effective visibility (login-required when either the
+   * monitor or its server is). Anonymous responses only contain public items.
+   *
+   * @generated from field: neoline.v1.Visibility visibility = 12;
+   */
+  visibility: Visibility;
 };
 
 /**
@@ -143,6 +153,11 @@ export type StatusServer = Message<"neoline.v1.StatusServer"> & {
    * @generated from field: repeated neoline.v1.StatusMonitor monitors = 5;
    */
   monitors: StatusMonitor[];
+
+  /**
+   * @generated from field: neoline.v1.Visibility visibility = 6;
+   */
+  visibility: Visibility;
 };
 
 /**
@@ -220,7 +235,9 @@ export const GetStatusOverviewResponseSchema: GenMessage<GetStatusOverviewRespon
   messageDesc(file_neoline_v1_status, 5);
 
 /**
- * StatusService exposes the anonymous, slim status-page overview.
+ * StatusService exposes the slim status-page overview. Anonymous callers see
+ * public items only; a valid session also sees login-required items. A
+ * presented but invalid or expired credential is rejected as unauthenticated.
  *
  * @generated from service neoline.v1.StatusService
  */

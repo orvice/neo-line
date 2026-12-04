@@ -89,16 +89,20 @@ type SSH struct {
 }
 
 type Server struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Host        string    `json:"host"`
-	Environment string    `json:"environment,omitempty"`
-	Region      string    `json:"region,omitempty"`
-	Tags        []string  `json:"tags,omitempty"`
-	SortOrder   uint32    `json:"sort_order"`
-	Enabled     bool      `json:"enabled"`
-	SSH         *SSH      `json:"ssh,omitempty"`
-	Monitors    []Monitor `json:"monitors,omitempty"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Host        string   `json:"host"`
+	Environment string   `json:"environment,omitempty"`
+	Region      string   `json:"region,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	SortOrder   uint32   `json:"sort_order"`
+	Enabled     bool     `json:"enabled"`
+	// Visibility is "public" or "login_required". Files written before the
+	// field existed omit it: new servers become public and existing ones keep
+	// their current setting.
+	Visibility string    `json:"visibility,omitempty"`
+	SSH        *SSH      `json:"ssh,omitempty"`
+	Monitors   []Monitor `json:"monitors,omitempty"`
 	// Accepted and ignored on import so an API response can be pasted into a
 	// file; never exported and never copied to the store.
 	HealthStatus       json.RawMessage `json:"health_status,omitempty"`
@@ -109,11 +113,14 @@ type Server struct {
 }
 
 type Monitor struct {
-	ID                  string            `json:"id"`
-	GroupIDs            []string          `json:"group_ids,omitempty"`
-	Name                string            `json:"name"`
-	Kind                string            `json:"kind"`
-	Enabled             bool              `json:"enabled"`
+	ID       string   `json:"id"`
+	GroupIDs []string `json:"group_ids,omitempty"`
+	Name     string   `json:"name"`
+	Kind     string   `json:"kind"`
+	Enabled  bool     `json:"enabled"`
+	// Visibility is "public" or "login_required"; omitted keeps the stored
+	// value on update and means public on create.
+	Visibility          string            `json:"visibility,omitempty"`
 	Host                string            `json:"host,omitempty"`
 	Port                uint32            `json:"port,omitempty"`
 	URL                 string            `json:"url,omitempty"`
@@ -219,6 +226,7 @@ func serverFromStore(s store.Server, monitors []store.Monitor) Server {
 	out := Server{
 		ID: s.ID, Name: s.Name, Host: s.Host, Environment: s.Environment, Region: s.Region,
 		Tags: s.Tags, SortOrder: s.SortOrder, Enabled: s.Enabled,
+		Visibility: store.NormalizeVisibility(s.Visibility),
 	}
 	if s.SSH != nil {
 		out.SSH = &SSH{Enabled: s.SSH.Enabled, Host: s.SSH.Host, Port: s.SSH.Port, User: s.SSH.User}
@@ -235,6 +243,7 @@ func (s Server) toStore() store.Server {
 	out := store.Server{
 		ID: s.ID, Name: s.Name, Host: s.Host, Environment: s.Environment, Region: s.Region,
 		Tags: s.Tags, SortOrder: s.SortOrder, Enabled: s.Enabled,
+		Visibility: s.Visibility,
 	}
 	if s.SSH != nil {
 		out.SSH = &store.ServerSSH{Enabled: s.SSH.Enabled, Host: s.SSH.Host, Port: s.SSH.Port, User: s.SSH.User}
@@ -245,7 +254,8 @@ func (s Server) toStore() store.Server {
 func monitorFromStore(m store.Monitor) Monitor {
 	return Monitor{
 		ID: m.ID, GroupIDs: m.GroupIDs, Name: m.Name, Kind: m.Kind, Enabled: m.Enabled,
-		Host: m.Host, Port: m.Port, URL: m.URL, Method: m.Method, Path: m.Path, Headers: m.Headers,
+		Visibility: store.NormalizeVisibility(m.Visibility),
+		Host:       m.Host, Port: m.Port, URL: m.URL, Method: m.Method, Path: m.Path, Headers: m.Headers,
 		ExpectedStatusCodes: m.ExpectedStatusCodes, TLSVerify: m.TLSVerify, SNIName: m.SNIName,
 		WarningDays: m.WarningDays, CriticalDays: m.CriticalDays,
 		IntervalSeconds: m.IntervalSeconds, TimeoutSeconds: m.TimeoutSeconds, Retries: m.Retries,
@@ -255,7 +265,8 @@ func monitorFromStore(m store.Monitor) Monitor {
 func (m Monitor) toStore(serverID string) store.Monitor {
 	return store.Monitor{
 		ID: m.ID, ServerID: serverID, GroupIDs: m.GroupIDs, Name: m.Name, Kind: m.Kind, Enabled: m.Enabled,
-		Host: m.Host, Port: m.Port, URL: m.URL, Method: m.Method, Path: m.Path, Headers: m.Headers,
+		Visibility: m.Visibility,
+		Host:       m.Host, Port: m.Port, URL: m.URL, Method: m.Method, Path: m.Path, Headers: m.Headers,
 		ExpectedStatusCodes: m.ExpectedStatusCodes, TLSVerify: m.TLSVerify, SNIName: m.SNIName,
 		WarningDays: m.WarningDays, CriticalDays: m.CriticalDays,
 		IntervalSeconds: m.IntervalSeconds, TimeoutSeconds: m.TimeoutSeconds, Retries: m.Retries,

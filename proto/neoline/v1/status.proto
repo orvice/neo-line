@@ -4,6 +4,7 @@ package neoline.v1;
 
 import "google/protobuf/timestamp.proto";
 import "neoline/v1/monitor.proto";
+import "neoline/v1/visibility.proto";
 
 option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
 
@@ -28,6 +29,9 @@ message StatusMonitor {
   uint32 critical_days = 9;
   PublicCertificate certificate = 10;
   MonitorUptime uptime = 11;
+  // visibility is the effective visibility (login-required when either the
+  // monitor or its server is). Anonymous responses only contain public items.
+  Visibility visibility = 12;
 }
 
 message StatusServer {
@@ -36,6 +40,7 @@ message StatusServer {
   string environment = 3;
   repeated string tags = 4;
   repeated StatusMonitor monitors = 5;
+  Visibility visibility = 6;
 }
 
 message StatusGroup {
@@ -52,7 +57,9 @@ message GetStatusOverviewResponse {
   repeated StatusGroup groups = 1;
 }
 
-// StatusService exposes the anonymous, slim status-page overview.
+// StatusService exposes the slim status-page overview. Anonymous callers see
+// public items only; a valid session also sees login-required items. A
+// presented but invalid or expired credential is rejected as unauthenticated.
 service StatusService {
   rpc GetStatusOverview(GetStatusOverviewRequest) returns (GetStatusOverviewResponse) {}
 }

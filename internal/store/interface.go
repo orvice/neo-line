@@ -122,6 +122,8 @@ type Store interface {
 
 	CacheGet(ctx context.Context, key string) ([]byte, bool, error)
 	CacheSet(ctx context.Context, key string, data []byte, ttl time.Duration) error
+	// CacheIncr atomically increments an integer counter, creating it at 1.
+	CacheIncr(ctx context.Context, key string) (int64, error)
 
 	ListMcpTokens(ctx context.Context) ([]McpToken, error)
 	CreateMcpToken(ctx context.Context, name string) (McpToken, string, error)

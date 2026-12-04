@@ -98,8 +98,11 @@ type StatusMonitor struct {
 	CriticalDays    uint32                 `protobuf:"varint,9,opt,name=critical_days,json=criticalDays,proto3" json:"critical_days,omitempty"`
 	Certificate     *PublicCertificate     `protobuf:"bytes,10,opt,name=certificate,proto3" json:"certificate,omitempty"`
 	Uptime          *MonitorUptime         `protobuf:"bytes,11,opt,name=uptime,proto3" json:"uptime,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// visibility is the effective visibility (login-required when either the
+	// monitor or its server is). Anonymous responses only contain public items.
+	Visibility    Visibility `protobuf:"varint,12,opt,name=visibility,proto3,enum=neoline.v1.Visibility" json:"visibility,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StatusMonitor) Reset() {
@@ -209,6 +212,13 @@ func (x *StatusMonitor) GetUptime() *MonitorUptime {
 	return nil
 }
 
+func (x *StatusMonitor) GetVisibility() Visibility {
+	if x != nil {
+		return x.Visibility
+	}
+	return Visibility_VISIBILITY_UNSPECIFIED
+}
+
 type StatusServer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -216,6 +226,7 @@ type StatusServer struct {
 	Environment   string                 `protobuf:"bytes,3,opt,name=environment,proto3" json:"environment,omitempty"`
 	Tags          []string               `protobuf:"bytes,4,rep,name=tags,proto3" json:"tags,omitempty"`
 	Monitors      []*StatusMonitor       `protobuf:"bytes,5,rep,name=monitors,proto3" json:"monitors,omitempty"`
+	Visibility    Visibility             `protobuf:"varint,6,opt,name=visibility,proto3,enum=neoline.v1.Visibility" json:"visibility,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -283,6 +294,13 @@ func (x *StatusServer) GetMonitors() []*StatusMonitor {
 		return x.Monitors
 	}
 	return nil
+}
+
+func (x *StatusServer) GetVisibility() Visibility {
+	if x != nil {
+		return x.Visibility
+	}
+	return Visibility_VISIBILITY_UNSPECIFIED
 }
 
 type StatusGroup struct {
@@ -446,12 +464,12 @@ var File_neoline_v1_status_proto protoreflect.FileDescriptor
 const file_neoline_v1_status_proto_rawDesc = "" +
 	"\n" +
 	"\x17neoline/v1/status.proto\x12\n" +
-	"neoline.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18neoline/v1/monitor.proto\"\xae\x01\n" +
+	"neoline.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18neoline/v1/monitor.proto\x1a\x1bneoline/v1/visibility.proto\"\xae\x01\n" +
 	"\x11PublicCertificate\x129\n" +
 	"\n" +
 	"not_before\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\tnotBefore\x127\n" +
 	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfter\x12%\n" +
-	"\x0edays_remaining\x18\x03 \x01(\x05R\rdaysRemaining\"\xa3\x03\n" +
+	"\x0edays_remaining\x18\x03 \x01(\x05R\rdaysRemaining\"\xdb\x03\n" +
 	"\rStatusMonitor\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x12\n" +
@@ -464,13 +482,19 @@ const file_neoline_v1_status_proto_rawDesc = "" +
 	"\rcritical_days\x18\t \x01(\rR\fcriticalDays\x12?\n" +
 	"\vcertificate\x18\n" +
 	" \x01(\v2\x1d.neoline.v1.PublicCertificateR\vcertificate\x121\n" +
-	"\x06uptime\x18\v \x01(\v2\x19.neoline.v1.MonitorUptimeR\x06uptime\"\x9f\x01\n" +
+	"\x06uptime\x18\v \x01(\v2\x19.neoline.v1.MonitorUptimeR\x06uptime\x126\n" +
+	"\n" +
+	"visibility\x18\f \x01(\x0e2\x16.neoline.v1.VisibilityR\n" +
+	"visibility\"\xd7\x01\n" +
 	"\fStatusServer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
 	"\venvironment\x18\x03 \x01(\tR\venvironment\x12\x12\n" +
 	"\x04tags\x18\x04 \x03(\tR\x04tags\x125\n" +
-	"\bmonitors\x18\x05 \x03(\v2\x19.neoline.v1.StatusMonitorR\bmonitors\"\xa6\x01\n" +
+	"\bmonitors\x18\x05 \x03(\v2\x19.neoline.v1.StatusMonitorR\bmonitors\x126\n" +
+	"\n" +
+	"visibility\x18\x06 \x01(\x0e2\x16.neoline.v1.VisibilityR\n" +
+	"visibility\"\xa6\x01\n" +
 	"\vStatusGroup\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -506,23 +530,26 @@ var file_neoline_v1_status_proto_goTypes = []any{
 	(*GetStatusOverviewResponse)(nil), // 5: neoline.v1.GetStatusOverviewResponse
 	(*timestamppb.Timestamp)(nil),     // 6: google.protobuf.Timestamp
 	(*MonitorUptime)(nil),             // 7: neoline.v1.MonitorUptime
+	(Visibility)(0),                   // 8: neoline.v1.Visibility
 }
 var file_neoline_v1_status_proto_depIdxs = []int32{
-	6, // 0: neoline.v1.PublicCertificate.not_before:type_name -> google.protobuf.Timestamp
-	6, // 1: neoline.v1.PublicCertificate.not_after:type_name -> google.protobuf.Timestamp
-	6, // 2: neoline.v1.StatusMonitor.last_check_at:type_name -> google.protobuf.Timestamp
-	0, // 3: neoline.v1.StatusMonitor.certificate:type_name -> neoline.v1.PublicCertificate
-	7, // 4: neoline.v1.StatusMonitor.uptime:type_name -> neoline.v1.MonitorUptime
-	1, // 5: neoline.v1.StatusServer.monitors:type_name -> neoline.v1.StatusMonitor
-	2, // 6: neoline.v1.StatusGroup.servers:type_name -> neoline.v1.StatusServer
-	3, // 7: neoline.v1.GetStatusOverviewResponse.groups:type_name -> neoline.v1.StatusGroup
-	4, // 8: neoline.v1.StatusService.GetStatusOverview:input_type -> neoline.v1.GetStatusOverviewRequest
-	5, // 9: neoline.v1.StatusService.GetStatusOverview:output_type -> neoline.v1.GetStatusOverviewResponse
-	9, // [9:10] is the sub-list for method output_type
-	8, // [8:9] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	6,  // 0: neoline.v1.PublicCertificate.not_before:type_name -> google.protobuf.Timestamp
+	6,  // 1: neoline.v1.PublicCertificate.not_after:type_name -> google.protobuf.Timestamp
+	6,  // 2: neoline.v1.StatusMonitor.last_check_at:type_name -> google.protobuf.Timestamp
+	0,  // 3: neoline.v1.StatusMonitor.certificate:type_name -> neoline.v1.PublicCertificate
+	7,  // 4: neoline.v1.StatusMonitor.uptime:type_name -> neoline.v1.MonitorUptime
+	8,  // 5: neoline.v1.StatusMonitor.visibility:type_name -> neoline.v1.Visibility
+	1,  // 6: neoline.v1.StatusServer.monitors:type_name -> neoline.v1.StatusMonitor
+	8,  // 7: neoline.v1.StatusServer.visibility:type_name -> neoline.v1.Visibility
+	2,  // 8: neoline.v1.StatusGroup.servers:type_name -> neoline.v1.StatusServer
+	3,  // 9: neoline.v1.GetStatusOverviewResponse.groups:type_name -> neoline.v1.StatusGroup
+	4,  // 10: neoline.v1.StatusService.GetStatusOverview:input_type -> neoline.v1.GetStatusOverviewRequest
+	5,  // 11: neoline.v1.StatusService.GetStatusOverview:output_type -> neoline.v1.GetStatusOverviewResponse
+	11, // [11:12] is the sub-list for method output_type
+	10, // [10:11] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_neoline_v1_status_proto_init() }
@@ -531,6 +558,7 @@ func file_neoline_v1_status_proto_init() {
 		return
 	}
 	file_neoline_v1_monitor_proto_init()
+	file_neoline_v1_visibility_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

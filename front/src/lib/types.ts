@@ -19,6 +19,11 @@ export interface LoginResponse {
   user: User
 }
 
+// Who may see a server or monitor on the status page. "login_required" items
+// are only returned to signed-in users; a login-required server hides all of
+// its monitors from visitors regardless of their own setting.
+export type Visibility = "public" | "login_required"
+
 export interface Server {
   id: string
   name: string
@@ -34,6 +39,7 @@ export interface Server {
   created_at: string
   updated_at: string
   ssh?: ServerSSH
+  visibility?: Visibility
 }
 
 export interface ServerSSH {
@@ -70,6 +76,7 @@ export interface Monitor {
   certificate?: CertificateInfo
   created_at: string
   updated_at: string
+  visibility?: Visibility
 }
 
 export interface CertificateInfo {
@@ -443,6 +450,8 @@ export interface StatusMonitor {
   critical_days?: number
   certificate?: StatusCertificate
   uptime: MonitorUptime
+  // Effective visibility: login_required when the monitor or its server is.
+  visibility: Visibility
 }
 
 export interface StatusServer {
@@ -451,6 +460,7 @@ export interface StatusServer {
   environment?: string
   tags?: string[]
   monitors: StatusMonitor[]
+  visibility: Visibility
 }
 
 export interface StatusGroup {

@@ -109,8 +109,11 @@ type Server struct {
 	Ssh                *ServerSSH             `protobuf:"bytes,12,opt,name=ssh,proto3" json:"ssh,omitempty"`
 	CreatedAt          *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	UpdatedAt          *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// visibility defaults to public. A server that is login-required hides all
+	// of its monitors from anonymous visitors, whatever their own visibility.
+	Visibility    Visibility `protobuf:"varint,15,opt,name=visibility,proto3,enum=neoline.v1.Visibility" json:"visibility,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Server) Reset() {
@@ -239,6 +242,13 @@ func (x *Server) GetUpdatedAt() *timestamppb.Timestamp {
 		return x.UpdatedAt
 	}
 	return nil
+}
+
+func (x *Server) GetVisibility() Visibility {
+	if x != nil {
+		return x.Visibility
+	}
+	return Visibility_VISIBILITY_UNSPECIFIED
 }
 
 // ServerEvent records a server health-status transition.
@@ -1120,12 +1130,12 @@ var File_neoline_v1_server_proto protoreflect.FileDescriptor
 const file_neoline_v1_server_proto_rawDesc = "" +
 	"\n" +
 	"\x17neoline/v1/server.proto\x12\n" +
-	"neoline.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"a\n" +
+	"neoline.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1bneoline/v1/visibility.proto\"a\n" +
 	"\tServerSSH\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x12\n" +
 	"\x04host\x18\x02 \x01(\tR\x04host\x12\x12\n" +
 	"\x04port\x18\x03 \x01(\rR\x04port\x12\x12\n" +
-	"\x04user\x18\x04 \x01(\tR\x04user\"\x9a\x04\n" +
+	"\x04user\x18\x04 \x01(\tR\x04user\"\xd2\x04\n" +
 	"\x06Server\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -1144,7 +1154,10 @@ const file_neoline_v1_server_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xdf\x01\n" +
+	"updated_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x126\n" +
+	"\n" +
+	"visibility\x18\x0f \x01(\x0e2\x16.neoline.v1.VisibilityR\n" +
+	"visibility\"\xdf\x01\n" +
 	"\vServerEvent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12'\n" +
@@ -1244,6 +1257,7 @@ var file_neoline_v1_server_proto_goTypes = []any{
 	(*ListServerEventsRequest)(nil),  // 16: neoline.v1.ListServerEventsRequest
 	(*ListServerEventsResponse)(nil), // 17: neoline.v1.ListServerEventsResponse
 	(*timestamppb.Timestamp)(nil),    // 18: google.protobuf.Timestamp
+	(Visibility)(0),                  // 19: neoline.v1.Visibility
 }
 var file_neoline_v1_server_proto_depIdxs = []int32{
 	18, // 0: neoline.v1.Server.last_status_change_at:type_name -> google.protobuf.Timestamp
@@ -1251,36 +1265,37 @@ var file_neoline_v1_server_proto_depIdxs = []int32{
 	0,  // 2: neoline.v1.Server.ssh:type_name -> neoline.v1.ServerSSH
 	18, // 3: neoline.v1.Server.created_at:type_name -> google.protobuf.Timestamp
 	18, // 4: neoline.v1.Server.updated_at:type_name -> google.protobuf.Timestamp
-	18, // 5: neoline.v1.ServerEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	18, // 6: neoline.v1.ServerHealth.last_status_change_at:type_name -> google.protobuf.Timestamp
-	18, // 7: neoline.v1.ServerHealth.last_check_at:type_name -> google.protobuf.Timestamp
-	1,  // 8: neoline.v1.ListServersResponse.servers:type_name -> neoline.v1.Server
-	1,  // 9: neoline.v1.CreateServerRequest.server:type_name -> neoline.v1.Server
-	1,  // 10: neoline.v1.CreateServerResponse.server:type_name -> neoline.v1.Server
-	1,  // 11: neoline.v1.GetServerResponse.server:type_name -> neoline.v1.Server
-	1,  // 12: neoline.v1.UpdateServerRequest.server:type_name -> neoline.v1.Server
-	1,  // 13: neoline.v1.UpdateServerResponse.server:type_name -> neoline.v1.Server
-	3,  // 14: neoline.v1.GetServerHealthResponse.health:type_name -> neoline.v1.ServerHealth
-	2,  // 15: neoline.v1.ListServerEventsResponse.events:type_name -> neoline.v1.ServerEvent
-	4,  // 16: neoline.v1.ServerService.ListServers:input_type -> neoline.v1.ListServersRequest
-	6,  // 17: neoline.v1.ServerService.CreateServer:input_type -> neoline.v1.CreateServerRequest
-	8,  // 18: neoline.v1.ServerService.GetServer:input_type -> neoline.v1.GetServerRequest
-	10, // 19: neoline.v1.ServerService.UpdateServer:input_type -> neoline.v1.UpdateServerRequest
-	12, // 20: neoline.v1.ServerService.DeleteServer:input_type -> neoline.v1.DeleteServerRequest
-	14, // 21: neoline.v1.ServerService.GetServerHealth:input_type -> neoline.v1.GetServerHealthRequest
-	16, // 22: neoline.v1.ServerService.ListServerEvents:input_type -> neoline.v1.ListServerEventsRequest
-	5,  // 23: neoline.v1.ServerService.ListServers:output_type -> neoline.v1.ListServersResponse
-	7,  // 24: neoline.v1.ServerService.CreateServer:output_type -> neoline.v1.CreateServerResponse
-	9,  // 25: neoline.v1.ServerService.GetServer:output_type -> neoline.v1.GetServerResponse
-	11, // 26: neoline.v1.ServerService.UpdateServer:output_type -> neoline.v1.UpdateServerResponse
-	13, // 27: neoline.v1.ServerService.DeleteServer:output_type -> neoline.v1.DeleteServerResponse
-	15, // 28: neoline.v1.ServerService.GetServerHealth:output_type -> neoline.v1.GetServerHealthResponse
-	17, // 29: neoline.v1.ServerService.ListServerEvents:output_type -> neoline.v1.ListServerEventsResponse
-	23, // [23:30] is the sub-list for method output_type
-	16, // [16:23] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	19, // 5: neoline.v1.Server.visibility:type_name -> neoline.v1.Visibility
+	18, // 6: neoline.v1.ServerEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	18, // 7: neoline.v1.ServerHealth.last_status_change_at:type_name -> google.protobuf.Timestamp
+	18, // 8: neoline.v1.ServerHealth.last_check_at:type_name -> google.protobuf.Timestamp
+	1,  // 9: neoline.v1.ListServersResponse.servers:type_name -> neoline.v1.Server
+	1,  // 10: neoline.v1.CreateServerRequest.server:type_name -> neoline.v1.Server
+	1,  // 11: neoline.v1.CreateServerResponse.server:type_name -> neoline.v1.Server
+	1,  // 12: neoline.v1.GetServerResponse.server:type_name -> neoline.v1.Server
+	1,  // 13: neoline.v1.UpdateServerRequest.server:type_name -> neoline.v1.Server
+	1,  // 14: neoline.v1.UpdateServerResponse.server:type_name -> neoline.v1.Server
+	3,  // 15: neoline.v1.GetServerHealthResponse.health:type_name -> neoline.v1.ServerHealth
+	2,  // 16: neoline.v1.ListServerEventsResponse.events:type_name -> neoline.v1.ServerEvent
+	4,  // 17: neoline.v1.ServerService.ListServers:input_type -> neoline.v1.ListServersRequest
+	6,  // 18: neoline.v1.ServerService.CreateServer:input_type -> neoline.v1.CreateServerRequest
+	8,  // 19: neoline.v1.ServerService.GetServer:input_type -> neoline.v1.GetServerRequest
+	10, // 20: neoline.v1.ServerService.UpdateServer:input_type -> neoline.v1.UpdateServerRequest
+	12, // 21: neoline.v1.ServerService.DeleteServer:input_type -> neoline.v1.DeleteServerRequest
+	14, // 22: neoline.v1.ServerService.GetServerHealth:input_type -> neoline.v1.GetServerHealthRequest
+	16, // 23: neoline.v1.ServerService.ListServerEvents:input_type -> neoline.v1.ListServerEventsRequest
+	5,  // 24: neoline.v1.ServerService.ListServers:output_type -> neoline.v1.ListServersResponse
+	7,  // 25: neoline.v1.ServerService.CreateServer:output_type -> neoline.v1.CreateServerResponse
+	9,  // 26: neoline.v1.ServerService.GetServer:output_type -> neoline.v1.GetServerResponse
+	11, // 27: neoline.v1.ServerService.UpdateServer:output_type -> neoline.v1.UpdateServerResponse
+	13, // 28: neoline.v1.ServerService.DeleteServer:output_type -> neoline.v1.DeleteServerResponse
+	15, // 29: neoline.v1.ServerService.GetServerHealth:output_type -> neoline.v1.GetServerHealthResponse
+	17, // 30: neoline.v1.ServerService.ListServerEvents:output_type -> neoline.v1.ListServerEventsResponse
+	24, // [24:31] is the sub-list for method output_type
+	17, // [17:24] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_neoline_v1_server_proto_init() }
@@ -1288,6 +1303,7 @@ func file_neoline_v1_server_proto_init() {
 	if File_neoline_v1_server_proto != nil {
 		return
 	}
+	file_neoline_v1_visibility_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

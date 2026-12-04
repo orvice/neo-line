@@ -3,11 +3,19 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 
 import { api, ApiError } from "@/lib/api"
-import type { Server } from "@/lib/types"
+import { visibilityLabels } from "@/lib/format"
+import type { Server, Visibility } from "@/lib/types"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import {
   Dialog,
   DialogContent,
@@ -31,6 +39,7 @@ interface FormState {
   tags: string
   sortOrder: string
   enabled: boolean
+  visibility: Visibility
   sshEnabled: boolean
   sshHost: string
   sshPort: string
@@ -47,6 +56,7 @@ function toFormState(server?: Server): FormState {
     sortOrder:
       server?.sort_order !== undefined ? String(server.sort_order) : "0",
     enabled: server?.enabled ?? true,
+    visibility: server?.visibility ?? "public",
     sshEnabled: server?.ssh?.enabled ?? false,
     sshHost: server?.ssh?.host ?? "",
     sshPort:
@@ -80,6 +90,7 @@ export function ServerForm({ open, onOpenChange, server }: ServerFormProps) {
           .filter(Boolean),
         sort_order: form.sortOrder ? Number(form.sortOrder) : 0,
         enabled: form.enabled,
+        visibility: form.visibility,
         ssh: {
           enabled: form.sshEnabled,
           host: form.sshHost.trim() || undefined,
@@ -104,7 +115,7 @@ export function ServerForm({ open, onOpenChange, server }: ServerFormProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{isEdit ? "编辑服务器" : "新增服务器"}</DialogTitle>
           <DialogDescription>
@@ -189,6 +200,28 @@ export function ServerForm({ open, onOpenChange, server }: ServerFormProps) {
               checked={form.enabled}
               onCheckedChange={(v) => setForm({ ...form, enabled: v })}
             />
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label>状态页可见性</Label>
+            <Select
+              value={form.visibility}
+              onValueChange={(v) =>
+                setForm({ ...form, visibility: v as Visibility })
+              }
+            >
+              <SelectTrigger className="w-full" aria-label="状态页可见性">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="public">{visibilityLabels.public}</SelectItem>
+                <SelectItem value="login_required">
+                  {visibilityLabels.login_required}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              仅登录可见的服务器会对游客隐藏其下全部监控项，即使监控项自身为公开。
+            </p>
           </div>
           <div className="flex flex-col gap-3 rounded-md border p-3">
             <div className="flex items-center justify-between">

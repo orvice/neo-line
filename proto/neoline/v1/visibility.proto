@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package neoline.v1;
+
+option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+
+// Visibility controls who can see a server or monitor on the status page.
+//
+// VISIBILITY_UNSPECIFIED is the zero value: on create it means public, on
+// update it means "keep the stored value", so clients that predate this field
+// neither expose nor hide anything by accident. Responses always carry a
+// concrete value.
+enum Visibility {
+  VISIBILITY_UNSPECIFIED = 0;
+  // Visible to everyone, including anonymous visitors.
+  VISIBILITY_PUBLIC = 1;
+  // Visible only to signed-in users (any role).
+  VISIBILITY_LOGIN_REQUIRED = 2;
+}

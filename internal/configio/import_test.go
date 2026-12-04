@@ -26,14 +26,14 @@ func sampleFile() File {
 		}},
 		Servers: []Server{
 			{
-				ID: "srv_1", Name: "web-1", Host: "10.0.0.1", Enabled: true, Tags: []string{"prod"},
+				ID: "srv_1", Name: "web-1", Host: "10.0.0.1", Enabled: true, Visibility: store.VisibilityPublic, Tags: []string{"prod"},
 				SSH: &SSH{Enabled: true, User: "ops"},
 				Monitors: []Monitor{
-					{ID: "mon_1", Name: "api", Kind: "url", Enabled: true, URL: "https://example.com/health", GroupIDs: []string{"grp_1"}, TLSVerify: true, IntervalSeconds: 60, TimeoutSeconds: 5, Retries: 3},
-					{ID: "mon_2", Name: "ssh", Kind: "tcp", Enabled: true, Port: 22, IntervalSeconds: 60, TimeoutSeconds: 5, Retries: 3},
+					{ID: "mon_1", Name: "api", Kind: "url", Enabled: true, Visibility: store.VisibilityPublic, URL: "https://example.com/health", GroupIDs: []string{"grp_1"}, TLSVerify: true, IntervalSeconds: 60, TimeoutSeconds: 5, Retries: 3},
+					{ID: "mon_2", Name: "ssh", Kind: "tcp", Enabled: true, Visibility: store.VisibilityLoginRequired, Port: 22, IntervalSeconds: 60, TimeoutSeconds: 5, Retries: 3},
 				},
 			},
-			{ID: "srv_2", Name: "web-2", Host: "10.0.0.2", Enabled: true},
+			{ID: "srv_2", Name: "web-2", Host: "10.0.0.2", Enabled: true, Visibility: store.VisibilityLoginRequired},
 		},
 	}
 }

@@ -19,6 +19,34 @@ type PublicCertificate struct {
 	DaysRemaining int32     `json:"days_remaining,omitempty"`
 }
 
+// Audience says who the overview is built for. It decides which restricted
+// (login-required) servers and monitors are included.
+type Audience int
+
+const (
+	// AudiencePublic is an anonymous visitor: only public servers and their
+	// public monitors are included.
+	AudiencePublic Audience = iota
+	// AudienceMember is any signed-in user: public and restricted items.
+	AudienceMember
+)
+
+// AudienceFor returns AudienceMember for an authenticated caller and
+// AudiencePublic otherwise.
+func AudienceFor(authenticated bool) Audience {
+	if authenticated {
+		return AudienceMember
+	}
+	return AudiencePublic
+}
+
+func (a Audience) String() string {
+	if a == AudienceMember {
+		return "member"
+	}
+	return "public"
+}
+
 type Monitor struct {
 	ID              string              `json:"id"`
 	ServerID        string              `json:"server_id"`
@@ -31,6 +59,9 @@ type Monitor struct {
 	CriticalDays    uint32              `json:"critical_days,omitempty"`
 	Certificate     *PublicCertificate  `json:"certificate,omitempty"`
 	Uptime          store.MonitorUptime `json:"uptime"`
+	// Visibility is the effective visibility: login_required when the monitor
+	// or its server is restricted.
+	Visibility string `json:"visibility"`
 }
 
 type Server struct {
@@ -39,6 +70,7 @@ type Server struct {
 	Environment string    `json:"environment,omitempty"`
 	Tags        []string  `json:"tags,omitempty"`
 	Monitors    []Monitor `json:"monitors"`
+	Visibility  string    `json:"visibility"`
 }
 
 type Group struct {
@@ -53,7 +85,10 @@ type Overview struct {
 	Groups []Group `json:"groups"`
 }
 
-func Build(ctx context.Context, st store.Store) (Overview, error) {
+// Build assembles the status overview for the given audience. Restricted items
+// are filtered out here, before any uptime or history is read, so an
+// anonymous overview never touches data it must not expose.
+func Build(ctx context.Context, st store.Store, audience Audience) (Overview, error) {
 	groups, _, err := st.ListMonitorGroups(ctx, PageLimit, "")
 	if err != nil {
 		return Overview{}, err
@@ -66,7 +101,7 @@ func Build(ctx context.Context, st store.Store) (Overview, error) {
 		if err != nil {
 			return Overview{}, err
 		}
-		servers, err := buildServers(ctx, st, monitors, serverCache)
+		servers, err := buildServers(ctx, st, monitors, serverCache, audience)
 		if err != nil {
 			return Overview{}, err
 		}
@@ -81,7 +116,7 @@ func Build(ctx context.Context, st store.Store) (Overview, error) {
 	return out, nil
 }
 
-func buildServers(ctx context.Context, st store.Store, monitors []store.Monitor, serverCache map[string]store.Server) ([]Server, error) {
+func buildServers(ctx context.Context, st store.Store, monitors []store.Monitor, serverCache map[string]store.Server, audience Audience) ([]Server, error) {
 	visible := make([]store.Monitor, 0, len(monitors))
 	for _, m := range monitors {
 		if !m.Enabled {
@@ -92,6 +127,11 @@ func buildServers(ctx context.Context, st store.Store, monitors []store.Monitor,
 			return nil, err
 		}
 		if !server.Enabled {
+			continue
+		}
+		// A restricted server hides all of its monitors from anonymous
+		// visitors, even monitors that are public themselves.
+		if audience == AudiencePublic && (server.IsRestricted() || m.IsRestricted()) {
 			continue
 		}
 		visible = append(visible, m)
@@ -120,6 +160,10 @@ func buildServers(ctx context.Context, st store.Store, monitors []store.Monitor,
 		if _, seen := byServer[m.ServerID]; !seen {
 			order = append(order, m.ServerID)
 		}
+		visibility := store.VisibilityPublic
+		if m.IsRestricted() || serverCache[m.ServerID].IsRestricted() {
+			visibility = store.VisibilityLoginRequired
+		}
 		byServer[m.ServerID] = append(byServer[m.ServerID], Monitor{
 			ID:              m.ID,
 			ServerID:        m.ServerID,
@@ -132,6 +176,7 @@ func buildServers(ctx context.Context, st store.Store, monitors []store.Monitor,
 			CriticalDays:    m.CriticalDays,
 			Certificate:     publicCert(m.Certificate),
 			Uptime:          uptimes[i],
+			Visibility:      visibility,
 		})
 	}
 
@@ -147,6 +192,7 @@ func buildServers(ctx context.Context, st store.Store, monitors []store.Monitor,
 			Environment: server.Environment,
 			Tags:        server.Tags,
 			Monitors:    byServer[serverID],
+			Visibility:  store.NormalizeVisibility(server.Visibility),
 		})
 	}
 	return servers, nil

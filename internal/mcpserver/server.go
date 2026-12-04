@@ -65,7 +65,7 @@ func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager) *mcp.Ser
 
 	addAuditedTool(srv, &mcp.Tool{
 		Name:        "get_status_overview",
-		Description: "Get the slim public status-page overview grouped by monitor group.",
+		Description: "Get the slim public status-page overview grouped by monitor group. Matches what an anonymous visitor sees: login-required servers and monitors are omitted.",
 	}, st, t.getStatusOverview)
 
 	addAuditedTool(srv, &mcp.Tool{
@@ -319,7 +319,7 @@ func (t *tools) getMonitorUptime(ctx context.Context, _ *mcp.CallToolRequest, in
 }
 
 func (t *tools) getStatusOverview(ctx context.Context, _ *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, statusview.Overview, error) {
-	overview, err := statusview.Build(ctx, t.store)
+	overview, err := statusview.Build(ctx, t.store, statusview.AudiencePublic)
 	if err != nil {
 		return nil, statusview.Overview{}, err
 	}

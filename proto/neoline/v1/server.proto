@@ -3,6 +3,7 @@ syntax = "proto3";
 package neoline.v1;
 
 import "google/protobuf/timestamp.proto";
+import "neoline/v1/visibility.proto";
 
 option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
 
@@ -31,6 +32,9 @@ message Server {
   ServerSSH ssh = 12;
   google.protobuf.Timestamp created_at = 13;
   google.protobuf.Timestamp updated_at = 14;
+  // visibility defaults to public. A server that is login-required hides all
+  // of its monitors from anonymous visitors, whatever their own visibility.
+  Visibility visibility = 15;
 }
 
 // ServerEvent records a server health-status transition.

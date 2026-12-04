@@ -1,9 +1,14 @@
-import type { CertificateInfo, HealthStatus } from "./types"
+import type { CertificateInfo, HealthStatus, Visibility } from "./types"
 
 const ZERO_TIME_PREFIX = "0001-01-01"
 
 export const DEFAULT_TLS_WARNING_DAYS = 21
 export const DEFAULT_TLS_CRITICAL_DAYS = 7
+
+export const visibilityLabels: Record<Visibility, string> = {
+  public: "公开",
+  login_required: "仅登录可见",
+}
 
 export function isZeroTime(value?: string): boolean {
   return !value || value.startsWith(ZERO_TIME_PREFIX)
