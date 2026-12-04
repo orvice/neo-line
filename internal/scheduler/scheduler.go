@@ -99,6 +99,7 @@ func (s *Scheduler) reconcile(ctx context.Context) {
 
 	metric.ReconcileTotal.Inc()
 	metric.EnabledMonitors.Set(float64(len(monitors)))
+	s.refreshMonitorInfo(ctx)
 
 	now := time.Now()
 	due := 0
@@ -187,4 +188,28 @@ func (s *Scheduler) recordMetrics(m store.Monitor, result store.CheckResult) {
 	if result.Certificate != nil {
 		metric.CertificateDaysRemaining.WithLabelValues(m.ID, m.ServerID).Set(float64(result.Certificate.DaysRemaining))
 	}
+}
+
+// refreshMonitorInfo republishes neoline_monitor_info from the current
+// configuration. On a read error the previous snapshot is kept so a transient
+// MongoDB failure does not blank every dashboard name.
+func (s *Scheduler) refreshMonitorInfo(ctx context.Context) {
+	metas, err := s.store.ListMonitorMeta(ctx)
+	if err != nil {
+		s.logger.Warn("failed to refresh monitor metadata metric", "error", err.Error())
+		return
+	}
+	entries := make([]metric.MonitorInfoEntry, 0, len(metas))
+	for _, m := range metas {
+		entries = append(entries, metric.MonitorInfoEntry{
+			ServerID:          m.ServerID,
+			ServerName:        m.ServerName,
+			ServerEnvironment: m.ServerEnvironment,
+			ServerRegion:      m.ServerRegion,
+			MonitorID:         m.MonitorID,
+			MonitorName:       m.MonitorName,
+			Kind:              m.Kind,
+		})
+	}
+	metric.MonitorInfo.Replace(entries)
 }
