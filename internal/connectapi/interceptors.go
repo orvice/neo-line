@@ -21,6 +21,15 @@ var publicProcedures = map[string]bool{
 	neolinev1connect.SettingsServiceGetSettingsProcedure:     true,
 }
 
+// optionalAuthProcedures are public procedures that serve richer content to a
+// caller who presents a valid session. A caller that sends no credentials gets
+// the anonymous view; one that sends credentials which do not resolve to a live
+// session is rejected rather than silently downgraded, so clients learn that
+// their session ended.
+var optionalAuthProcedures = map[string]bool{
+	neolinev1connect.StatusServiceGetStatusOverviewProcedure: true,
+}
+
 // adminProcedureExempt lists services whose procedures never require the admin
 // role even when their method names look mutating (login/logout manage the
 // caller's own session).
@@ -53,10 +62,14 @@ func (s *Service) authInterceptor() connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 			procedure := req.Spec().Procedure
+			authorization := req.Header().Get("Authorization")
 			if publicProcedures[procedure] {
-				return next(ctx, req)
+				if !optionalAuthProcedures[procedure] || strings.TrimSpace(authorization) == "" {
+					return next(ctx, req)
+				}
+				// Credentials were presented: they must be valid.
 			}
-			token := bearerToken(req.Header().Get("Authorization"))
+			token := bearerToken(authorization)
 			if token == "" {
 				return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing bearer token"))
 			}

@@ -31,6 +31,7 @@ import type {
   StatusServer,
   UptimeWindow,
 } from "@/lib/types"
+import { useAuth } from "@/lib/auth"
 import { useSettings } from "@/lib/settings"
 import {
   DEFAULT_TLS_CRITICAL_DAYS,
@@ -41,6 +42,7 @@ import {
   isTlsMonitorKind,
   monitorKindLabels,
   statusLabels,
+  visibilityLabels,
 } from "@/lib/format"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
@@ -199,12 +201,16 @@ function statusCountText(count: number): string {
 
 export function StatusPage() {
   const settings = useSettings()
+  const { user } = useAuth()
   const [searchTerm, setSearchTerm] = useState("")
   const [density, setDensity] = useDensity()
   const compact = density === "compact"
 
   const overviewQuery = useQuery({
-    queryKey: ["status-overview"],
+    // The server returns a different overview to visitors and signed-in users,
+    // so each view has its own cache entry; signing in or out switches key and
+    // never reuses the other view's data.
+    queryKey: ["status-overview", user ? `user:${user.id}` : "guest"],
     queryFn: () => api.getStatusOverview(),
     refetchInterval: 60_000,
   })
@@ -544,6 +550,9 @@ function ServerCard({
   const serverStatus = worst(server.monitors.map((m) => normalizeStatus(m.status)))
   const tone = STATUS_TONES[serverStatus]
   const serverName = server.name || server.id
+  // A restricted server restricts every monitor under it, so only the server
+  // carries the badge; monitors show it only when they are restricted alone.
+  const serverRestricted = server.visibility === "login_required"
   const env = server.environment || server.tags?.[0]
   const serverUptime = formatUptimeAverage(
     server.monitors.map((monitor) => uptimeValue(monitor.uptime))
@@ -594,6 +603,7 @@ function ServerCard({
                   {env}
                 </span>
               )}
+              {serverRestricted && <RestrictedBadge />}
             </div>
           </div>
         </div>
@@ -626,9 +636,17 @@ function ServerCard({
         )}
         {server.monitors.map((monitor) =>
           compact ? (
-            <CompactMonitorRow key={monitor.id} monitor={monitor} />
+            <CompactMonitorRow
+              key={monitor.id}
+              monitor={monitor}
+              showRestricted={!serverRestricted}
+            />
           ) : (
-            <MonitorPanel key={monitor.id} monitor={monitor} />
+            <MonitorPanel
+              key={monitor.id}
+              monitor={monitor}
+              showRestricted={!serverRestricted}
+            />
           )
         )}
       </div>
@@ -636,7 +654,25 @@ function ServerCard({
   )
 }
 
-function CompactMonitorRow({ monitor }: { monitor: StatusMonitor }) {
+function RestrictedBadge() {
+  return (
+    <span
+      className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+      title="该项目对游客不可见"
+    >
+      <LockKeyhole className="size-3 shrink-0" />
+      {visibilityLabels.login_required}
+    </span>
+  )
+}
+
+function CompactMonitorRow({
+  monitor,
+  showRestricted,
+}: {
+  monitor: StatusMonitor
+  showRestricted: boolean
+}) {
   const status = normalizeStatus(monitor.status)
   const tone = STATUS_TONES[status]
   const window24h = monitor.uptime?.windows?.["24h"]
@@ -658,8 +694,13 @@ function CompactMonitorRow({ monitor }: { monitor: StatusMonitor }) {
       <span className={cn("size-2 shrink-0 rounded-full", tone.dot)} />
       <Icon className={cn("size-4 shrink-0", tone.text)} />
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium text-foreground">
-          {monitor.name}
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-sm font-medium text-foreground">
+            {monitor.name}
+          </span>
+          {showRestricted && monitor.visibility === "login_required" && (
+            <RestrictedBadge />
+          )}
         </div>
         <div className="truncate font-mono text-xs text-muted-foreground">
           {kindLabel}
@@ -727,7 +768,13 @@ function ServerMiniStat({ label, value }: { label: string; value: string }) {
   )
 }
 
-function MonitorPanel({ monitor }: { monitor: StatusMonitor }) {
+function MonitorPanel({
+  monitor,
+  showRestricted,
+}: {
+  monitor: StatusMonitor
+  showRestricted: boolean
+}) {
   const status = normalizeStatus(monitor.status)
   const tone = STATUS_TONES[status]
   const window24h = monitor.uptime?.windows?.["24h"]
@@ -752,6 +799,9 @@ function MonitorPanel({ monitor }: { monitor: StatusMonitor }) {
             <span className="truncate text-sm font-medium text-foreground">
               {monitor.name}
             </span>
+            {showRestricted && monitor.visibility === "login_required" && (
+              <RestrictedBadge />
+            )}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span>{monitorKindLabels[monitor.kind] ?? monitor.kind}</span>

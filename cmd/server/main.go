@@ -100,8 +100,11 @@ func main() {
 			r.GET("/ping", func(c *gin.Context) {
 				c.JSON(http.StatusOK, gin.H{"message": "pong"})
 			})
-			connectapi.Register(r, mongoStore, certRuntime.Manager, sshRunner)
-			mcpserver.Register(r, mongoStore, sshRunner, sshJobs)
+			// Writes made through the API, config import and MCP must retire
+			// cached status overviews immediately (visibility can tighten).
+			apiStore := store.WithStatusViewInvalidation(mongoStore)
+			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner)
+			mcpserver.Register(r, apiStore, sshRunner, sshJobs)
 		},
 		InitFunc: []func() error{
 			func() error {

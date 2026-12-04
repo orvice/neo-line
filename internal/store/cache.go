@@ -30,3 +30,10 @@ func (s *MongoStore) CacheGet(ctx context.Context, key string) ([]byte, bool, er
 func (s *MongoStore) CacheSet(ctx context.Context, key string, data []byte, ttl time.Duration) error {
 	return s.sessionClient.Set(ctx, cacheKeyPrefix+key, data, ttl).Err()
 }
+
+// CacheIncr atomically increments the integer stored under key (creating it at
+// 1) and returns the new value. It backs cache version counters: bumping the
+// counter orphans every entry keyed by the previous version at once.
+func (s *MongoStore) CacheIncr(ctx context.Context, key string) (int64, error) {
+	return s.sessionClient.Incr(ctx, cacheKeyPrefix+key).Result()
+}

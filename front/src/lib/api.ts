@@ -8,6 +8,7 @@ import { timestampDate, timestampFromDate } from "@bufbuild/protobuf/wkt"
 import { AuthService } from "@/gen/neoline/v1/auth_pb"
 import { SettingsService, type Settings as PbSettings } from "@/gen/neoline/v1/settings_pb"
 import { StatusService } from "@/gen/neoline/v1/status_pb"
+import { Visibility as PbVisibility } from "@/gen/neoline/v1/visibility_pb"
 import { McpTokenService } from "@/gen/neoline/v1/mcp_token_pb"
 import { SshService } from "@/gen/neoline/v1/ssh_pb"
 import {
@@ -117,6 +118,7 @@ import type {
   StatusServer,
   UptimeWindow,
   User,
+  Visibility,
 } from "./types"
 
 const TOKEN_KEY = "neo-line.token"
@@ -184,6 +186,19 @@ function statusFromCode(code: Code): number {
   }
 }
 
+// Listeners are told when a stored session stops being accepted by the server
+// (expired, revoked, or logged out elsewhere), so the UI can drop the signed-in
+// state and any data that was only visible to it.
+type SessionExpiredListener = () => void
+const sessionExpiredListeners = new Set<SessionExpiredListener>()
+
+export function onSessionExpired(listener: SessionExpiredListener): () => void {
+  sessionExpiredListeners.add(listener)
+  return () => {
+    sessionExpiredListeners.delete(listener)
+  }
+}
+
 // call normalizes Connect errors into the ApiError shape the UI already handles,
 // including the 401 -> token reset behavior the REST client used to provide.
 async function call<T>(fn: () => Promise<T>): Promise<T> {
@@ -193,7 +208,9 @@ async function call<T>(fn: () => Promise<T>): Promise<T> {
     if (err instanceof ConnectError) {
       const status = statusFromCode(err.code)
       if (status === 401) {
+        const hadSession = getToken() !== null
         setToken(null)
+        if (hadSession) sessionExpiredListeners.forEach((listener) => listener())
         throw new ApiError(401, "登录已过期，请重新登录")
       }
       throw new ApiError(status, err.rawMessage || err.message)
@@ -218,6 +235,28 @@ function certFromProto(c?: PbCertificateInfo): CertificateInfo | undefined {
     not_before: iso(c.notBefore),
     not_after: iso(c.notAfter),
     days_remaining: c.daysRemaining,
+  }
+}
+
+// Responses always carry a concrete value. UNSPECIFIED only comes from servers
+// that predate the field, where everything was public; any other value this
+// client does not know fails closed to login_required.
+function visibilityFromProto(v: PbVisibility): Visibility {
+  return v === PbVisibility.PUBLIC || v === PbVisibility.UNSPECIFIED
+    ? "public"
+    : "login_required"
+}
+
+// An omitted visibility is sent as UNSPECIFIED, which the server treats as
+// "public" on create and "keep the stored value" on update.
+function visibilityToProto(v?: Visibility): PbVisibility {
+  switch (v) {
+    case "public":
+      return PbVisibility.PUBLIC
+    case "login_required":
+      return PbVisibility.LOGIN_REQUIRED
+    default:
+      return PbVisibility.UNSPECIFIED
   }
 }
 
@@ -247,6 +286,7 @@ function serverFromProto(s: PbServer): Server {
     created_at: iso(s.createdAt) ?? "",
     updated_at: iso(s.updatedAt) ?? "",
     ssh: sshFromProto(s.ssh),
+    visibility: visibilityFromProto(s.visibility),
   }
 }
 
@@ -278,6 +318,7 @@ function monitorFromProto(m: PbMonitor): Monitor {
     certificate: certFromProto(m.certificate),
     created_at: iso(m.createdAt) ?? "",
     updated_at: iso(m.updatedAt) ?? "",
+    visibility: visibilityFromProto(m.visibility),
   }
 }
 
@@ -774,6 +815,7 @@ function statusMonitorFromProto(m: PbStatusMonitor): StatusMonitor {
     critical_days: m.criticalDays || undefined,
     certificate: statusCertFromProto(m.certificate),
     uptime: uptimeFromProto(m.uptime),
+    visibility: visibilityFromProto(m.visibility),
   }
 }
 
@@ -784,6 +826,7 @@ function statusServerFromProto(s: PbStatusServer): StatusServer {
     environment: s.environment || undefined,
     tags: s.tags.length ? s.tags : undefined,
     monitors: s.monitors.map(statusMonitorFromProto),
+    visibility: visibilityFromProto(s.visibility),
   }
 }
 
@@ -809,6 +852,7 @@ function serverInit(b: Partial<Server>): MessageInitShape<ServerInitSchema> {
     sortOrder: b.sort_order ?? 0,
     enabled: b.enabled ?? false,
     healthStatus: b.health_status ?? "",
+    visibility: visibilityToProto(b.visibility),
     ssh: b.ssh
       ? {
           enabled: b.ssh.enabled,
@@ -840,6 +884,7 @@ function monitorInit(b: Partial<Monitor>): MessageInitShape<MonitorInitSchema> {
     intervalSeconds: b.interval_seconds ?? 0,
     timeoutSeconds: b.timeout_seconds ?? 0,
     retries: b.retries ?? 0,
+    visibility: visibilityToProto(b.visibility),
   }
 }
 
@@ -919,12 +964,23 @@ export const api = {
       await authClient.logout({})
     }),
 
-  // Public status overview (slim, unauthenticated)
-  getStatusOverview: () =>
-    call<StatusOverview>(async () => {
-      const res = await statusClient.getStatusOverview({})
-      return { groups: res.groups.map(statusGroupFromProto) }
-    }),
+  // Status overview. Anonymous visitors get public items only; with a valid
+  // session the server also returns login-required items. A stale token is
+  // rejected with 401 (and cleared by call), so retry once as a visitor rather
+  // than leave the public page broken.
+  getStatusOverview: async () => {
+    const fetchOverview = () =>
+      call<StatusOverview>(async () => {
+        const res = await statusClient.getStatusOverview({})
+        return { groups: res.groups.map(statusGroupFromProto) }
+      })
+    try {
+      return await fetchOverview()
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return fetchOverview()
+      throw err
+    }
+  },
 
   // Settings
   getSettings: () =>

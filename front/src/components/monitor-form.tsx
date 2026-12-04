@@ -7,8 +7,9 @@ import {
   DEFAULT_TLS_CRITICAL_DAYS,
   DEFAULT_TLS_WARNING_DAYS,
   isTlsMonitorKind,
+  visibilityLabels,
 } from "@/lib/format"
-import type { Monitor, MonitorKind } from "@/lib/types"
+import type { Monitor, MonitorKind, Visibility } from "@/lib/types"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -40,6 +41,7 @@ interface FormState {
   name: string
   kind: MonitorKind
   enabled: boolean
+  visibility: Visibility
   host: string
   port: string
   url: string
@@ -62,6 +64,7 @@ function toFormState(monitor?: Monitor): FormState {
     name: monitor?.name ?? "",
     kind: kind ?? "tcp",
     enabled: monitor?.enabled ?? true,
+    visibility: monitor?.visibility ?? "public",
     host: monitor?.host ?? "",
     port: monitor?.port ? String(monitor.port) : "",
     url: monitor?.url ?? "",
@@ -122,6 +125,7 @@ export function MonitorForm({
         name: form.name.trim(),
         kind: form.kind,
         enabled: form.enabled,
+        visibility: form.visibility,
         interval_seconds: numberOrUndefined(form.intervalSeconds),
         timeout_seconds: numberOrUndefined(form.timeoutSeconds),
         retries: numberOrUndefined(form.retries),
@@ -382,6 +386,29 @@ export function MonitorForm({
                 })}
               </div>
             )}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <Label>状态页可见性</Label>
+            <Select
+              value={form.visibility}
+              onValueChange={(v) =>
+                setForm({ ...form, visibility: v as Visibility })
+              }
+            >
+              <SelectTrigger className="w-full" aria-label="状态页可见性">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="public">{visibilityLabels.public}</SelectItem>
+                <SelectItem value="login_required">
+                  {visibilityLabels.login_required}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              所属服务器若为仅登录可见，游客同样看不到此监控项。
+            </p>
           </div>
 
           <div className="flex items-center justify-between rounded-md border p-3">

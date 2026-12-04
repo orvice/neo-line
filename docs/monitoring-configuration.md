@@ -96,6 +96,7 @@ tags:
   - production
 sort_order: 10
 enabled: true
+visibility: public
 ssh:
   enabled: true
   host: 10.0.0.12
@@ -113,6 +114,7 @@ ssh:
 - `tags`：标签
 - `sort_order`：展示排序值，默认 `0`；启动时会为历史 server 补齐缺失的 `sort_order: 0`
 - `enabled`：是否启用该 server 的监控
+- `visibility`：状态页可见性，`public`（公开，默认）或 `login_required`（仅登录可见）。详见下文「状态页可见性」
 - `ssh`：可选的 SSH 连接子文档，用于 SSH 远程执行（私钥来自全局 `ssh.key_path`，此处不保存密钥）：
   - `ssh.enabled`：是否允许对该 server 执行 SSH 工具，默认 `false`
   - `ssh.host`：SSH 连接地址，为空时回落到 server 的 `host`
@@ -135,6 +137,7 @@ server_id: srv_01
 name: api-url
 kind: url
 enabled: true
+visibility: public
 interval_seconds: 60
 timeout_seconds: 5
 retries: 3
@@ -148,12 +151,45 @@ retries: 3
 - `name`：monitor 显示名称
 - `kind`：monitor 类型，可选值为 `tcp`、`url`、`tls_port`。`tls_port` 是 TLS 证书端口探测的规范值；运行时会兼容历史数据中的 `tls` 和 `tls_certificate`，按 `tls_port` 同等处理，但新建配置应继续写入 `tls_port`
 - `enabled`：是否启用该 monitor
+- `visibility`：状态页可见性，`public`（公开，默认）或 `login_required`（仅登录可见）。所属 server 为 `login_required` 时，该 monitor 对游客同样不可见。详见下文「状态页可见性」
 - `interval_seconds`：检查间隔，默认 `60`
 - `timeout_seconds`：单次检查超时时间，默认 `5`
 - `retries`：标记为异常前允许的重试次数，默认 `3`
 - `status`：monitor 当前状态，创建时默认 `Unknown`
 - `certificate`：最近一次探测读取到的证书信息，仅 TLS 类 monitor 写入；探测到证书时随 monitor 状态一并更新，用于在列表和详情页展示证书到期时间，无需扫描历史 `monitor_results`
 - `created_at` / `updated_at`：创建和更新时间
+
+## 状态页可见性
+
+Server 和 Monitor 各有一个 `visibility` 字段，决定它们是否出现在对游客开放的状态页上。持久化在 MongoDB `servers` / `monitors` collection 的 `visibility` 字段中。
+
+取值：
+
+- `public`：公开，游客和登录用户都能看到（默认值）。
+- `login_required`：仅登录可见，只有持有有效会话的用户（普通用户与管理员均可）能看到。
+
+规则：
+
+- 游客只能看到「公开 server 下的公开 monitor」。`login_required` 的 server 对其下**所有** monitor 生效，即使某个 monitor 自身是 `public`，游客也看不到。
+- 登录用户在同一个首页看到公开和受限项目，受限项目带「仅登录可见」标记。
+- 原有的展示规则不变：仍然只展示 `enabled = true` 的 server 与 monitor，仍然只展示加入了分组的 monitor；分组本身不受可见性影响。
+- 可见性只影响状态页（`StatusService.GetStatusOverview`）和 MCP `get_status_overview`；探测、健康计算、监控历史写入与告警行为完全不变，受限项目照常被探测和告警。
+- 可见性由服务端按每次请求的有效会话判定，不依赖前端。缺失、无效或已过期的凭据无法获得受限内容：`GetStatusOverview` 在**没有**携带凭据时返回游客视图；携带了无效或过期的 Bearer token 时返回 `unauthenticated`，不会静默降级，前端据此清除登录态并按游客重新加载。
+- MCP `get_status_overview` 保持公开概览语义：即使 MCP 调用方已通过 token 鉴权，也只返回游客有权看到的内容。其它 MCP 管理工具（`list_servers`、`get_monitor` 等）属于管理接口，不受可见性过滤。
+
+兼容性：
+
+- 历史记录没有 `visibility` 字段，读取时按 `public` 处理，无需迁移。
+- 创建时省略该字段（例如旧客户端）按 `public` 保存；更新时省略该字段保留库内现有设置，因此旧客户端编辑 server / monitor 不会意外公开或隐藏项目。
+- 取值不是 `public` / `login_required` 时写入返回 `invalid_argument`。库内出现未知取值时按受限处理（失败即封闭），不会泄露给游客。
+- Protobuf 中使用 `Visibility` 枚举：`VISIBILITY_UNSPECIFIED`（创建时等同公开、更新时表示不修改）、`VISIBILITY_PUBLIC`、`VISIBILITY_LOGIN_REQUIRED`。响应总是返回具体取值。
+
+缓存：
+
+- 状态页响应缓存 `10s`。游客视图和登录视图使用不同的缓存键，互不复用；缓存键还带有一个版本号。
+- 任何 server、monitor 或分组的新增、修改、删除（来自 Connect API、配置导入或 MCP 工具）都会递增该版本号，旧版本的缓存立即作废。因此把项目改为 `login_required` 后，游客的下一次请求就不再包含它，不需要等待缓存过期。
+- 缓存命中前仍会校验会话：已退出或已过期的 token 不会因为登录视图缓存还热而拿到内容。
+- 无法读取缓存版本号（例如 Redis 不可用）时，状态页直接从 MongoDB 构建，不使用缓存。
 
 ## TCP 端口探测
 
@@ -585,12 +621,14 @@ monitors:
       "name": "web-1",
       "host": "10.0.0.1",
       "enabled": true,
+      "visibility": "public",
       "monitors": [
         {
           "id": "mon_api",
           "name": "api-health",
           "kind": "url",
           "enabled": true,
+          "visibility": "login_required",
           "url": "https://example.com/health",
           "group_ids": ["grp_edge"],
           "tls_verify": true,
@@ -609,6 +647,7 @@ monitors:
 - `notify_groups`、`monitor_groups`、`servers`、`monitors` 的 `id` 与 `name` 必填。`notify_groups`、`monitor_groups`、`servers` 的 `id` 在文件内必须唯一；monitor 的 `id` 只需在所属 server 内唯一（与库内 `(server_id, id)` 唯一索引一致），不同 server 下可以重复使用同一 monitor `id`。分组与通知组的 `name` 在文件内也必须唯一。手工新增条目时需要自行指定 `id`，格式不限，建议沿用 `ntf_` / `grp_` / `srv_` / `mon_` 前缀。
 - monitor 嵌套在所属 server 下，没有 `server_id` 字段；`group_ids` 引用 `monitor_groups[].id`，`alert_policy.notify_group_ids` 引用 `notify_groups[].id`，引用目标可以在同一文件中，也可以已存在于库内。
 - 布尔字段（如 `enabled`、`tls_verify`）缺省时按 `false` 处理，导入时请显式写出。
+- server 和 monitor 的 `visibility` 取值 `public` 或 `login_required`（见「状态页可见性」）。导出文件总是写出具体取值，因此导出再导入可以完整往返。旧版本导出的文件没有该字段：新建条目按 `public` 处理，`UPSERT` 覆盖已有条目时保留库内现有设置。取值非法的条目计入 `failed`（`dry_run` 同样会报告）。
 - 字段名严格校验：拼写错误或不在 schema 内的未知字段会整体拒绝导入，用于及早发现错误；下列计算与运行时字段是例外，出现在导入文件中会被忽略、不会写入库。
 - monitor `kind` 支持 `tcp`、`url`、`tls_port`，以及为兼容历史数据保留的 `http`、`https`、`tls`、`tls_certificate`；缺省按 `tcp` 处理。
 - 以下计算与运行时字段不会出现在导出文件中；若导入文件中携带则忽略（不存储），与 Create/Update API 一致：server 的 `health_status`、`last_status_change_at`、`last_check_at`、`created_at`、`updated_at`，monitor 的 `status`、`last_check_at`、`last_status_change_at`、`certificate`、`created_at`、`updated_at`。

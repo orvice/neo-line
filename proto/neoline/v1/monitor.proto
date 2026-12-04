@@ -3,6 +3,7 @@ syntax = "proto3";
 package neoline.v1;
 
 import "google/protobuf/timestamp.proto";
+import "neoline/v1/visibility.proto";
 
 option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
 
@@ -46,6 +47,9 @@ message Monitor {
   CertificateInfo certificate = 24;
   google.protobuf.Timestamp created_at = 25;
   google.protobuf.Timestamp updated_at = 26;
+  // visibility defaults to public. It is also governed by the owning
+  // server: a login-required server hides every monitor from visitors.
+  Visibility visibility = 27;
 }
 
 // CheckResult is the outcome of a single monitor execution.

@@ -32,6 +32,7 @@ neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控�
 - Connect gRPC-Web API：统一挂载在 `/api/grpc`
 - AuthService：登录、登出和当前用户查询；除公开接口外，Connect API 通过 Bearer token 鉴权
 - Web Dashboard：登录后通过 `/dashboard` 查看内部运维总览、异常监控、证书关注、最近审计和快捷入口
+- StatusService：状态页聚合视图；游客只看到公开项目，携带有效会话时同时返回「仅登录可见」的 Server 与 Monitor
 - ServerService：Server 管理与健康聚合查询
 - MonitorService：Monitor 管理、检查结果和 uptime 查询
 - MonitorGroupService：Monitor Group 管理（含分组级告警策略，引用通知组派发）
@@ -63,6 +64,7 @@ neo-line 的核心监控能力包括：
 - 登录态 Web Dashboard 聚合展示服务器、监控项、异常状态、证书关注、审计日志与运维入口
 - URL 和 TLS Port 探测支持自定义 SNI name
 - 记录每个监控项的健康状态和检查结果
+- 公开状态页，并支持把个别 Server 或 Monitor 设为「仅登录可见」：游客只看到公开项目，登录用户在同一首页看到全部项目（`visibility` 字段，见 `docs/monitoring-configuration.md`）
 - 通过 monitor 分组聚合监控项并配置分组级告警策略，引用可复用通知组派发告警
 - 通过 Connect API、MCP 工具和 Web 控制台服务器详情页使用本地 SSH 私钥连接服务器并执行远程命令（`SshService.Exec` / `ssh_exec`），并提供基于 Redis 的 MCP 异步长命令工具（`ssh_exec_start` / `ssh_job_get` / `ssh_job_cancel` / `ssh_job_list`）
 - 记录并查询 Connect API 和 MCP 操作的审计日志（`audit_logs` collection / `AuditLogService.ListAuditLogs` / Web 控制台「审计」页面）

@@ -43,6 +43,9 @@ type Server struct {
 	SSH                *ServerSSH `bson:"ssh,omitempty" json:"ssh,omitempty"`
 	CreatedAt          time.Time  `bson:"created_at" json:"created_at"`
 	UpdatedAt          time.Time  `bson:"updated_at" json:"updated_at"`
+	// Visibility is VisibilityPublic or VisibilityLoginRequired. Records written
+	// before the field existed decode as empty, which means public.
+	Visibility string `bson:"visibility,omitempty" json:"visibility,omitempty"`
 }
 
 // ServerSSH holds per-server SSH overrides. The private key always comes from
@@ -83,6 +86,9 @@ type Monitor struct {
 	Certificate         *CertificateInfo  `bson:"certificate,omitempty" json:"certificate,omitempty"`
 	CreatedAt           time.Time         `bson:"created_at" json:"created_at"`
 	UpdatedAt           time.Time         `bson:"updated_at" json:"updated_at"`
+	// Visibility is VisibilityPublic or VisibilityLoginRequired. Records written
+	// before the field existed decode as empty, which means public.
+	Visibility string `bson:"visibility,omitempty" json:"visibility,omitempty"`
 }
 
 type CertificateInfo struct {
@@ -425,10 +431,15 @@ func (s *MongoStore) CreateServer(ctx context.Context, server Server) (Server, e
 	if server.HealthStatus == "" {
 		server.HealthStatus = StatusUnknown
 	}
+	visibility, err := ResolveVisibility(server.Visibility, VisibilityPublic)
+	if err != nil {
+		return Server{}, err
+	}
+	server.Visibility = visibility
 	server.CreatedAt = now
 	server.UpdatedAt = now
 	server.LastStatusChangeAt = now
-	_, err := s.servers().InsertOne(ctx, server)
+	_, err = s.servers().InsertOne(ctx, server)
 	return server, err
 }
 
@@ -443,6 +454,11 @@ func (s *MongoStore) UpdateServer(ctx context.Context, id string, server Server)
 	if err != nil {
 		return Server{}, err
 	}
+	visibility, err := ResolveVisibility(server.Visibility, existing.Visibility)
+	if err != nil {
+		return Server{}, err
+	}
+	server.Visibility = visibility
 	server.ID = id
 	server.CreatedAt = existing.CreatedAt
 	server.HealthStatus = valueOr(server.HealthStatus, existing.HealthStatus)
@@ -498,11 +514,16 @@ func (s *MongoStore) CreateMonitor(ctx context.Context, serverID string, monitor
 		monitor.ID = "mon_" + uuid.NewString()
 	}
 	monitor.ServerID = serverID
+	visibility, err := ResolveVisibility(monitor.Visibility, VisibilityPublic)
+	if err != nil {
+		return Monitor{}, err
+	}
+	monitor.Visibility = visibility
 	applyMonitorDefaults(&monitor)
 	monitor.CreatedAt = now
 	monitor.UpdatedAt = now
 	monitor.LastStatusChangeAt = now
-	_, err := s.monitors().InsertOne(ctx, monitor)
+	_, err = s.monitors().InsertOne(ctx, monitor)
 	return monitor, err
 }
 
@@ -520,6 +541,11 @@ func (s *MongoStore) UpdateMonitor(ctx context.Context, serverID, monitorID stri
 	if err := s.validateGroupIDs(ctx, monitor.GroupIDs); err != nil {
 		return Monitor{}, err
 	}
+	visibility, err := ResolveVisibility(monitor.Visibility, existing.Visibility)
+	if err != nil {
+		return Monitor{}, err
+	}
+	monitor.Visibility = visibility
 	monitor.ID = monitorID
 	monitor.ServerID = serverID
 	monitor.CreatedAt = existing.CreatedAt

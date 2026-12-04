@@ -75,6 +75,16 @@ MongoDB collection：`certificate_access_tokens`。
 
 MongoDB collection：`managed_certificates`（active/previous **不** 拆为独立 collection）。
 
+## Visibility
+
+**Visibility** 是 Server 和 Monitor 上的状态页可见性设置，取值 `public`（默认，游客和登录用户均可见）或 `login_required`（仅登录可见）。
+
+要点：
+
+- 游客只看到「公开 Server 下的公开 Monitor」；`login_required` 的 Server 对其下所有 Monitor 生效，即使 Monitor 自身是 `public`。
+- 由服务端按每次请求的有效会话判定；只影响状态页（`StatusService.GetStatusOverview`）和 MCP `get_status_overview`，不影响探测、健康计算、历史写入与告警。
+- 历史记录无该字段，按 `public` 处理；创建时省略为 `public`，更新时省略保留现有值。
+
 ## 相关架构决策
 
 见 [docs/adr/](./docs/adr/)：

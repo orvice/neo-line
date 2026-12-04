@@ -367,6 +367,11 @@ func (im *importer) importServers(ctx context.Context, servers []Server, groups 
 			im.failMonitors(srv, "parent server was not imported")
 			continue
 		}
+		if _, err := store.ResolveVisibility(srv.Visibility, ""); err != nil {
+			im.failed(c, ResourceServer, srv.ID, srv.Name, fmt.Sprintf("unsupported visibility %q", srv.Visibility))
+			im.failMonitors(srv, "parent server was not imported")
+			continue
+		}
 		exists := byID[srv.ID]
 		act := decide(im.opts.Mode, exists, false)
 		if act == actSkip {
@@ -421,6 +426,10 @@ func (im *importer) importMonitors(ctx context.Context, srv Server, serverExists
 		}
 		if msg := missingRefs("group", m.GroupIDs, groups); msg != "" {
 			im.failed(c, ResourceMonitor, m.ID, m.Name, msg)
+			continue
+		}
+		if _, err := store.ResolveVisibility(m.Visibility, ""); err != nil {
+			im.failed(c, ResourceMonitor, m.ID, m.Name, fmt.Sprintf("unsupported visibility %q", m.Visibility))
 			continue
 		}
 		act := decide(im.opts.Mode, existing[m.ID], false)

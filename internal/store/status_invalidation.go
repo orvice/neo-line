@@ -1,0 +1,106 @@
+package store
+
+import (
+	"context"
+	"log/slog"
+)
+
+// StatusViewVersionKey is the cache counter that versions every cached status
+// overview. Cache entries embed the counter value in their key, so bumping it
+// retires all cached views (public and signed-in) in one atomic step instead of
+// waiting for their TTL to lapse.
+const StatusViewVersionKey = "status:overview:version"
+
+// WithStatusViewInvalidation wraps st so every write that can change what the
+// status overview shows (servers, monitors, monitor groups, including their
+// visibility) bumps StatusViewVersionKey. It is applied once at the composition
+// root, so the Connect API, config import and MCP tools all invalidate the
+// cache without each having to remember to.
+//
+// The counter is bumped after the write returns, success or not: a failed
+// multi-step write may still have changed data, and an extra bump only costs a
+// cache rebuild.
+func WithStatusViewInvalidation(st Store) Store {
+	if st == nil {
+		return nil
+	}
+	return &statusViewInvalidator{Store: st}
+}
+
+type statusViewInvalidator struct {
+	Store
+}
+
+// SaveAuditLog forwards to the wrapped store. Audit sinks discover it with a
+// type assertion on the store (it is not part of the Store interface), which
+// the wrapper would otherwise hide.
+func (s *statusViewInvalidator) SaveAuditLog(ctx context.Context, entry AuditLog) error {
+	if a, ok := s.Store.(interface {
+		SaveAuditLog(context.Context, AuditLog) error
+	}); ok {
+		return a.SaveAuditLog(ctx, entry)
+	}
+	return nil
+}
+
+func (s *statusViewInvalidator) invalidate(ctx context.Context) {
+	// Detach from request cancellation: the write already happened, so the
+	// invalidation must not be skipped because the caller went away.
+	if _, err := s.Store.CacheIncr(context.WithoutCancel(ctx), StatusViewVersionKey); err != nil {
+		slog.WarnContext(ctx, "status overview cache invalidation failed", "error", err)
+	}
+}
+
+func (s *statusViewInvalidator) CreateServer(ctx context.Context, server Server) (Server, error) {
+	out, err := s.Store.CreateServer(ctx, server)
+	s.invalidate(ctx)
+	return out, err
+}
+
+func (s *statusViewInvalidator) UpdateServer(ctx context.Context, id string, server Server) (Server, error) {
+	out, err := s.Store.UpdateServer(ctx, id, server)
+	s.invalidate(ctx)
+	return out, err
+}
+
+func (s *statusViewInvalidator) DeleteServer(ctx context.Context, id string) error {
+	err := s.Store.DeleteServer(ctx, id)
+	s.invalidate(ctx)
+	return err
+}
+
+func (s *statusViewInvalidator) CreateMonitor(ctx context.Context, serverID string, monitor Monitor) (Monitor, error) {
+	out, err := s.Store.CreateMonitor(ctx, serverID, monitor)
+	s.invalidate(ctx)
+	return out, err
+}
+
+func (s *statusViewInvalidator) UpdateMonitor(ctx context.Context, serverID, monitorID string, monitor Monitor) (Monitor, error) {
+	out, err := s.Store.UpdateMonitor(ctx, serverID, monitorID, monitor)
+	s.invalidate(ctx)
+	return out, err
+}
+
+func (s *statusViewInvalidator) DeleteMonitor(ctx context.Context, serverID, monitorID string) error {
+	err := s.Store.DeleteMonitor(ctx, serverID, monitorID)
+	s.invalidate(ctx)
+	return err
+}
+
+func (s *statusViewInvalidator) CreateMonitorGroup(ctx context.Context, group MonitorGroup) (MonitorGroup, error) {
+	out, err := s.Store.CreateMonitorGroup(ctx, group)
+	s.invalidate(ctx)
+	return out, err
+}
+
+func (s *statusViewInvalidator) UpdateMonitorGroup(ctx context.Context, id string, group MonitorGroup) (MonitorGroup, error) {
+	out, err := s.Store.UpdateMonitorGroup(ctx, id, group)
+	s.invalidate(ctx)
+	return out, err
+}
+
+func (s *statusViewInvalidator) DeleteMonitorGroup(ctx context.Context, id string) error {
+	err := s.Store.DeleteMonitorGroup(ctx, id)
+	s.invalidate(ctx)
+	return err
+}

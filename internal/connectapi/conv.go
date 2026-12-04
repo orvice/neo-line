@@ -48,6 +48,7 @@ func serverToProto(s store.Server) *pb.Server {
 		LastCheckAt:        timeToTS(s.LastCheckAt),
 		CreatedAt:          timeToTS(s.CreatedAt),
 		UpdatedAt:          timeToTS(s.UpdatedAt),
+		Visibility:         visibilityToProto(s.Visibility),
 	}
 	if s.SSH != nil {
 		out.Ssh = &pb.ServerSSH{
@@ -77,6 +78,7 @@ func serverFromProto(p *pb.Server) store.Server {
 		Tags:        p.GetTags(),
 		SortOrder:   p.GetSortOrder(),
 		Enabled:     p.GetEnabled(),
+		Visibility:  visibilityFromProto(p.GetVisibility()),
 	}
 	if ssh := p.GetSsh(); ssh != nil {
 		out.SSH = &store.ServerSSH{
@@ -162,6 +164,7 @@ func monitorToProto(m store.Monitor) *pb.Monitor {
 		Certificate:         certToProto(m.Certificate),
 		CreatedAt:           timeToTS(m.CreatedAt),
 		UpdatedAt:           timeToTS(m.UpdatedAt),
+		Visibility:          visibilityToProto(m.Visibility),
 	}
 }
 
@@ -195,6 +198,33 @@ func monitorFromProto(p *pb.Monitor) store.Monitor {
 		IntervalSeconds:     p.GetIntervalSeconds(),
 		TimeoutSeconds:      p.GetTimeoutSeconds(),
 		Retries:             p.GetRetries(),
+		Visibility:          visibilityFromProto(p.GetVisibility()),
+	}
+}
+
+// visibilityToProto maps a stored visibility to the wire enum. Legacy empty
+// values read as public; unknown values fail closed to login-required.
+func visibilityToProto(v string) pb.Visibility {
+	if store.NormalizeVisibility(v) == store.VisibilityPublic {
+		return pb.Visibility_VISIBILITY_PUBLIC
+	}
+	return pb.Visibility_VISIBILITY_LOGIN_REQUIRED
+}
+
+// visibilityFromProto maps the wire enum to a store value. UNSPECIFIED (and
+// any unknown enum number) maps to the empty string so the store applies its
+// create default or keeps the existing value on update. Unknown numbers are
+// rejected by the store as invalid rather than silently widened.
+func visibilityFromProto(v pb.Visibility) string {
+	switch v {
+	case pb.Visibility_VISIBILITY_UNSPECIFIED:
+		return ""
+	case pb.Visibility_VISIBILITY_PUBLIC:
+		return store.VisibilityPublic
+	case pb.Visibility_VISIBILITY_LOGIN_REQUIRED:
+		return store.VisibilityLoginRequired
+	default:
+		return "invalid:" + v.String()
 	}
 }
 

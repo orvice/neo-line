@@ -186,6 +186,11 @@ func (f *fakeStore) CreateServer(_ context.Context, s store.Server) (store.Serve
 	if s.HealthStatus == "" {
 		s.HealthStatus = store.StatusUnknown
 	}
+	v, err := store.ResolveVisibility(s.Visibility, store.VisibilityPublic)
+	if err != nil {
+		return store.Server{}, err
+	}
+	s.Visibility = v
 	f.writes++
 	f.servers = append(f.servers, s)
 	return s, nil
@@ -197,6 +202,11 @@ func (f *fakeStore) UpdateServer(_ context.Context, id string, s store.Server) (
 	}
 	for i, e := range f.servers {
 		if e.ID == id {
+			v, err := store.ResolveVisibility(s.Visibility, e.Visibility)
+			if err != nil {
+				return store.Server{}, err
+			}
+			s.Visibility = v
 			s.ID = id
 			s.HealthStatus = e.HealthStatus
 			s.LastCheckAt = e.LastCheckAt
@@ -239,6 +249,11 @@ func (f *fakeStore) CreateMonitor(_ context.Context, serverID string, m store.Mo
 	if m.Status == "" {
 		m.Status = store.StatusUnknown
 	}
+	v, err := store.ResolveVisibility(m.Visibility, store.VisibilityPublic)
+	if err != nil {
+		return store.Monitor{}, err
+	}
+	m.Visibility = v
 	f.writes++
 	f.monitors = append(f.monitors, m)
 	return m, nil
@@ -253,6 +268,11 @@ func (f *fakeStore) UpdateMonitor(_ context.Context, serverID, monitorID string,
 	}
 	for i, e := range f.monitors {
 		if e.ServerID == serverID && e.ID == monitorID {
+			v, err := store.ResolveVisibility(m.Visibility, e.Visibility)
+			if err != nil {
+				return store.Monitor{}, err
+			}
+			m.Visibility = v
 			m.ID = monitorID
 			m.ServerID = serverID
 			m.Status = e.Status

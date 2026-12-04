@@ -441,13 +441,15 @@ neo-line 在 Butterfly 框架自动暴露的 Prometheus registry 上注册自身
 
 **状态：** 已实现
 
-前端首页（`/`）是一个 Uptime Kuma 风格的公开状态页，无需登录即可查看，数据全部来自公开读接口。
+前端首页（`/`）是一个 Uptime Kuma 风格的状态页，无需登录即可查看公开内容；管理员可以把个别 server 或 monitor 设为「仅登录可见」，登录后在同一个首页即可看到全部项目。数据全部来自 `StatusService.GetStatusOverview`，可见性由服务端判定。
 
 运行行为：
 
 - 顶部展示整体状态横幅，按所有展示中 monitor 的当前状态聚合：存在 `Down` / `Critical` 时显示「部分系统发生中断」，存在 `Warning` 时显示「部分系统出现异常」，否则显示「所有系统正常运行」，并展示最近一次检查的相对时间。
 - 内容按 monitor 分组（`MonitorGroup`）组织：每个分组渲染为一张卡片，列出该分组下已启用的 monitor。未加入任何分组的 monitor 不会出现在状态页。
 - 仅展示所属 server 处于启用（`enabled = true`）状态的 monitor。当 server 被暂停 / 未启用时，其下所有 monitor 都不会出现在状态页（与调度器只探测已启用 server 的行为保持一致）。
+- 可见性：游客只看到公开 server 下的公开 monitor；`login_required` 的 server 对其下所有 monitor 生效。登录后（普通用户与管理员均可）在同一个首页看到公开和受限项目，受限项目带「仅登录可见」标记。受限 server 只在 server 上显示标记，其下 monitor 不重复显示；仅 monitor 自身受限时在该 monitor 上显示标记。详见 `docs/monitoring-configuration.md` 的「状态页可见性」。
+- 游客视图与登录视图在前端使用独立的查询缓存键，登录、退出和会话过期后立即切换并清除受限数据：退出登录或会话被服务端拒绝（401）时，前端清除登录态与所有仅登录可见的缓存数据，并按游客重新加载首页。
 - 每个 monitor 行展示状态圆点、名称、最近 30 个心跳条以及最近 24 小时可用率，点击可进入 monitor 详情页。
 - 数据每 60 秒自动刷新一次，也可点击横幅上的刷新按钮手动刷新。
 - 支持「标准 / 紧凑」两种布局密度切换：标准布局每个 monitor 展示完整明细卡片（探测参数、证书环、心跳条等）；紧凑布局将服务器卡片排布为更多列（最多 3 列），并把每个 monitor 折叠为单行（状态圆点、名称、目标、迷你心跳条、24h 可用率与响应时间），从而在一屏内显示更多服务器。该偏好保存在浏览器 `localStorage`（键 `status-page-density`），按访问者本地记忆，不写入服务端。
@@ -523,6 +525,8 @@ ServerService.ListServerEvents
 
 其中创建、更新、删除为 Admin 写操作，需携带 Bearer token；查询接口保持公开。删除 server 会级联清除其下所有 monitor、历史 `monitor_results` 与 `server_events`，避免遗留孤儿数据。
 
+Server 带有 `visibility` 字段（`public` / `login_required`，默认公开），控制其在状态页上对游客是否可见；Web 控制台的新增 / 编辑服务器表单提供「状态页可见性」选择并回显已保存的值。创建时省略该字段按公开处理，更新时省略则保留现有设置（兼容旧客户端）。
+
 创建 / 更新时，server 的计算字段（`health_status`、`last_status_change_at`、`last_check_at`、`created_at`、`updated_at`）不接受客户端赋值：这些值由服务端依据探测结果推导，请求体中携带也会被忽略，防止客户端伪造健康状态或改写历史时间。
 
 支持的查询参数：
@@ -537,6 +541,8 @@ ServerService.ListServerEvents
 提供 API 用于管理 server 下的端口探测配置和查询探测结果。Monitor 配置的写入、更新和删除都会落到 MongoDB。删除 monitor 会级联清除其历史 `monitor_results`。
 
 创建 / 更新时，monitor 的计算与探测托管字段（`status`、`last_check_at`、`last_status_change_at`、`certificate`、`created_at`、`updated_at`）不接受客户端赋值：状态与证书信息由调度器探测后写入，更新配置时会保留已观测到的证书，请求体中携带这些字段也会被忽略。
+
+Monitor 同样带有 `visibility` 字段（`public` / `login_required`，默认公开）；所属 server 为 `login_required` 时，该 monitor 对游客不可见，与自身取值无关。Web 控制台的新增 / 编辑监控项表单提供「状态页可见性」选择并回显已保存的值。创建时省略按公开处理，更新时省略则保留现有设置。
 
 ```text
 MonitorService.ListMonitors
@@ -625,6 +631,7 @@ DataService.ImportConfig
 
 运行行为：
 
+- server 与 monitor 的 `visibility` 随配置导出并可导入；旧文件缺省该字段时新建条目按公开处理、覆盖已有条目时保留库内设置，非法取值计入 `failed`。
 - 导入保留文件中的原始 ID，因此 monitor 对分组、分组对通知组的引用在迁移后保持有效。
 - 按依赖顺序写入：settings → 通知组 → monitor 分组 → server → monitor。
 - 计算与运行时托管字段（健康状态、monitor 状态、证书快照、各类时间戳）不导出；导入文件中若携带则忽略、不写入库。`UPSERT` 覆盖已有 server / monitor 时保留库内已有的这些字段。
@@ -662,7 +669,7 @@ neo-line 基于官方 `github.com/modelcontextprotocol/go-sdk` 暴露一个 MCP�
 - `get_monitor`：按 `server_id` + `monitor_id` 查询单个 monitor。
 - `list_check_results`：查询 monitor 探测结果，支持 RFC3339 的 `start_time` / `end_time` 范围。
 - `get_monitor_uptime`：按 `server_id` + `monitor_id` 查询 Kuma 风格的滚动可用率窗口。
-- `get_status_overview`：查询与公开状态页一致的匿名、瘦身聚合视图，按 monitor group 组织 server 和 monitor，不返回 host、URL、headers 等内部配置。
+- `get_status_overview`：查询与公开状态页一致的匿名、瘦身聚合视图，按 monitor group 组织 server 和 monitor，不返回 host、URL、headers 等内部配置。语义保持「游客视图」：仅返回公开 server 下的公开 monitor，`login_required` 的 server 和 monitor 即使 MCP 调用方已鉴权也不会出现。
 - `list_monitor_groups`：列出所有 monitor 分组及其 alert policy。
 - `get_monitor_group`：按 `group_id` 查询单个分组。
 - `list_monitors_by_group`：列出指定分组下的 monitor（跨 server）。
