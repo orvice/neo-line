@@ -409,6 +409,8 @@ neo-line 在 Butterfly 框架自动暴露的 Prometheus registry 上注册自身
 - `neoline_monitor_status{monitor_id,server_id,kind}`：每个 monitor 的当前健康状态（数值编码：`0=Unknown`、`1=Healthy`、`2=Warning`、`3=Critical`、`4=Down`）。
 - `neoline_certificate_days_remaining{monitor_id,server_id}`：观测到 TLS 证书时，距离过期的剩余天数。
 - `neoline_monitor_info{server_id,monitor_id,server_name,monitor_name,server_environment,server_region,kind}`：monitor 与所属 server 的显示名称及描述属性元数据，样本值恒为 `1`（详见下文「名称元数据指标」）。
+- `neoline_server_tag_info{server_id,tag}`：Server 配置的 tag 元数据，每个 Server 和 tag 一条，样本值恒为 `1`（详见下文「Server tag 与 MonitorGroup 筛选」）。
+- `neoline_monitor_group_member_info{server_id,monitor_id,group_id,group_name}`：Monitor 的 MonitorGroup 归属元数据，每个 Monitor 和 Group 一条，样本值恒为 `1`（同上）。
 - `neoline_enabled_monitors`：当前已启用的 monitor 数量。
 - `neoline_scheduler_reconcile_total`：调度器 reconcile tick 总数。
 - `neoline_managed_cert_validity{validity}`：ManagedCertificate 按 active validity 状态的数量（Missing / Valid / RenewalDue / Expired / Revoked）。
@@ -500,6 +502,96 @@ label_replace(
   ```
 
 - 实际线上 Dashboard（`neoline-monitoring`）的接入在该指标上线并确认 Prometheus 已抓到后再进行。
+
+### Server tag 与 MonitorGroup 筛选
+
+**状态：** 已实现（指标与示例 Dashboard）；线上 `neoline-monitoring` 的应用待指标上线并被抓取后进行
+
+为了让 Grafana 的健康状态、证书剩余天数表格按 Server tag 与 MonitorGroup 筛选，新增两个独立的元数据指标，和 `neoline_monitor_info` 一样不改动现有指标的标签与值：
+
+- `neoline_server_tag_info{server_id,tag}`：每个 Server 和 tag 一条。没有 tag 的 Server 没有该序列；同一 Server 重复的 tag 只导出一次，空 tag 不导出。
+- `neoline_monitor_group_member_info{server_id,monitor_id,group_id,group_name}`：每个 Monitor 和它所属的 MonitorGroup 一条。MonitorGroup 的归属保存在 Monitor 上（`monitors.group_ids`），一个 Monitor 可属于零个、一个或多个组：未分组的 Monitor 没有序列，多组 Monitor 每个组一条。**同一个 Server 的不同 Monitor 可以分属不同的组**，所以组成员关系必须用 `(server_id, monitor_id)` 关联，不能只用 `server_id`。
+- 关联使用稳定 ID（`server_id`、`monitor_id`、`group_id`），`tag` 是 Server 配置的原始值，`group_name` 仅用于展示；筛选请按 `group_id`，这样分组改名后已有的选择不会失效。样本值均为 `1`。
+- 数据来源与刷新：和 `neoline_monitor_info` 共用同一次元数据读取与每个 reconcile tick（5s）的整体快照替换。每次读取只访问 `servers`、`monitors`、`monitor_groups` 三个集合各一次（投影只取 ID、名称、`tags`、`group_ids`），不会逐 Monitor 查询组配置。快照整体替换，因此移除的 tag、改名前的旧 `group_name`、已删除的分组、被移出分组的 Monitor 在下一个 tick 就从导出中消失；已不存在的 `group_id` 不会导出。没有对应 Server 的孤儿 Monitor 不导出。读取 MongoDB 失败时三个指标都沿用上一次快照。三个指标依次替换，两次替换之间极短的窗口内被抓取可能看到新旧混合，下一次抓取即恢复一致。
+- 单个 Monitor 的 `neoline_monitor_info` 仍然保证每个 `(server_id, monitor_id)` 唯一，**不**加入 tag 或组标签（否则会出现一对多）。
+- 只暴露 ID、配置的 tag 与分组显示名称，不含目标 URL、host、地址、请求头或凭据。指标仍只在内部 Prometheus 端点（默认 `:2223/metrics`）暴露，公开状态页的数据与可见性语义不受影响。
+
+#### 筛选语义
+
+- 变量 `$server_tag`（多选）：多个 tag 取并集；一个 Server 只算一次。`All` 展开为所有 tag 加上 `__untagged__`（没有 tag 的 Server），所以选择全部包含无 tag 的 Server。
+- 变量 `$group`（多选，值为 `group_id`）：多个组取并集；同一个 Monitor 属于多个被选中的组时只显示一次。`All` 展开为所有组加上 `__ungrouped__`（未分组的 Monitor），所以选择全部包含未分组的 Monitor。
+- `$server_tag` 与 `$group` 之间为交集（Server 命中 tag 且 Monitor 命中组）。
+- 选中某个组时，只有**属于该组的 Monitor** 命中；同一个 Server 上不属于该组的 Monitor 不会因为 Server 相同而被带出。
+
+#### PromQL 示例
+
+以下为 Grafana 把变量展开后（单选为 `g1`，多选为 `(g1|g2)`）的形式。筛选部分对健康状态与证书剩余天数通用，把 `neoline_monitor_status` 换成 `neoline_certificate_days_remaining` 即可。
+
+健康状态表格（`Format: Table`、`Type: Instant`）：
+
+```promql
+(
+  neoline_monitor_status
+  * on (server_id, monitor_id) group_left (server_name, monitor_name)
+    neoline_monitor_info
+)
+and on (server_id)
+(
+  max by (server_id) (neoline_server_tag_info{tag=~"$server_tag"})
+  or
+  (
+    label_replace(max by (server_id) (neoline_monitor_info) unless on (server_id) neoline_server_tag_info, "flag", "1", "", "")
+    and on (flag)
+    label_replace(label_replace(vector(1), "t", "__untagged__", "", ""), "flag", "1", "t", "$server_tag")
+  )
+)
+and on (server_id, monitor_id)
+(
+  max by (server_id, monitor_id) (neoline_monitor_group_member_info{group_id=~"$group"})
+  or
+  (
+    label_replace(neoline_monitor_info unless on (server_id, monitor_id) neoline_monitor_group_member_info, "flag", "1", "", "")
+    and on (flag)
+    label_replace(label_replace(vector(1), "g", "__ungrouped__", "", ""), "flag", "1", "g", "$group")
+  )
+)
+```
+
+写法说明：
+
+- `max by (...) (...)` 把多组、多 tag 折叠成每个 Server / Monitor 一行，再用 `and on (...)` 只作为过滤，**不改变左侧序列的值与标签**，所以多组 Monitor 只出现一次。
+- `__untagged__` / `__ungrouped__` 分支：`label_replace(vector(1), "t", "__untagged__", "", "")` 造出一条常量序列，再用变量值作为正则去匹配这个常量（`label_replace` 的正则要求整串匹配）；只有变量包含 `__untagged__` / `__ungrouped__` 时才会产生 `flag="1"`，`and on (flag)` 才让「无 tag 的 Server」「未分组的 Monitor」通过。
+- 多副本抓取时，在所有 `on (...)` 里同样加上 `instance`。
+- 这里省略了 `neoline_monitor_info` 缺失时回退到 ID 的写法（过滤本身依赖元数据）；滚动上线后约 5s 内元数据缺失时表格会暂时为空。
+
+单项示例：只按一个 Server tag 筛选，或只按一组筛选并去重：
+
+```promql
+neoline_monitor_status
+  and on (server_id) neoline_server_tag_info{tag="edge"}
+
+neoline_monitor_status
+  and on (server_id, monitor_id)
+    max by (server_id, monitor_id) (neoline_monitor_group_member_info{group_id=~"(grp_a|grp_b)"})
+```
+
+#### Grafana 配置
+
+可直接导入的配置在 [`docs/grafana/neoline-filter-example.json`](grafana/neoline-filter-example.json)（Grafana → Dashboards → Import）。它包含：
+
+- 变量 `datasource`、`server_tag`、`group`（Query 类型，`Query result`，多选 + `Include All option`，刷新方式为 Dashboard 加载与时间范围变化时）。`All` 不设自定义值，让 Grafana 展开为全部选项（含 `__untagged__` / `__ungrouped__`）。
+- 「Monitor 健康状态」「证书剩余天数」两个表格，查询为上面的 PromQL。
+- 探测量、P95、失败、状态切换 4 个时间序列面板，标题带「（全局，不受筛选影响）」。
+
+应用到 Fish 文件夹现有的 `neoline-monitoring` Dashboard：
+
+1. 在 Variables 中新增 `server_tag`、`group`（复制示例 JSON 的 `templating.list` 里对应两项）。
+2. 把健康状态、证书剩余天数两个表格的查询替换为示例 JSON 中面板 1、2 的 `expr`（保留原有的 Organize fields / Value mappings）。
+3. 探测量、P95、失败和状态切换面板**不要**加筛选：`neoline_probe_total`、`neoline_probe_duration_seconds`、`neoline_probe_errors_total`、`neoline_monitor_status_changes_total` 只带 `kind` / `status` / `stage` 标签，不含 `server_id` / `monitor_id`，保持全局统计；建议在面板标题或描述里注明「全局，不受筛选影响」。
+
+验证用例：同一个 Server 的不同 Monitor 分属不同组（`s1/m1 ∈ {g1,g2}`、`s1/m2 ∈ {g2}`、`s1/m3` 未分组）。只选 `g1` 只出现 `m1`；选 `g1`+`g2` 时 `m1` 只出现一次，共 `m1`、`m2`；只选 `__ungrouped__` 只出现 `m3`；`All` 出现全部。该用例以及无 tag、多组、tag 与组交集、证书表格，均已用 Prometheus PromQL 引擎对示例 JSON 中的查询和变量查询验证。
+
+> 线上 Dashboard 的应用依赖新指标已上线并被 InfraMetrics 抓取；合并发布后再在 Fish 文件夹的 `neoline-monitoring` 上应用并验证。
 
 ## 可用率与心跳
 

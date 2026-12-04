@@ -24,9 +24,10 @@ type Store interface {
 	UpdateMonitor(ctx context.Context, serverID, monitorID string, monitor Monitor) (Monitor, error)
 	DeleteMonitor(ctx context.Context, serverID, monitorID string) error
 	ListEnabledMonitors(ctx context.Context) ([]Monitor, error)
-	// ListMonitorMeta returns ID and display name for every configured monitor
-	// and its server (enabled or not), for metric metadata only.
-	ListMonitorMeta(ctx context.Context) ([]MonitorMeta, error)
+	// ListMetricMetadata returns IDs, display names, server tags and monitor
+	// group memberships for every configured server and monitor (enabled or
+	// not), for metric metadata only.
+	ListMetricMetadata(ctx context.Context) (MetricMetadata, error)
 
 	ListMonitorGroups(ctx context.Context, limit int64, pageToken string) ([]MonitorGroup, string, error)
 	CreateMonitorGroup(ctx context.Context, group MonitorGroup) (MonitorGroup, error)

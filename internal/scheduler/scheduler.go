@@ -190,17 +190,19 @@ func (s *Scheduler) recordMetrics(m store.Monitor, result store.CheckResult) {
 	}
 }
 
-// refreshMonitorInfo republishes neoline_monitor_info from the current
-// configuration. On a read error the previous snapshot is kept so a transient
-// MongoDB failure does not blank every dashboard name.
+// refreshMonitorInfo republishes neoline_monitor_info,
+// neoline_server_tag_info and neoline_monitor_group_member_info from the
+// current configuration, using one metadata read per tick. On a read error the
+// previous snapshots are kept so a transient MongoDB failure does not blank
+// every dashboard name, tag or group filter.
 func (s *Scheduler) refreshMonitorInfo(ctx context.Context) {
-	metas, err := s.store.ListMonitorMeta(ctx)
+	md, err := s.store.ListMetricMetadata(ctx)
 	if err != nil {
 		s.logger.Warn("failed to refresh monitor metadata metric", "error", err.Error())
 		return
 	}
-	entries := make([]metric.MonitorInfoEntry, 0, len(metas))
-	for _, m := range metas {
+	entries := make([]metric.MonitorInfoEntry, 0, len(md.Monitors))
+	for _, m := range md.Monitors {
 		entries = append(entries, metric.MonitorInfoEntry{
 			ServerID:          m.ServerID,
 			ServerName:        m.ServerName,
@@ -211,5 +213,20 @@ func (s *Scheduler) refreshMonitorInfo(ctx context.Context) {
 			Kind:              m.Kind,
 		})
 	}
+	tags := make([]metric.ServerTagEntry, 0, len(md.ServerTags))
+	for _, t := range md.ServerTags {
+		tags = append(tags, metric.ServerTagEntry{ServerID: t.ServerID, Tag: t.Tag})
+	}
+	members := make([]metric.MonitorGroupMemberEntry, 0, len(md.GroupMembers))
+	for _, g := range md.GroupMembers {
+		members = append(members, metric.MonitorGroupMemberEntry{
+			ServerID:  g.ServerID,
+			MonitorID: g.MonitorID,
+			GroupID:   g.GroupID,
+			GroupName: g.GroupName,
+		})
+	}
 	metric.MonitorInfo.Replace(entries)
+	metric.ServerTagInfo.Replace(tags)
+	metric.MonitorGroupMemberInfo.Replace(members)
 }
