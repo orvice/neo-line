@@ -130,3 +130,110 @@ func registryWith(t *testing.T, c prometheus.Collector) *prometheus.Registry {
 	reg.MustRegister(c)
 	return reg
 }
+
+func expectSeries(t *testing.T, c prometheus.Collector, name, help, want string) {
+	t.Helper()
+	header := "# HELP " + name + " " + help + "\n# TYPE " + name + " gauge\n"
+	if err := testutil.CollectAndCompare(c, strings.NewReader(header+want), name); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const tagHelp = "Tags configured on servers (value is always 1). One series per server and tag; join on server_id."
+
+func expectTags(t *testing.T, c *ServerTagCollector, want string) {
+	t.Helper()
+	expectSeries(t, c, "neoline_server_tag_info", tagHelp, want)
+}
+
+const memberHelp = "MonitorGroup membership of monitors (value is always 1). One series per monitor and group; join on server_id and monitor_id, filter on group_id."
+
+func expectMembers(t *testing.T, c *MonitorGroupMemberCollector, want string) {
+	t.Helper()
+	expectSeries(t, c, "neoline_monitor_group_member_info", memberHelp, want)
+}
+
+func TestServerTagInfoOneSeriesPerServerAndTag(t *testing.T) {
+	c := newServerTagCollector()
+	c.Replace([]ServerTagEntry{
+		{ServerID: "s1", Tag: "edge"},
+		{ServerID: "s1", Tag: "cn"},
+		{ServerID: "s1", Tag: "edge"}, // duplicate
+		{ServerID: "s2", Tag: "edge"}, // same tag, other server
+		{ServerID: "s3", Tag: ""},     // empty tag dropped
+		{ServerID: "", Tag: "x"},      // empty server dropped
+	})
+	expectTags(t, c, `neoline_server_tag_info{server_id="s1",tag="edge"} 1
+neoline_server_tag_info{server_id="s1",tag="cn"} 1
+neoline_server_tag_info{server_id="s2",tag="edge"} 1
+`)
+}
+
+func TestServerTagInfoNoTagsAndRemoval(t *testing.T) {
+	c := newServerTagCollector()
+	// A server without tags contributes nothing.
+	c.Replace(nil)
+	if n := testutil.CollectAndCount(c); n != 0 {
+		t.Fatalf("series for untagged servers = %d, want 0", n)
+	}
+
+	c.Replace([]ServerTagEntry{{ServerID: "s1", Tag: "edge"}, {ServerID: "s1", Tag: "cn"}})
+	// Tag "edge" removed and "cn" renamed: only the new set remains.
+	c.Replace([]ServerTagEntry{{ServerID: "s1", Tag: "china"}})
+	expectTags(t, c, `neoline_server_tag_info{server_id="s1",tag="china"} 1
+`)
+	c.Replace(nil)
+	if n := testutil.CollectAndCount(c); n != 0 {
+		t.Fatalf("series after all tags removed = %d, want 0", n)
+	}
+}
+
+func TestMonitorGroupMemberInfoMultipleGroupsAndUngrouped(t *testing.T) {
+	c := newMonitorGroupMemberCollector()
+	// m1 is in two groups, m2 (same server) only in g2, m3 is ungrouped and
+	// therefore has no entry at all.
+	c.Replace([]MonitorGroupMemberEntry{
+		{ServerID: "s1", MonitorID: "m1", GroupID: "g1", GroupName: "core"},
+		{ServerID: "s1", MonitorID: "m1", GroupID: "g2", GroupName: "edge"},
+		{ServerID: "s1", MonitorID: "m2", GroupID: "g2", GroupName: "edge"},
+		{ServerID: "s1", MonitorID: "m1", GroupID: "g1", GroupName: "dup"}, // duplicate membership
+		{ServerID: "s1", MonitorID: "", GroupID: "g1", GroupName: "core"},  // dropped
+	})
+	expectMembers(t, c, `neoline_monitor_group_member_info{group_id="g1",group_name="core",monitor_id="m1",server_id="s1"} 1
+neoline_monitor_group_member_info{group_id="g2",group_name="edge",monitor_id="m1",server_id="s1"} 1
+neoline_monitor_group_member_info{group_id="g2",group_name="edge",monitor_id="m2",server_id="s1"} 1
+`)
+}
+
+func TestMonitorGroupMemberInfoRenameDeleteAndRemoveMember(t *testing.T) {
+	c := newMonitorGroupMemberCollector()
+	c.Replace([]MonitorGroupMemberEntry{
+		{ServerID: "s1", MonitorID: "m1", GroupID: "g1", GroupName: "old"},
+		{ServerID: "s1", MonitorID: "m2", GroupID: "g1", GroupName: "old"},
+		{ServerID: "s1", MonitorID: "m1", GroupID: "g2", GroupName: "other"},
+	})
+
+	// Group g1 renamed, m2 removed from it, group g2 deleted.
+	c.Replace([]MonitorGroupMemberEntry{
+		{ServerID: "s1", MonitorID: "m1", GroupID: "g1", GroupName: "new"},
+	})
+	expectMembers(t, c, `neoline_monitor_group_member_info{group_id="g1",group_name="new",monitor_id="m1",server_id="s1"} 1
+`)
+	if n := testutil.CollectAndCount(c); n != 1 {
+		t.Fatalf("series = %d, want 1 (no stale name, member or group)", n)
+	}
+}
+
+func TestMetadataSeriesAreGatherable(t *testing.T) {
+	tags := newServerTagCollector()
+	members := newMonitorGroupMemberCollector()
+	tags.Replace([]ServerTagEntry{{ServerID: "s1", Tag: "a\xffb"}})
+	members.Replace([]MonitorGroupMemberEntry{{ServerID: "s1", MonitorID: "m1", GroupID: "g1", GroupName: "n\xff"}})
+	reg := prometheus.NewPedanticRegistry()
+	reg.MustRegister(tags, members)
+	for _, name := range []string{"neoline_server_tag_info", "neoline_monitor_group_member_info"} {
+		if n, err := testutil.GatherAndCount(reg, name); err != nil || n != 1 {
+			t.Fatalf("%s: count=%d err=%v, want 1 series and no error", name, n, err)
+		}
+	}
+}

@@ -20,7 +20,7 @@ import (
 type fakeStore struct {
 	store.Store
 	monitors []store.Monitor
-	metas    []store.MonitorMeta
+	metas    store.MetricMetadata
 	metaErr  error
 	saved    chan store.CheckResult
 }
@@ -29,7 +29,7 @@ func (f *fakeStore) ListEnabledMonitors(context.Context) ([]store.Monitor, error
 	return f.monitors, nil
 }
 
-func (f *fakeStore) ListMonitorMeta(context.Context) ([]store.MonitorMeta, error) {
+func (f *fakeStore) ListMetricMetadata(context.Context) (store.MetricMetadata, error) {
 	return f.metas, f.metaErr
 }
 
@@ -72,9 +72,9 @@ func TestReconcileDispatchesDueMonitors(t *testing.T) {
 }
 
 func TestRefreshMonitorInfoFollowsConfigAndKeepsSnapshotOnError(t *testing.T) {
-	fake := &fakeStore{metas: []store.MonitorMeta{
+	fake := &fakeStore{metas: store.MetricMetadata{Monitors: []store.MonitorMeta{
 		{ServerID: "srv_1", ServerName: "web", MonitorID: "mon_1", MonitorName: "https"},
-	}}
+	}}}
 	s := New(fake)
 	s.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	t.Cleanup(func() { metric.MonitorInfo.Replace(nil) })
@@ -85,21 +85,21 @@ func TestRefreshMonitorInfoFollowsConfigAndKeepsSnapshotOnError(t *testing.T) {
 	}
 
 	// Attribute changes replace the old label combination.
-	fake.metas = []store.MonitorMeta{
+	fake.metas = store.MetricMetadata{Monitors: []store.MonitorMeta{
 		{ServerID: "srv_1", ServerName: "web", ServerEnvironment: "prod", ServerRegion: "ap", MonitorID: "mon_1", MonitorName: "https", Kind: "https"},
-	}
+	}}
 	s.refreshMonitorInfo(context.Background())
 	if n := testutil.CollectAndCount(metric.MonitorInfo); n != 1 {
 		t.Fatalf("series after attribute update = %d, want 1", n)
 	}
-	fake.metas = []store.MonitorMeta{
+	fake.metas = store.MetricMetadata{Monitors: []store.MonitorMeta{
 		{ServerID: "srv_1", ServerName: "web", MonitorID: "mon_1", MonitorName: "https"},
-	}
+	}}
 	s.refreshMonitorInfo(context.Background())
 
 	// Transient store failure keeps the previous snapshot.
 	fake.metaErr = errors.New("boom")
-	fake.metas = nil
+	fake.metas = store.MetricMetadata{}
 	s.refreshMonitorInfo(context.Background())
 	if n := testutil.CollectAndCount(metric.MonitorInfo); n != 1 {
 		t.Fatalf("series after error = %d, want 1 (snapshot kept)", n)
@@ -110,5 +110,63 @@ func TestRefreshMonitorInfoFollowsConfigAndKeepsSnapshotOnError(t *testing.T) {
 	s.refreshMonitorInfo(context.Background())
 	if n := testutil.CollectAndCount(metric.MonitorInfo); n != 0 {
 		t.Fatalf("series after delete = %d, want 0", n)
+	}
+}
+
+func TestRefreshPublishesTagAndGroupMetadataAndKeepsThemOnError(t *testing.T) {
+	fake := &fakeStore{metas: store.MetricMetadata{
+		Monitors: []store.MonitorMeta{
+			{ServerID: "srv_1", ServerName: "web", MonitorID: "mon_1", MonitorName: "https"},
+			{ServerID: "srv_1", ServerName: "web", MonitorID: "mon_2", MonitorName: "tcp"},
+		},
+		ServerTags: []store.ServerTagMeta{{ServerID: "srv_1", Tag: "edge"}, {ServerID: "srv_1", Tag: "cn"}},
+		GroupMembers: []store.MonitorGroupMeta{
+			{ServerID: "srv_1", MonitorID: "mon_1", GroupID: "g1", GroupName: "core"},
+			{ServerID: "srv_1", MonitorID: "mon_1", GroupID: "g2", GroupName: "edge"},
+			{ServerID: "srv_1", MonitorID: "mon_2", GroupID: "g2", GroupName: "edge"},
+		},
+	}}
+	s := New(fake)
+	s.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	t.Cleanup(func() {
+		metric.MonitorInfo.Replace(nil)
+		metric.ServerTagInfo.Replace(nil)
+		metric.MonitorGroupMemberInfo.Replace(nil)
+	})
+
+	s.refreshMonitorInfo(context.Background())
+	if n := testutil.CollectAndCount(metric.MonitorInfo); n != 2 {
+		t.Fatalf("monitor_info series = %d, want 2 (still one per monitor)", n)
+	}
+	if n := testutil.CollectAndCount(metric.ServerTagInfo); n != 2 {
+		t.Fatalf("server_tag_info series = %d, want 2", n)
+	}
+	if n := testutil.CollectAndCount(metric.MonitorGroupMemberInfo); n != 3 {
+		t.Fatalf("group_member_info series = %d, want 3", n)
+	}
+
+	// A transient read failure keeps every snapshot.
+	fake.metaErr = errors.New("boom")
+	fake.metas = store.MetricMetadata{}
+	s.refreshMonitorInfo(context.Background())
+	if n := testutil.CollectAndCount(metric.MonitorGroupMemberInfo); n != 3 {
+		t.Fatalf("group_member_info series after error = %d, want 3 (snapshot kept)", n)
+	}
+
+	// Tag removed, group renamed, mon_2 removed from its group.
+	fake.metaErr = nil
+	fake.metas = store.MetricMetadata{
+		Monitors:   []store.MonitorMeta{{ServerID: "srv_1", ServerName: "web", MonitorID: "mon_1", MonitorName: "https"}},
+		ServerTags: []store.ServerTagMeta{{ServerID: "srv_1", Tag: "edge"}},
+		GroupMembers: []store.MonitorGroupMeta{
+			{ServerID: "srv_1", MonitorID: "mon_1", GroupID: "g2", GroupName: "edge-renamed"},
+		},
+	}
+	s.refreshMonitorInfo(context.Background())
+	if n := testutil.CollectAndCount(metric.ServerTagInfo); n != 1 {
+		t.Fatalf("server_tag_info series after removal = %d, want 1", n)
+	}
+	if n := testutil.CollectAndCount(metric.MonitorGroupMemberInfo); n != 1 {
+		t.Fatalf("group_member_info series after update = %d, want 1", n)
 	}
 }

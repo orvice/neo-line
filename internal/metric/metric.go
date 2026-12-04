@@ -135,6 +135,8 @@ var (
 func init() {
 	otel.PrometheusRegistry().MustRegister(
 		MonitorInfo,
+		ServerTagInfo,
+		MonitorGroupMemberInfo,
 		ProbesTotal,
 		ProbeDuration,
 		ProbeErrorsTotal,
@@ -265,4 +267,130 @@ func (c *monitorInfoCollector) Replace(entries []MonitorInfoEntry) {
 	c.mu.Lock()
 	c.entries = clean
 	c.mu.Unlock()
+}
+
+// ServerTagEntry is one tag configured on a server.
+type ServerTagEntry struct {
+	ServerID string
+	Tag      string
+}
+
+// MonitorGroupMemberEntry is one MonitorGroup membership of a monitor.
+type MonitorGroupMemberEntry struct {
+	ServerID  string
+	MonitorID string
+	GroupID   string
+	GroupName string
+}
+
+// infoCollector exports a metadata series (value always 1) from rows that are
+// replaced wholesale on every refresh, so removed tags, renamed groups and
+// dropped memberships disappear in one step and a scrape never observes a
+// half-built set.
+type infoCollector struct {
+	desc *prometheus.Desc
+
+	mu   sync.RWMutex
+	rows [][]string // label values, in desc label order
+}
+
+func newInfoCollector(name, help string, labels ...string) *infoCollector {
+	return &infoCollector{desc: prometheus.NewDesc(name, help, labels, nil)}
+}
+
+// Describe implements prometheus.Collector.
+func (c *infoCollector) Describe(ch chan<- *prometheus.Desc) { ch <- c.desc }
+
+// Collect implements prometheus.Collector.
+func (c *infoCollector) Collect(ch chan<- prometheus.Metric) {
+	c.mu.RLock()
+	rows := c.rows
+	c.mu.RUnlock()
+	for _, r := range rows {
+		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.GaugeValue, 1, r...)
+	}
+}
+
+// replace swaps the snapshot. Rows are de-duplicated on their first n label
+// values (the identity), first occurrence wins; rows with an empty identity
+// value are dropped and every label value is made valid UTF-8.
+func (c *infoCollector) replace(rows [][]string, identity int) {
+	seen := make(map[string]struct{}, len(rows))
+	clean := make([][]string, 0, len(rows))
+rows:
+	for _, r := range rows {
+		for _, v := range r[:identity] {
+			if v == "" {
+				continue rows
+			}
+		}
+		k := strings.Join(r[:identity], "\x00")
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		row := make([]string, len(r))
+		for i, v := range r {
+			row[i] = strings.ToValidUTF8(v, "\uFFFD")
+		}
+		clean = append(clean, row)
+	}
+	c.mu.Lock()
+	c.rows = clean
+	c.mu.Unlock()
+}
+
+// ServerTagCollector exports neoline_server_tag_info.
+type ServerTagCollector struct{ *infoCollector }
+
+// MonitorGroupMemberCollector exports neoline_monitor_group_member_info.
+type MonitorGroupMemberCollector struct{ *infoCollector }
+
+// ServerTagInfo exposes neoline_server_tag_info{server_id,tag} = 1, one series
+// per server and tag. A server without tags has no series. Filter servers by
+// tag with a join on server_id; see docs/features.md for PromQL examples.
+var ServerTagInfo = newServerTagCollector()
+
+// MonitorGroupMemberInfo exposes neoline_monitor_group_member_info{server_id,
+// monitor_id,group_id,group_name} = 1, one series per monitor and group it
+// belongs to. An ungrouped monitor has no series; a monitor in several groups
+// has one series per group. Join on (server_id, monitor_id); the group ID is
+// the stable key and the name is for display only.
+var MonitorGroupMemberInfo = newMonitorGroupMemberCollector()
+
+func newServerTagCollector() *ServerTagCollector {
+	return &ServerTagCollector{newInfoCollector(
+		"neoline_server_tag_info",
+		"Tags configured on servers (value is always 1). One series per server and tag; join on server_id.",
+		"server_id", "tag",
+	)}
+}
+
+func newMonitorGroupMemberCollector() *MonitorGroupMemberCollector {
+	return &MonitorGroupMemberCollector{newInfoCollector(
+		"neoline_monitor_group_member_info",
+		"MonitorGroup membership of monitors (value is always 1). One series per monitor and group; join on server_id and monitor_id, filter on group_id.",
+		"server_id", "monitor_id", "group_id", "group_name",
+	)}
+}
+
+// Replace swaps the exported snapshot. Entries are de-duplicated on
+// (server_id, tag); entries with an empty server ID or tag are dropped.
+func (c *ServerTagCollector) Replace(entries []ServerTagEntry) {
+	rows := make([][]string, 0, len(entries))
+	for _, e := range entries {
+		rows = append(rows, []string{e.ServerID, e.Tag})
+	}
+	c.replace(rows, 2)
+}
+
+// Replace swaps the exported snapshot. Entries are de-duplicated on
+// (server_id, monitor_id, group_id), first occurrence wins, so a membership
+// never produces two series; entries with an empty ID are dropped.
+func (c *MonitorGroupMemberCollector) Replace(entries []MonitorGroupMemberEntry) {
+	rows := make([][]string, 0, len(entries))
+	for _, e := range entries {
+		rows = append(rows, []string{e.ServerID, e.MonitorID, e.GroupID, e.GroupName})
+	}
+	c.replace(rows, 3)
 }

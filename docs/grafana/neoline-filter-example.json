@@ -1,0 +1,419 @@
+{
+  "title": "NeoLine Monitoring - Server tag / MonitorGroup 筛选示例",
+  "uid": "neoline-filter-example",
+  "description": "neoline_server_tag_info 与 neoline_monitor_group_member_info 的筛选示例；应用到现有 neoline-monitoring 时复制 templating 与两个表格的 expr。详见 docs/features.md「Server tag 与 MonitorGroup 筛选」。",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "tags": [
+    "neoline"
+  ],
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "hide": 0,
+        "current": {}
+      },
+      {
+        "name": "server_tag",
+        "label": "Server tag",
+        "description": "多选取并集；All 包含没有 tag 的 Server（__untagged__）。",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "query_result(label_replace(count by (tag) (neoline_server_tag_info), \"tag_name\", \"$1\", \"tag\", \"(.*)\") or label_replace(label_replace(vector(1), \"tag\", \"__untagged__\", \"\", \"\"), \"tag_name\", \"(无标签)\", \"\", \"\"))",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "query_result(label_replace(count by (tag) (neoline_server_tag_info), \"tag_name\", \"$1\", \"tag\", \"(.*)\") or label_replace(label_replace(vector(1), \"tag\", \"__untagged__\", \"\", \"\"), \"tag_name\", \"(无标签)\", \"\", \"\"))",
+        "regex": "/.*tag=\"(?<value>[^\"]+)\".*tag_name=\"(?<text>[^\"]+)\".*/",
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "refresh": 2,
+        "sort": 1,
+        "hide": 0
+      },
+      {
+        "name": "group",
+        "label": "MonitorGroup",
+        "description": "按稳定的 group_id 筛选，多选取并集，同一 Monitor 只显示一次；All 包含未分组的 Monitor（__ungrouped__）。",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "query_result(count by (group_id, group_name) (neoline_monitor_group_member_info) or label_replace(label_replace(vector(1), \"group_id\", \"__ungrouped__\", \"\", \"\"), \"group_name\", \"(未分组)\", \"\", \"\"))",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "query_result(count by (group_id, group_name) (neoline_monitor_group_member_info) or label_replace(label_replace(vector(1), \"group_id\", \"__ungrouped__\", \"\", \"\"), \"group_name\", \"(未分组)\", \"\", \"\"))",
+        "regex": "/.*group_id=\"(?<value>[^\"]+)\".*group_name=\"(?<text>[^\"]+)\".*/",
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "refresh": 2,
+        "sort": 1,
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Monitor 健康状态",
+      "description": "按 Server tag 与 MonitorGroup 筛选。Server tag 与 MonitorGroup 之间为交集；每个维度内多选为并集。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "(\n  neoline_monitor_status\n  * on (server_id, monitor_id) group_left (server_name, monitor_name)\n    neoline_monitor_info\n)\nand on (server_id)\n(\n  max by (server_id) (neoline_server_tag_info{tag=~\"$server_tag\"})\n  or\n  (\n    label_replace(max by (server_id) (neoline_monitor_info) unless on (server_id) neoline_server_tag_info, \"flag\", \"1\", \"\", \"\")\n    and on (flag)\n    label_replace(label_replace(vector(1), \"t\", \"__untagged__\", \"\", \"\"), \"flag\", \"1\", \"t\", \"$server_tag\")\n  )\n)\nand on (server_id, monitor_id)\n(\n  max by (server_id, monitor_id) (neoline_monitor_group_member_info{group_id=~\"$group\"})\n  or\n  (\n    label_replace(neoline_monitor_info unless on (server_id, monitor_id) neoline_monitor_group_member_info, \"flag\", \"1\", \"\", \"\")\n    and on (flag)\n    label_replace(label_replace(vector(1), \"g\", \"__ungrouped__\", \"\", \"\"), \"flag\", \"1\", \"g\", \"$group\")\n  )\n)",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Unknown",
+                  "color": "gray",
+                  "index": 0
+                },
+                "1": {
+                  "text": "Healthy",
+                  "color": "green",
+                  "index": 1
+                },
+                "2": {
+                  "text": "Warning",
+                  "color": "yellow",
+                  "index": 2
+                },
+                "3": {
+                  "text": "Critical",
+                  "color": "orange",
+                  "index": 3
+                },
+                "4": {
+                  "text": "Down",
+                  "color": "red",
+                  "index": 4
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "server_id": true,
+              "monitor_id": true,
+              "flag": true
+            },
+            "indexByName": {
+              "server_name": 0,
+              "monitor_name": 1,
+              "kind": 2,
+              "Value": 3
+            },
+            "renameByName": {
+              "server_name": "Server",
+              "monitor_name": "Monitor",
+              "kind": "Kind",
+              "Value": "值"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "证书剩余天数",
+      "description": "按 Server tag 与 MonitorGroup 筛选。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "(\n  neoline_certificate_days_remaining\n  * on (server_id, monitor_id) group_left (server_name, monitor_name)\n    neoline_monitor_info\n)\nand on (server_id)\n(\n  max by (server_id) (neoline_server_tag_info{tag=~\"$server_tag\"})\n  or\n  (\n    label_replace(max by (server_id) (neoline_monitor_info) unless on (server_id) neoline_server_tag_info, \"flag\", \"1\", \"\", \"\")\n    and on (flag)\n    label_replace(label_replace(vector(1), \"t\", \"__untagged__\", \"\", \"\"), \"flag\", \"1\", \"t\", \"$server_tag\")\n  )\n)\nand on (server_id, monitor_id)\n(\n  max by (server_id, monitor_id) (neoline_monitor_group_member_info{group_id=~\"$group\"})\n  or\n  (\n    label_replace(neoline_monitor_info unless on (server_id, monitor_id) neoline_monitor_group_member_info, \"flag\", \"1\", \"\", \"\")\n    and on (flag)\n    label_replace(label_replace(vector(1), \"g\", \"__ungrouped__\", \"\", \"\"), \"flag\", \"1\", \"g\", \"$group\")\n  )\n)",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "d",
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 7
+              },
+              {
+                "color": "yellow",
+                "value": 21
+              },
+              {
+                "color": "green",
+                "value": 30
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "server_id": true,
+              "monitor_id": true,
+              "flag": true
+            },
+            "indexByName": {
+              "server_name": 0,
+              "monitor_name": 1,
+              "kind": 2,
+              "Value": 3
+            },
+            "renameByName": {
+              "server_name": "Server",
+              "monitor_name": "Monitor",
+              "kind": "Kind",
+              "Value": "值"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "探测量（全局，不受筛选影响）",
+      "description": "全局统计：neoline_probe_*、neoline_monitor_status_changes_total 只带 kind / status / stage 标签，不含 server_id / monitor_id，因此不受 Server tag 与 MonitorGroup 筛选影响。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (kind) (rate(neoline_probe_total[$__rate_interval]))",
+          "legendFormat": "{{kind}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "探测耗时 P95（全局，不受筛选影响）",
+      "description": "全局统计：neoline_probe_*、neoline_monitor_status_changes_total 只带 kind / status / stage 标签，不含 server_id / monitor_id，因此不受 Server tag 与 MonitorGroup 筛选影响。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 20
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, kind) (rate(neoline_probe_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "{{kind}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "探测失败（全局，不受筛选影响）",
+      "description": "全局统计：neoline_probe_*、neoline_monitor_status_changes_total 只带 kind / status / stage 标签，不含 server_id / monitor_id，因此不受 Server tag 与 MonitorGroup 筛选影响。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 28
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (kind) (rate(neoline_probe_errors_total[$__rate_interval]))",
+          "legendFormat": "{{kind}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "状态切换（全局，不受筛选影响）",
+      "description": "全局统计：neoline_probe_*、neoline_monitor_status_changes_total 只带 kind / status / stage 标签，不含 server_id / monitor_id，因此不受 Server tag 与 MonitorGroup 筛选影响。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 28
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (kind, status) (increase(neoline_monitor_status_changes_total[$__rate_interval]))",
+          "legendFormat": "{{kind}}"
+        }
+      ]
+    }
+  ]
+}
