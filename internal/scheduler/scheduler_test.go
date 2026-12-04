@@ -84,6 +84,19 @@ func TestRefreshMonitorInfoFollowsConfigAndKeepsSnapshotOnError(t *testing.T) {
 		t.Fatalf("series = %d, want 1", n)
 	}
 
+	// Attribute changes replace the old label combination.
+	fake.metas = []store.MonitorMeta{
+		{ServerID: "srv_1", ServerName: "web", ServerEnvironment: "prod", ServerRegion: "ap", MonitorID: "mon_1", MonitorName: "https", Kind: "https"},
+	}
+	s.refreshMonitorInfo(context.Background())
+	if n := testutil.CollectAndCount(metric.MonitorInfo); n != 1 {
+		t.Fatalf("series after attribute update = %d, want 1", n)
+	}
+	fake.metas = []store.MonitorMeta{
+		{ServerID: "srv_1", ServerName: "web", MonitorID: "mon_1", MonitorName: "https"},
+	}
+	s.refreshMonitorInfo(context.Background())
+
 	// Transient store failure keeps the previous snapshot.
 	fake.metaErr = errors.New("boom")
 	fake.metas = nil

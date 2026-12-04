@@ -202,10 +202,13 @@ func (s *Scheduler) refreshMonitorInfo(ctx context.Context) {
 	entries := make([]metric.MonitorInfoEntry, 0, len(metas))
 	for _, m := range metas {
 		entries = append(entries, metric.MonitorInfoEntry{
-			ServerID:    m.ServerID,
-			ServerName:  m.ServerName,
-			MonitorID:   m.MonitorID,
-			MonitorName: m.MonitorName,
+			ServerID:          m.ServerID,
+			ServerName:        m.ServerName,
+			ServerEnvironment: m.ServerEnvironment,
+			ServerRegion:      m.ServerRegion,
+			MonitorID:         m.MonitorID,
+			MonitorName:       m.MonitorName,
+			Kind:              m.Kind,
 		})
 	}
 	metric.MonitorInfo.Replace(entries)

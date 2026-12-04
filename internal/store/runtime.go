@@ -14,10 +14,13 @@ import (
 // observability labels: only IDs and configured display names. It must never
 // grow target URLs, hosts, headers or credentials.
 type MonitorMeta struct {
-	ServerID    string
-	ServerName  string
-	MonitorID   string
-	MonitorName string
+	ServerID          string
+	ServerName        string
+	ServerEnvironment string // optional; empty for configs that predate the field
+	ServerRegion      string // optional; empty for configs that predate the field
+	MonitorID         string
+	MonitorName       string
+	Kind              string // monitor kind as stored; empty for configs that predate the field
 }
 
 // ListMonitorMeta returns the ID/display-name pair of every configured monitor
@@ -25,44 +28,63 @@ type MonitorMeta struct {
 // series that outlive a disable can still be resolved to names. Monitors whose
 // server no longer exists are skipped.
 func (s *MongoStore) ListMonitorMeta(ctx context.Context) ([]MonitorMeta, error) {
-	srvCursor, err := s.servers().Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"id": 1, "name": 1}))
+	srvCursor, err := s.servers().Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"id": 1, "name": 1, "environment": 1, "region": 1}))
 	if err != nil {
 		return nil, err
 	}
 	defer srvCursor.Close(ctx)
-	serverNames := make(map[string]string)
+	servers := make(map[string]Server)
 	for srvCursor.Next(ctx) {
 		var server Server
 		if err := srvCursor.Decode(&server); err != nil {
 			return nil, err
 		}
-		serverNames[server.ID] = server.Name
+		servers[server.ID] = server
 	}
 	if err := srvCursor.Err(); err != nil {
 		return nil, err
 	}
 
-	monCursor, err := s.monitors().Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"id": 1, "server_id": 1, "name": 1}))
+	monCursor, err := s.monitors().Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"id": 1, "server_id": 1, "name": 1, "kind": 1}))
 	if err != nil {
 		return nil, err
 	}
 	defer monCursor.Close(ctx)
-	var out []MonitorMeta
+	var monitors []Monitor
 	for monCursor.Next(ctx) {
 		var m Monitor
 		if err := monCursor.Decode(&m); err != nil {
 			return nil, err
 		}
-		name, ok := serverNames[m.ServerID]
-		if !ok {
-			continue
-		}
-		out = append(out, MonitorMeta{ServerID: m.ServerID, ServerName: name, MonitorID: m.ID, MonitorName: m.Name})
+		monitors = append(monitors, m)
 	}
 	if err := monCursor.Err(); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return buildMonitorMeta(servers, monitors), nil
+}
+
+// buildMonitorMeta joins monitors to their servers by ID. Monitors whose
+// server is unknown are skipped. Optional fields missing from older documents
+// stay empty.
+func buildMonitorMeta(servers map[string]Server, monitors []Monitor) []MonitorMeta {
+	var out []MonitorMeta
+	for _, m := range monitors {
+		srv, ok := servers[m.ServerID]
+		if !ok {
+			continue
+		}
+		out = append(out, MonitorMeta{
+			ServerID:          m.ServerID,
+			ServerName:        srv.Name,
+			ServerEnvironment: srv.Environment,
+			ServerRegion:      srv.Region,
+			MonitorID:         m.ID,
+			MonitorName:       m.Name,
+			Kind:              m.Kind,
+		})
+	}
+	return out
 }
 
 // ListEnabledMonitors returns every enabled monitor that belongs to an enabled

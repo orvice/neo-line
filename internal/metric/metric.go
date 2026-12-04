@@ -183,10 +183,13 @@ func StatusCode(status string) float64 {
 
 // MonitorInfoEntry is one row of monitor display metadata.
 type MonitorInfoEntry struct {
-	ServerID    string
-	ServerName  string
-	MonitorID   string
-	MonitorName string
+	ServerID          string
+	ServerName        string
+	ServerEnvironment string
+	ServerRegion      string
+	MonitorID         string
+	MonitorName       string
+	Kind              string
 }
 
 // monitorInfoCollector exports neoline_monitor_info from a snapshot that is
@@ -201,7 +204,7 @@ type monitorInfoCollector struct {
 }
 
 // MonitorInfo exposes neoline_monitor_info{server_id,monitor_id,server_name,
-// monitor_name} = 1. Names live only in this metadata series so that the
+// monitor_name,server_environment,server_region,kind} = 1. Names live only in this metadata series so that the
 // labels of the health, certificate and probe metrics stay unchanged. Join it
 // on (server_id, monitor_id); see docs/features.md for PromQL examples.
 var MonitorInfo = newMonitorInfoCollector()
@@ -210,8 +213,8 @@ func newMonitorInfoCollector() *monitorInfoCollector {
 	return &monitorInfoCollector{
 		desc: prometheus.NewDesc(
 			"neoline_monitor_info",
-			"Display names of monitors and their servers (value is always 1). Join on server_id and monitor_id.",
-			[]string{"server_id", "monitor_id", "server_name", "monitor_name"},
+			"Display names and descriptive attributes of monitors and their servers (value is always 1). Join on server_id and monitor_id.",
+			[]string{"server_id", "monitor_id", "server_name", "monitor_name", "server_environment", "server_region", "kind"},
 			nil,
 		),
 	}
@@ -227,7 +230,8 @@ func (c *monitorInfoCollector) Collect(ch chan<- prometheus.Metric) {
 	c.mu.RUnlock()
 	for _, e := range entries {
 		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.GaugeValue, 1,
-			e.ServerID, e.MonitorID, e.ServerName, e.MonitorName)
+			e.ServerID, e.MonitorID, e.ServerName, e.MonitorName,
+			e.ServerEnvironment, e.ServerRegion, e.Kind)
 	}
 }
 
@@ -249,10 +253,13 @@ func (c *monitorInfoCollector) Replace(entries []MonitorInfoEntry) {
 		}
 		seen[k] = struct{}{}
 		clean = append(clean, MonitorInfoEntry{
-			ServerID:    strings.ToValidUTF8(e.ServerID, "\uFFFD"),
-			MonitorID:   strings.ToValidUTF8(e.MonitorID, "\uFFFD"),
-			ServerName:  strings.ToValidUTF8(e.ServerName, "\uFFFD"),
-			MonitorName: strings.ToValidUTF8(e.MonitorName, "\uFFFD"),
+			ServerID:          strings.ToValidUTF8(e.ServerID, "\uFFFD"),
+			MonitorID:         strings.ToValidUTF8(e.MonitorID, "\uFFFD"),
+			ServerName:        strings.ToValidUTF8(e.ServerName, "\uFFFD"),
+			MonitorName:       strings.ToValidUTF8(e.MonitorName, "\uFFFD"),
+			ServerEnvironment: strings.ToValidUTF8(e.ServerEnvironment, "\uFFFD"),
+			ServerRegion:      strings.ToValidUTF8(e.ServerRegion, "\uFFFD"),
+			Kind:              strings.ToValidUTF8(e.Kind, "\uFFFD"),
 		})
 	}
 	c.mu.Lock()
