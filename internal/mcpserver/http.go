@@ -33,9 +33,13 @@ const (
 // mcp_tokens collection, plus the optional static MCP_AUTH_TOKEN env value.
 func Register(r *gin.Engine, st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager) {
 	server := NewServer(st, ssh, jobs)
+	// None of the tools use sampling, roots, elicitation or server-initiated
+	// notifications, so run stateless with plain JSON responses. This avoids a
+	// silent standalone SSE stream (GET) that proxies idle-time out, and avoids
+	// in-memory sessions that break across restarts and replicas.
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return server
-	}, nil)
+	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 
 	group := r.Group("/api/mcp")
 	group.Use(authRequired(st))
