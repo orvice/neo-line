@@ -121,7 +121,7 @@ tracker 配置的 `interval_seconds` 在**同一窗口内**作为额外上界：
 
 | 配置项 | 默认 | 说明 |
 | :--- | :--- | :--- |
-| `ip_history.enabled` | `true` | 后台采样开关。worker 只查询管理员显式配置过的 Server，未配置的部署完全空闲 |
+| `ip_history.enabled` | `true` | 整个 DDNS 观测引擎的开关。设为 `false` 时 `bootstrap.InitIPHistory` 返回 nil manager：后台采样停止、Connect `RefreshServerIP` 返回 `Unimplemented`、MCP 三个 IP 工具全部不注册；仅 7 个直接读写 MongoDB 的 Connect RPC（配置/历史/授权）仍可用。详见「回滚说明」 |
 | `ip_history.retention_days` | `365` | 历史保留天数 |
 | `ip_history.dns_servers` | `[]` | 覆盖递归 DNS；留空读取 `/etc/resolv.conf` |
 | `ip_history.dns_timeout_seconds` | `5` | 单次解析超时 |
@@ -252,14 +252,25 @@ proxy_set_header X-IP-Refresh-Token $http_x_ip_refresh_token;
 
 本功能是纯增量：三个新集合、新 proto 文件、新服务，**不修改** `servers` / `monitors` / `mcp_tokens` 结构与 `server.proto`。因此回滚不会破坏既有监控数据。按需选择粒度：
 
-### 第 1 步：关闭后台采样（最快，零代码改动）
+### 第 1 步：关闭整个观测引擎（最快，零代码改动）
 
 ```yaml
 ip_history:
   enabled: false
 ```
 
-后台 worker 不再查询 DNS。**手动刷新与 API 仍可用**（如需一并关闭，继续第 2 步）。已记录的数据保持不变。
+`enabled: false` 会让 `bootstrap.InitIPHistory` 返回 nil manager，因此**整条观测链路一并停用**：
+
+| 能力 | `enabled: false` 后 |
+| :--- | :--- |
+| 后台定时采样 worker | **停止**（不再查询 DNS，不再写历史） |
+| Connect `RefreshServerIP`（手动刷新） | **返回 `Unimplemented`（501）**，不执行任何解析 |
+| MCP `get_server_ip` / `list_server_ip_history` / `refresh_server_ip` | **三个工具全部不注册** |
+| Connect 其余 7 个 RPC（`GetServerIPTracker` / `UpsertServerIPTracker` / `DeleteServerIPTracker` / `ListServerIPHistory` / `ListServerIPRefreshGrants` / `GrantServerIPRefresh` / `RevokeServerIPRefresh`） | **仍可用**（直接读写 MongoDB，不依赖 manager） |
+
+也就是说：关闭后仍可通过 API 查看、配置、分页读取历史与授权，但**没有任何组件会主动或手动重新观测 DNS**。已记录的 tracker 当前态与历史数据保持不变。
+
+> 注意：不存在「只停后台采样、保留手动刷新」的开关。若需要保留手动刷新而仅停掉定时轮询，必须改代码（让 `InitIPHistory` 在 `enabled: false` 时仍构造 manager 并只跳过 `StartBackground`），本版本未提供。
 
 ### 第 2 步：回滚代码
 

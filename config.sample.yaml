@@ -65,7 +65,9 @@ log:
 # 公网 IP 追踪（DDNS 观测）。仅记录 DNS 观测结果，不代表云端实际地址，
 # 也不会触发任何换 IP 动作。所有追踪配置与历史均存储在 MongoDB。
 # ip_history:
-#   enabled: true                  # 后台采样开关，默认 true；仅采样管理员显式配置的 Server
+#   enabled: true                  # 整个观测引擎开关，默认 true。设为 false 会停用 iphistory.Manager：后台采样停止、
+#                                  # Connect RefreshServerIP 返回 Unimplemented、MCP 三个 IP 工具不注册；
+#                                  # 仅 7 个直接读写 MongoDB 的 Connect RPC（配置/历史/授权）仍可用
 #   retention_days: 365            # server_ip_history 保留天数，默认 365 天（TTL 索引）
 #   dns_servers: []                # 覆盖递归 DNS；留空读取 /etc/resolv.conf
 #   dns_timeout_seconds: 5         # 单次解析超时，默认 5 秒
