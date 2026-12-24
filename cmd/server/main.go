@@ -27,10 +27,19 @@ import (
 )
 
 type runtimeConfig struct {
-	Mongo   mongoConfig   `yaml:"mongo"`
-	Redis   redisConfig   `yaml:"redis"`
-	Archive archiveConfig `yaml:"archive"`
-	SSH     sshConfig     `yaml:"ssh"`
+	Mongo     mongoConfig     `yaml:"mongo"`
+	Redis     redisConfig     `yaml:"redis"`
+	Archive   archiveConfig   `yaml:"archive"`
+	SSH       sshConfig       `yaml:"ssh"`
+	IPHistory ipHistoryConfig `yaml:"ip_history"`
+}
+
+// ipHistoryConfig holds the DDNS IP tracking runtime parameters that are not
+// monitoring business configuration, so they may live in Butterfly config.
+type ipHistoryConfig struct {
+	// RetentionDays is how long server_ip_history rows are kept. Zero keeps
+	// store.DefaultIPHistoryRetentionDays (365 days).
+	RetentionDays int `yaml:"retention_days"`
 }
 
 type sshConfig struct {
@@ -129,6 +138,9 @@ func main() {
 					return fmt.Errorf("ensure group indexes: %w", err)
 				}
 				if err := bootstrap.EnsureCertificateIndexes(ctx, mongoStore); err != nil {
+					return err
+				}
+				if err := bootstrap.EnsureServerIPHistoryIndexes(ctx, mongoStore, appCfg.IPHistory.RetentionDays); err != nil {
 					return err
 				}
 				if err := mongoStore.EnsureMcpTokenIndexes(ctx); err != nil {

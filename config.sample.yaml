@@ -61,3 +61,8 @@ redis:
 log:
   level: "info"    # debug / info / warn / error
   format: "text"   # text / json
+
+# 公网 IP 追踪（DDNS 观测）。仅记录 DNS 观测结果，不代表云端实际地址，
+# 也不会触发任何换 IP 动作。所有追踪配置与历史均存储在 MongoDB。
+# ip_history:
+#   retention_days: 365   # server_ip_history 保留天数，默认 365 天（TTL 索引）
