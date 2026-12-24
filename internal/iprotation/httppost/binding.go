@@ -16,10 +16,10 @@ import (
 var (
 	// ErrInsecureEndpoint is returned for a plain-http endpoint when the policy
 	// does not allow it. Production policy requires https.
-	ErrInsecureEndpoint = errors.New("endpoint must use https")
+	ErrInsecureEndpoint = iprotation.ErrInsecureEndpoint
 	// ErrEndpointNotPermitted is returned when the endpoint is a literal IP in
 	// a range the policy forbids (loopback, private, link-local, ...).
-	ErrEndpointNotPermitted = errors.New("endpoint destination is not permitted")
+	ErrEndpointNotPermitted = iprotation.ErrEndpointNotPermitted
 	// ErrInvalidCredential is returned for a credential that cannot be sent as
 	// a header value.
 	ErrInvalidCredential = errors.New("credential contains characters that are not allowed")

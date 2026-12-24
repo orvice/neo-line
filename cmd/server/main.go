@@ -231,16 +231,20 @@ func main() {
 					ipRotationExec = executor.New(
 						mongoStore,
 						factory,
-						executor.NetObserver{},
+						executor.NetObserver{
+							AllowPrivateDestinations: appCfg.IPRotation.AllowPrivateDestinations,
+						},
 						func(ctx context.Context, ref string) error {
 							_, err := (httppost.EnvCredentialResolver{}).Resolve(ctx, ref)
 							return err
 						},
 						slog.Default().With("component", "ip-rotation-executor"),
 						executor.Config{
-							PollInterval:    time.Duration(appCfg.IPRotation.PollIntervalSeconds) * time.Second,
-							ConfirmationTTL: time.Duration(appCfg.IPRotation.ConfirmationTTLSeconds) * time.Second,
-							DispatchLease:   time.Duration(appCfg.IPRotation.DispatchLeaseSeconds) * time.Second,
+							PollInterval:             time.Duration(appCfg.IPRotation.PollIntervalSeconds) * time.Second,
+							ConfirmationTTL:          time.Duration(appCfg.IPRotation.ConfirmationTTLSeconds) * time.Second,
+							DispatchLease:            time.Duration(appCfg.IPRotation.DispatchLeaseSeconds) * time.Second,
+							AllowInsecureHTTP:        appCfg.IPRotation.AllowInsecureHTTP,
+							AllowPrivateDestinations: appCfg.IPRotation.AllowPrivateDestinations,
 						},
 					)
 					log.Println("ip rotation executor enabled")

@@ -9,8 +9,11 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"time"
+
+	"github.com/orvice/neo-line/internal/iprotation"
 )
 
 // NetObserver is the production Observer. It uses the system resolver for DDNS
@@ -26,6 +29,10 @@ type NetObserver struct {
 	HTTPClient *http.Client
 	// Timeout bounds each observation. Default 10s.
 	Timeout time.Duration
+	// AllowPrivateDestinations permits loopback / private / link-local
+	// destinations. Production must keep it false to block SSRF to internal
+	// networks or cloud metadata endpoints; tests/local simulators may enable it.
+	AllowPrivateDestinations bool
 }
 
 const (
@@ -68,20 +75,37 @@ func (o NetObserver) ResolveIPv4(ctx context.Context, hostname string) ([]netip.
 }
 
 // CheckHTTPS fetches rawURL over HTTPS and returns nil only when the TLS
-// handshake verified and the response was 2xx. Redirects are followed within
-// the same host only, so a redirect cannot mask an unreachable service.
+// handshake verified and the response was 2xx. Redirects are never followed
+// (3xx fails the check), proxies are never used, and dialed addresses must be
+// public unless AllowPrivateDestinations is explicitly enabled.
 func (o NetObserver) CheckHTTPS(ctx context.Context, rawURL string) error {
-	if strings.TrimSpace(rawURL) == "" {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
 		return errors.New("observer: url is required")
+	}
+	if _, err := iprotation.ValidateVerificationURL(rawURL); err != nil {
+		return err
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return iprotation.ErrInvalidVerificationURL
+	}
+	if ip, perr := netip.ParseAddr(u.Hostname()); perr == nil && !o.AllowPrivateDestinations && !iprotation.DestinationAllowed(ip) {
+		return iprotation.ErrDestinationBlocked
 	}
 	ctx, cancel := context.WithTimeout(ctx, o.timeout())
 	defer cancel()
 	client := o.HTTPClient
 	if client == nil {
+		dialer := &net.Dialer{
+			Timeout: o.timeout(),
+			Control: iprotation.DialGuardControl(o.AllowPrivateDestinations),
+		}
 		client = &http.Client{
 			Timeout: o.timeout(),
 			Transport: &http.Transport{
 				Proxy:             nil,
+				DialContext:       dialer.DialContext,
 				DisableKeepAlives: true,
 				TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
 			},

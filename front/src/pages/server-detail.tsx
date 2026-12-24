@@ -385,7 +385,21 @@ export function ServerDetailPage() {
         </TabsContent>
 
         <TabsContent value="ip-rotation">
-          <IPRotationPanel serverId={serverId} canManage={user?.role === "admin"} />
+          <IPRotationPanel
+            serverId={serverId}
+            canView={
+              user?.role === "admin" ||
+              user?.role === "ip_rotation_viewer" ||
+              user?.role === "ip_rotation_configurator" ||
+              user?.role === "ip_rotation_operator"
+            }
+            canConfigure={
+              user?.role === "admin" || user?.role === "ip_rotation_configurator"
+            }
+            canExecute={
+              user?.role === "admin" || user?.role === "ip_rotation_operator"
+            }
+          />
         </TabsContent>
       </Tabs>
 

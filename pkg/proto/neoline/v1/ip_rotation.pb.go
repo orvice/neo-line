@@ -2367,8 +2367,14 @@ type ResolveIPRotationOperationRequest struct {
 	// Server. Only used when observation is inconclusive; the operation still
 	// resolves from observation when it is conclusive.
 	ConfirmObservedIp bool `protobuf:"varint,4,opt,name=confirm_observed_ip,json=confirmObservedIp,proto3" json:"confirm_observed_ip,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Mark an OUTCOME_UNKNOWN (or lease-expired unobservable DISPATCHING)
+	// operation as RECOVERY_FAILED when the outcome cannot be confirmed by
+	// observation. Releases the in-flight slot while keeping the Server's current
+	// IP UNVERIFIED until an admin re-confirms it with SetIPRotationCurrentIP.
+	// Mutually exclusive with observed_ip. Never sends a POST.
+	MarkRecoveryFailed bool `protobuf:"varint,5,opt,name=mark_recovery_failed,json=markRecoveryFailed,proto3" json:"mark_recovery_failed,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ResolveIPRotationOperationRequest) Reset() {
@@ -2425,6 +2431,13 @@ func (x *ResolveIPRotationOperationRequest) GetObservedIp() string {
 func (x *ResolveIPRotationOperationRequest) GetConfirmObservedIp() bool {
 	if x != nil {
 		return x.ConfirmObservedIp
+	}
+	return false
+}
+
+func (x *ResolveIPRotationOperationRequest) GetMarkRecoveryFailed() bool {
+	if x != nil {
+		return x.MarkRecoveryFailed
 	}
 	return false
 }
@@ -2636,13 +2649,14 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\n" +
 	"operations\x18\x01 \x03(\v2\x1f.neoline.v1.IPRotationOperationR\n" +
 	"operations\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xb4\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xe6\x01\n" +
 	"!ResolveIPRotationOperationRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12!\n" +
 	"\foperation_id\x18\x02 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vobserved_ip\x18\x03 \x01(\tR\n" +
 	"observedIp\x12.\n" +
-	"\x13confirm_observed_ip\x18\x04 \x01(\bR\x11confirmObservedIp\"\x7f\n" +
+	"\x13confirm_observed_ip\x18\x04 \x01(\bR\x11confirmObservedIp\x120\n" +
+	"\x14mark_recovery_failed\x18\x05 \x01(\bR\x12markRecoveryFailed\"\x7f\n" +
 	"\"ResolveIPRotationOperationResponse\x12=\n" +
 	"\toperation\x18\x01 \x01(\v2\x1f.neoline.v1.IPRotationOperationR\toperation\x12\x1a\n" +
 	"\bresolved\x18\x02 \x01(\bR\bresolved*l\n" +

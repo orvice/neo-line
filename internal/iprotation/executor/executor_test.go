@@ -2,7 +2,10 @@ package executor
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -263,6 +266,12 @@ func TestPreconditionChangeBlocksPost(t *testing.T) {
 				cfg := f.configs["tw1"]
 				cfg.Enabled = false
 				f.configs["tw1"] = cfg
+			},
+			code: iprotation.ErrCodeConfigChanged,
+		},
+		"config deleted": {
+			mutate: func(f *fakeStore) {
+				delete(f.configs, "tw1")
 			},
 			code: iprotation.ErrCodeConfigChanged,
 		},
@@ -634,9 +643,21 @@ func TestMCPSubmitNamesTheConfirmingHuman(t *testing.T) {
 	st := newFakeStore()
 	st.seed("tw1", oldIP, nil)
 	svc := newTestService(st, &fakeFactory{provider: &fakeProvider{result: changedResult()}}, &fakeObserver{})
-	pf, err := svc.Preflight(context.Background(), "tw1", "human@example.test", "mcp")
-	if err != nil || !pf.Eligible {
-		t.Fatalf("preflight: %v %v", err, pf.Issues)
+
+	// MCP preflight is read-only and never mints an execution confirmation.
+	mcpPF, err := svc.Preflight(context.Background(), "tw1", "human@example.test", "mcp")
+	if err != nil || !mcpPF.Eligible {
+		t.Fatalf("mcp preflight: %v %v", err, mcpPF.Issues)
+	}
+	if mcpPF.ConfirmationID != "" {
+		t.Fatalf("mcp preflight minted a confirmation id: %q", mcpPF.ConfirmationID)
+	}
+
+	// Only an authenticated human admin session (source=api) creates a live
+	// confirmation that MCP can consume on that human's behalf.
+	pf, err := svc.Preflight(context.Background(), "tw1", "human@example.test", "api")
+	if err != nil || !pf.Eligible || pf.ConfirmationID == "" {
+		t.Fatalf("api preflight: %v %v id=%q", err, pf.Issues, pf.ConfirmationID)
 	}
 	op, _, err := svc.Submit(context.Background(), SubmitRequest{
 		ServerID: "tw1", IdempotencyKey: "key-00000001", ExpectedIP: oldIP,
@@ -747,6 +768,9 @@ func TestVerificationNeverPromotesFailedAcceptance(t *testing.T) {
 	op := confirmed(t, svc, st, "tw1", "key-00000001", oldIP, "")
 	// Force the operation into verifying with a failed acceptance check, as a
 	// corrupted or partially-written record could.
+	if _, err := st.ClaimIPRotationDispatch(context.Background(), op.ID, st.now, time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.MarkIPRotationVerifying(context.Background(), op.ID, 0, newIP,
 		st.now.Add(30*time.Second), st.now, []store.IPRotationVerification{
 			{Kind: string(iprotation.VerificationProviderAccepted), State: string(iprotation.VerificationFailed)},
@@ -780,6 +804,9 @@ func TestMissingDeadlineStillTerminates(t *testing.T) {
 	obs := &fakeObserver{dns: map[string][]string{"tw1.example.test": {oldIP}}, httpsErr: map[string]error{}}
 	svc := newTestService(st, &fakeFactory{provider: &fakeProvider{result: changedResult()}}, obs)
 	op := confirmed(t, svc, st, "tw1", "key-00000001", oldIP, "")
+	if _, err := st.ClaimIPRotationDispatch(context.Background(), op.ID, st.now, time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.MarkIPRotationVerifying(context.Background(), op.ID, 200, newIP,
 		st.now.Add(30*time.Second), st.now, []store.IPRotationVerification{
 			{Kind: string(iprotation.VerificationProviderAccepted), State: string(iprotation.VerificationPassed)},
@@ -816,7 +843,7 @@ func TestSubmitRejectsDifferentConfirmer(t *testing.T) {
 	st := newFakeStore()
 	st.seed("tw1", oldIP, nil)
 	svc := newTestService(st, &fakeFactory{provider: &fakeProvider{result: changedResult()}}, &fakeObserver{})
-	pf, err := svc.Preflight(context.Background(), "tw1", "human@example.test", "mcp")
+	pf, err := svc.Preflight(context.Background(), "tw1", "human@example.test", "api")
 	if err != nil || !pf.Eligible {
 		t.Fatalf("preflight: %v %v", err, pf.Issues)
 	}
@@ -827,5 +854,526 @@ func TestSubmitRejectsDifferentConfirmer(t *testing.T) {
 	})
 	if !errors.Is(err, store.ErrIPRotationConfirmationInvalid) {
 		t.Fatalf("submit with a different confirmer: %v, want confirmation invalid", err)
+	}
+}
+
+// P0-1: provider_accepted is passed ONLY for configured success status codes;
+// 3xx/4xx/pre-connect/call-error are failed, 5xx/unconfigured-2xx/post-connect
+// are inconclusive; public_ip_changed is failed on OutcomeUnchanged.
+func TestVerificationsForAllProviderOutcomes(t *testing.T) {
+	verifState := func(vs []store.IPRotationVerification, kind iprotation.VerificationKind) string {
+		for _, v := range vs {
+			if v.Kind == string(kind) {
+				return v.State
+			}
+		}
+		return ""
+	}
+
+	cases := []struct {
+		name          string
+		result        iprotation.Result
+		submitErr     error
+		wantStatus    iprotation.Status
+		wantAccepted  iprotation.VerificationState
+		wantIPChanged iprotation.VerificationState
+	}{
+		{
+			name: "403 rejected",
+			result: iprotation.Result{
+				Outcome: iprotation.OutcomeUnchanged, ErrorCode: iprotation.ErrCodeProviderRejected,
+				HTTPStatus: 403, Summary: "provider rejected the request with HTTP 403",
+			},
+			wantStatus:    iprotation.StatusFailed,
+			wantAccepted:  iprotation.VerificationFailed,
+			wantIPChanged: iprotation.VerificationFailed,
+		},
+		{
+			name: "302 redirect rejected",
+			result: iprotation.Result{
+				Outcome: iprotation.OutcomeUnchanged, ErrorCode: iprotation.ErrCodeProviderRejected,
+				HTTPStatus: 302, Summary: "provider responded with HTTP 302; redirects are not followed",
+			},
+			wantStatus:    iprotation.StatusFailed,
+			wantAccepted:  iprotation.VerificationFailed,
+			wantIPChanged: iprotation.VerificationFailed,
+		},
+		{
+			name: "pre-connect dial/TLS error",
+			result: iprotation.Result{
+				Outcome: iprotation.OutcomeUnchanged, ErrorCode: iprotation.ErrCodeProviderUnreachable,
+				HTTPStatus: 0, Summary: "TLS handshake failed; request not sent",
+			},
+			wantStatus:    iprotation.StatusFailed,
+			wantAccepted:  iprotation.VerificationFailed,
+			wantIPChanged: iprotation.VerificationFailed,
+		},
+		{
+			name: "500 internal server error",
+			result: iprotation.Result{
+				Outcome: iprotation.OutcomeUnknown, ErrorCode: iprotation.ErrCodeResultUnverifiable,
+				HTTPStatus: 500, Summary: "provider failed with HTTP 500; result unknown",
+			},
+			wantStatus:    iprotation.StatusOutcomeUnknown,
+			wantAccepted:  iprotation.VerificationInconclusive,
+			wantIPChanged: iprotation.VerificationInconclusive,
+		},
+		{
+			name: "unconfigured 202 status",
+			result: iprotation.Result{
+				Outcome: iprotation.OutcomeUnknown, ErrorCode: iprotation.ErrCodeResultUnverifiable,
+				HTTPStatus: 202, Summary: "provider responded with HTTP 202, which is not a configured success code; result unknown",
+			},
+			wantStatus:    iprotation.StatusOutcomeUnknown,
+			wantAccepted:  iprotation.VerificationInconclusive,
+			wantIPChanged: iprotation.VerificationInconclusive,
+		},
+		{
+			name: "post-connect timeout",
+			result: iprotation.Result{
+				Outcome: iprotation.OutcomeUnknown, ErrorCode: iprotation.ErrCodeProviderTimeout,
+				HTTPStatus: 0, Summary: "timed out waiting for provider response; result unknown",
+			},
+			wantStatus:    iprotation.StatusOutcomeUnknown,
+			wantAccepted:  iprotation.VerificationInconclusive,
+			wantIPChanged: iprotation.VerificationInconclusive,
+		},
+		{
+			name:          "provider submit Go error",
+			submitErr:     errors.New("unexpected provider fault"),
+			wantStatus:    iprotation.StatusOutcomeUnknown,
+			wantAccepted:  iprotation.VerificationFailed,
+			wantIPChanged: iprotation.VerificationInconclusive,
+		},
+		{
+			name: "configured 200 ip unchanged",
+			result: iprotation.Result{
+				Outcome: iprotation.OutcomeUnchanged, ErrorCode: iprotation.ErrCodeIPNotChanged,
+				HTTPStatus: 200, Summary: "provider reported the same public IPv4 address",
+			},
+			wantStatus:    iprotation.StatusUnchanged,
+			wantAccepted:  iprotation.VerificationPassed,
+			wantIPChanged: iprotation.VerificationFailed,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.seed("tw1", oldIP, nil)
+			provider := &fakeProvider{result: tc.result, err: tc.submitErr}
+			svc := newTestService(st, &fakeFactory{provider: provider}, &fakeObserver{})
+			op := confirmed(t, svc, st, "tw1", "key-00000001", oldIP, "")
+			svc.RunOnce(context.Background())
+
+			got, err := st.GetIPRotationOperation(context.Background(), "tw1", op.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != string(tc.wantStatus) {
+				t.Fatalf("status = %s, want %s", got.Status, tc.wantStatus)
+			}
+			if gotAcc := verifState(got.Verifications, iprotation.VerificationProviderAccepted); gotAcc != string(tc.wantAccepted) {
+				t.Fatalf("provider_accepted = %q, want %q", gotAcc, tc.wantAccepted)
+			}
+			if gotIP := verifState(got.Verifications, iprotation.VerificationPublicIPChanged); gotIP != string(tc.wantIPChanged) {
+				t.Fatalf("public_ip_changed = %q, want %q", gotIP, tc.wantIPChanged)
+			}
+		})
+	}
+}
+
+// P0-2: a replica seeing a precondition failure after another replica already
+// claimed DISPATCHING must not abort the in-flight operation or release the slot.
+func TestPreconditionFailureCannotInterruptDispatching(t *testing.T) {
+	st := newFakeStore()
+	st.seed("tw1", oldIP, nil)
+	svc := newTestService(st, &fakeFactory{provider: &fakeProvider{result: changedResult()}}, &fakeObserver{})
+	op := confirmed(t, svc, st, "tw1", "key-00000001", oldIP, "")
+
+	// Replica A claims DISPATCHING.
+	if _, err := st.ClaimIPRotationDispatch(context.Background(), op.ID, st.now, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	// Config revision changes while Replica A is inside provider.Submit.
+	cfg := st.configs["tw1"]
+	cfg.Revision++
+	st.configs["tw1"] = cfg
+
+	// Replica B still holds the stale PENDING_DISPATCH candidate and runs execute.
+	err := svc.execute(context.Background(), store.IPRotationDispatchCandidate{Operation: op, Config: cfg})
+	if !errors.Is(err, ErrNotExecutable) {
+		t.Fatalf("stale replica execute = %v, want ErrNotExecutable", err)
+	}
+	got, _ := st.GetIPRotationOperation(context.Background(), "tw1", op.ID)
+	if got.Status != string(iprotation.StatusAccepted) || got.ExecutionState != string(iprotation.ExecutionDispatching) {
+		t.Fatalf("in-flight dispatch was clobbered: status=%s exec=%s", got.Status, got.ExecutionState)
+	}
+	if _, inFlightErr := st.FindIPRotationInFlightForSlot(context.Background(), "server:tw1"); inFlightErr != nil {
+		t.Fatalf("slot was released prematurely: %v", inFlightErr)
+	}
+}
+
+// P0-2: an operation whose confirmation expired between Submit and dispatch is
+// refused with confirmation_expired and sends no POST.
+func TestExpiredConfirmationRefusedBeforeDispatch(t *testing.T) {
+	st := newFakeStore()
+	st.seed("tw1", oldIP, nil)
+	provider := &fakeProvider{result: changedResult()}
+	svc := newTestService(st, &fakeFactory{provider: provider}, &fakeObserver{})
+	op := confirmed(t, svc, st, "tw1", "key-00000001", oldIP, "")
+
+	// Advance past the 2-minute confirmation TTL before RunOnce dispatches.
+	st.advance(3 * time.Minute)
+	svc.RunOnce(context.Background())
+
+	if provider.submitCount() != 0 {
+		t.Fatalf("POST sent for expired confirmation: %d", provider.submitCount())
+	}
+	got, _ := st.GetIPRotationOperation(context.Background(), "tw1", op.ID)
+	if got.Status != string(iprotation.StatusFailed) || got.ErrorCode != string(iprotation.ErrCodeConfirmationExpired) {
+		t.Fatalf("got status=%s code=%s, want failed/confirmation_expired", got.Status, got.ErrorCode)
+	}
+}
+
+// P0-2: a CAS loser in CompleteIPRotationOperation never pollutes current_ip.
+func TestCompleteCASLoserDoesNotPolluteCurrentIP(t *testing.T) {
+	st := newFakeStore()
+	st.seed("tw1", oldIP, nil)
+	svc := newTestService(st, &fakeFactory{provider: &fakeProvider{result: changedResult()}}, &fakeObserver{})
+	op := confirmed(t, svc, st, "tw1", "key-00000001", oldIP, "")
+	svc.RunOnce(context.Background())
+
+	// Operation is already changed -> newIP. A stale completion trying to mark
+	// outcome_unknown or failed must lose CAS and leave current_ip intact.
+	if _, err := st.CompleteIPRotationOperation(context.Background(), store.IPRotationCompletion{
+		OperationID: op.ID, ServerID: "tw1", To: iprotation.StatusOutcomeUnknown, Now: st.now,
+	}); !errors.Is(err, store.ErrIPRotationTransition) {
+		t.Fatalf("stale completion err = %v, want ErrIPRotationTransition", err)
+	}
+	cur, _ := st.GetIPRotationCurrentIP(context.Background(), "tw1")
+	if cur.Address != newIP || cur.State != string(iprotation.IPStateConfirmed) {
+		t.Fatalf("current_ip polluted: %+v", cur)
+	}
+}
+
+// P0-3: after a crash, seeing previous_ip once on DDNS must NOT release the slot
+// as unchanged/execution_not_dispatched; it retries across the verification
+// window and moves to outcome_unknown if unchanged by the deadline.
+func TestCrashedDispatchSeeingPreviousIPRetriesThenOutcomeUnknown(t *testing.T) {
+	st := newFakeStore()
+	st.seed("tw1", oldIP, func(c *store.IPRotationConfig) {
+		c.DDNSHostname = "tw1.example.test"
+		c.VerificationTimeoutSeconds = 30
+		c.VerificationIntervalSeconds = 5
+	})
+	provider := &fakeProvider{result: changedResult()}
+	obs := &fakeObserver{dns: map[string][]string{"tw1.example.test": {oldIP}}, httpsErr: map[string]error{}}
+	svc := newTestService(st, &fakeFactory{provider: provider}, obs)
+	op := confirmed(t, svc, st, "tw1", "key-00000001", oldIP, "")
+
+	if _, err := st.ClaimIPRotationDispatch(context.Background(), op.ID, st.now, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	st.advance(2 * time.Minute)
+	svc.RunOnce(context.Background())
+
+	got, _ := st.GetIPRotationOperation(context.Background(), "tw1", op.ID)
+	if got.Status != string(iprotation.StatusAccepted) || got.ExecutionState != string(iprotation.ExecutionVerifying) {
+		t.Fatalf("after first recovery check: status=%s exec=%s, want accepted/verifying (slot held)", got.Status, got.ExecutionState)
+	}
+	if pf, _ := svc.Preflight(context.Background(), "tw1", "admin@example.test", "api"); pf.Eligible {
+		t.Fatal("slot released while crashed dispatch is still within observation window")
+	}
+
+	// Expire the verification window while DDNS still returns previous_ip.
+	st.advance(time.Minute)
+	svc.RunOnce(context.Background())
+
+	got, _ = st.GetIPRotationOperation(context.Background(), "tw1", op.ID)
+	if got.Status != string(iprotation.StatusOutcomeUnknown) {
+		t.Fatalf("after window expiry: status=%s, want outcome_unknown", got.Status)
+	}
+	if cur, _ := st.GetIPRotationCurrentIP(context.Background(), "tw1"); cur.State != string(iprotation.IPStateUnverified) {
+		t.Fatalf("current_ip = %+v, want unverified", cur)
+	}
+	if provider.submitCount() != 0 {
+		t.Fatalf("crashed dispatch resent POST: %d", provider.submitCount())
+	}
+}
+
+// P0-3: crashed dispatch sees previous_ip first, then DDNS propagates to newIP,
+// then HTTPS fails once before succeeding -> settles as changed with 0 POSTs.
+func TestCrashedDispatchRetriesDDNSAndHTTPSBeforeChanging(t *testing.T) {
+	st := newFakeStore()
+	st.seed("tw1", oldIP, func(c *store.IPRotationConfig) {
+		c.DDNSHostname = "tw1.example.test"
+		c.VerifyHTTPSURL = "https://tw1.example.test/health"
+		c.VerifyHTTPSHost = "tw1.example.test"
+		c.VerificationTimeoutSeconds = 60
+		c.VerificationIntervalSeconds = 5
+	})
+	provider := &fakeProvider{result: changedResult()}
+	obs := &fakeObserver{
+		dns:      map[string][]string{"tw1.example.test": {oldIP}},
+		httpsErr: map[string]error{"https://tw1.example.test/health": errors.New("connection refused")},
+	}
+	svc := newTestService(st, &fakeFactory{provider: provider}, obs)
+	op := confirmed(t, svc, st, "tw1", "key-00000001", oldIP, "")
+	if _, err := st.ClaimIPRotationDispatch(context.Background(), op.ID, st.now, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	// Pass 1: lease expired, DDNS still oldIP -> enters verifying, does NOT call HTTPS yet.
+	st.advance(2 * time.Minute)
+	svc.RunOnce(context.Background())
+	if obs.httpsN != 0 {
+		t.Fatalf("HTTPS checked before IP changed: %d", obs.httpsN)
+	}
+
+	// Pass 2: DDNS now points to newIP, HTTPS fails -> stays verifying.
+	obs.setDNS("tw1.example.test", newIP)
+	st.advance(10 * time.Second)
+	svc.RunOnce(context.Background())
+	got, _ := st.GetIPRotationOperation(context.Background(), "tw1", op.ID)
+	if got.Status != string(iprotation.StatusAccepted) || got.ExecutionState != string(iprotation.ExecutionVerifying) {
+		t.Fatalf("pass 2: status=%s exec=%s, want accepted/verifying", got.Status, got.ExecutionState)
+	}
+	if obs.httpsN != 1 {
+		t.Fatalf("HTTPS attempts = %d, want 1", obs.httpsN)
+	}
+
+	// Pass 3: HTTPS recovers -> settles as changed!
+	obs.setHTTPS("https://tw1.example.test/health", nil)
+	st.advance(10 * time.Second)
+	svc.RunOnce(context.Background())
+	got, _ = st.GetIPRotationOperation(context.Background(), "tw1", op.ID)
+	if got.Status != string(iprotation.StatusChanged) || got.ResultIP != newIP {
+		t.Fatalf("pass 3: status=%s result_ip=%q (%s)", got.Status, got.ResultIP, got.Summary)
+	}
+	if provider.submitCount() != 0 {
+		t.Fatalf("POSTs = %d, want 0", provider.submitCount())
+	}
+}
+
+// P0-3: provider returns configured 2xx with response_ip_field == "" and
+// ddns_hostname + verify_https_url configured -> enters verifying, retries
+// observation across the window, and settles as changed once DDNS + HTTPS pass.
+func TestAccepted2xxWithoutResponseIPFieldVerifiesViaDDNSAndHTTPS(t *testing.T) {
+	st := newFakeStore()
+	st.seed("tw1", oldIP, func(c *store.IPRotationConfig) {
+		c.ResponseIPField = ""
+		c.DDNSHostname = "tw1.example.test"
+		c.VerifyHTTPSURL = "https://tw1.example.test/health"
+		c.VerifyHTTPSHost = "tw1.example.test"
+		c.VerificationTimeoutSeconds = 60
+		c.VerificationIntervalSeconds = 5
+	})
+	provider := &fakeProvider{result: iprotation.Result{
+		Outcome:    iprotation.OutcomeUnknown,
+		HTTPStatus: 200,
+		ErrorCode:  iprotation.ErrCodeResultUnverifiable,
+		Summary:    "provider accepted the request but did not report the new address; verify independently",
+	}}
+	obs := &fakeObserver{
+		dns:      map[string][]string{"tw1.example.test": {oldIP}},
+		httpsErr: map[string]error{"https://tw1.example.test/health": errors.New("tls handshake timeout")},
+	}
+	svc := newTestService(st, &fakeFactory{provider: provider}, obs)
+	op := confirmed(t, svc, st, "tw1", "key-00000001", oldIP, "")
+
+	// Pass 1: POST accepted (200), enters verifying, DDNS still oldIP.
+	svc.RunOnce(context.Background())
+	got, _ := st.GetIPRotationOperation(context.Background(), "tw1", op.ID)
+	if got.Status != string(iprotation.StatusAccepted) || got.ExecutionState != string(iprotation.ExecutionVerifying) {
+		t.Fatalf("pass 1: status=%s exec=%s, want accepted/verifying", got.Status, got.ExecutionState)
+	}
+	if provider.submitCount() != 1 {
+		t.Fatalf("POSTs = %d, want 1", provider.submitCount())
+	}
+
+	// Pass 2: DDNS propagates to newIP, HTTPS still failing.
+	obs.setDNS("tw1.example.test", newIP)
+	st.advance(10 * time.Second)
+	svc.RunOnce(context.Background())
+	got, _ = st.GetIPRotationOperation(context.Background(), "tw1", op.ID)
+	if got.Status != string(iprotation.StatusAccepted) {
+		t.Fatalf("pass 2: status=%s, want accepted", got.Status)
+	}
+
+	// Pass 3: HTTPS succeeds -> changed!
+	obs.setHTTPS("https://tw1.example.test/health", nil)
+	st.advance(10 * time.Second)
+	svc.RunOnce(context.Background())
+	got, _ = st.GetIPRotationOperation(context.Background(), "tw1", op.ID)
+	if got.Status != string(iprotation.StatusChanged) || got.ResultIP != newIP {
+		t.Fatalf("pass 3: status=%s result_ip=%q (%s)", got.Status, got.ResultIP, got.Summary)
+	}
+	if provider.submitCount() != 1 {
+		t.Fatalf("POSTs = %d, want 1", provider.submitCount())
+	}
+}
+
+// P1-6: MCP cannot self-authorize even if a source="mcp" confirmation exists.
+func TestMCPCannotConsumeNonAPIConfirmation(t *testing.T) {
+	st := newFakeStore()
+	st.seed("tw1", oldIP, nil)
+	svc := newTestService(st, &fakeFactory{provider: &fakeProvider{result: changedResult()}}, &fakeObserver{})
+
+	// Directly inject a source="mcp" confirmation to prove Consume refuses it.
+	c, err := st.CreateIPRotationConfirmation(context.Background(), store.IPRotationConfirmation{
+		ID: "iprc_forged_mcp", ServerID: "tw1", ExpectedIP: oldIP, ConfigRevision: 1,
+		SlotKey: "server:tw1", ConfirmedBy: "human@example.test", Source: "mcp",
+		CreatedAt: st.now, ExpiresAt: st.now.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.Submit(context.Background(), SubmitRequest{
+		ServerID: "tw1", IdempotencyKey: "key-00000001", ExpectedIP: oldIP,
+		ConfirmationID: c.ID, Actor: "mcp:bot", AuthorizedBy: "human@example.test", Source: "mcp",
+	}); !errors.Is(err, store.ErrIPRotationConfirmationInvalid) {
+		t.Fatalf("mcp confirmation accepted: %v", err)
+	}
+}
+
+// P1-7: NetObserver.CheckHTTPS blocks private/loopback/metadata destinations by
+// default and never follows redirects.
+func TestNetObserverCheckHTTPSBlocksPrivateAndRedirects(t *testing.T) {
+	var hits int
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "/ok", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	// Default production NetObserver blocks loopback & cloud metadata without dialing.
+	prod := NetObserver{}
+	for _, target := range []string{
+		srv.URL + "/ok",
+		"https://169.254.169.254/latest/meta-data",
+		"https://10.0.0.1/health",
+	} {
+		if err := prod.CheckHTTPS(context.Background(), target); !errors.Is(err, iprotation.ErrDestinationBlocked) {
+			t.Fatalf("CheckHTTPS(%s) = %v, want ErrDestinationBlocked", target, err)
+		}
+	}
+	if hits != 0 {
+		t.Fatalf("blocked loopback server was contacted %d times", hits)
+	}
+
+	// Explicit AllowPrivateDestinations + trusted test CA succeeds on 200 and rejects 302.
+	transport := srv.Client().Transport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		RootCAs:    transport.TLSClientConfig.RootCAs,
+	}
+	simObs := NetObserver{
+		AllowPrivateDestinations: true,
+		HTTPClient: &http.Client{
+			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}
+	if err := simObs.CheckHTTPS(context.Background(), srv.URL+"/ok"); err != nil {
+		t.Fatalf("CheckHTTPS(/ok) = %v", err)
+	}
+	if err := simObs.CheckHTTPS(context.Background(), srv.URL+"/redirect"); err == nil {
+		t.Fatal("CheckHTTPS(/redirect) succeeded despite 302")
+	}
+}
+
+// P1-7: production policy rejects http:// endpoints in Preflight, and
+// ProviderFor error codes are mapped distinctly rather than always
+// credential_unavailable.
+func TestProductionPolicyRejectsInsecureHTTPAndDistinguishesBuildErrors(t *testing.T) {
+	st := newFakeStore()
+	st.seed("tw1", oldIP, func(c *store.IPRotationConfig) {
+		c.EndpointURL = "http://provider.example.test/rotate"
+	})
+	svc := newTestService(st, &fakeFactory{provider: &fakeProvider{}}, &fakeObserver{})
+	pf, err := svc.Preflight(context.Background(), "tw1", "admin@example.test", "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pf.Eligible {
+		t.Fatal("preflight accepted http:// endpoint under production policy")
+	}
+
+	cases := []struct {
+		name     string
+		buildErr error
+		wantCode iprotation.ErrorCode
+	}{
+		{"insecure endpoint", httppost.ErrInsecureEndpoint, iprotation.ErrCodeProviderUnreachable},
+		{"private endpoint", httppost.ErrEndpointNotPermitted, iprotation.ErrCodeProviderUnreachable},
+		{"config revision changed", httppost.ErrConfigRevisionChanged, iprotation.ErrCodeConfigChanged},
+		{"credential unavailable", httppost.ErrCredentialUnavailable, iprotation.ErrCodeCredentialUnavailable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.seed("tw1", oldIP, nil)
+			svc := newTestService(st, &fakeFactory{err: tc.buildErr}, &fakeObserver{})
+			op := confirmed(t, svc, st, "tw1", "key-00000001", oldIP, "")
+			svc.RunOnce(context.Background())
+			got, _ := st.GetIPRotationOperation(context.Background(), "tw1", op.ID)
+			if got.Status != string(iprotation.StatusFailed) || got.ErrorCode != string(tc.wantCode) {
+				t.Fatalf("got status=%s code=%s, want failed/%s", got.Status, got.ErrorCode, tc.wantCode)
+			}
+		})
+	}
+}
+
+// P2-8: GiveUpUnknown transitions outcome_unknown (or lease-expired unobservable
+// dispatching) to recovery_failed, releasing the slot while keeping current_ip
+// unverified.
+func TestGiveUpUnknownReleasesSlotAndKeepsIPUnverified(t *testing.T) {
+	st := newFakeStore()
+	st.seed("tw1", oldIP, nil)
+	provider := &fakeProvider{result: iprotation.Result{
+		Outcome: iprotation.OutcomeUnknown, ErrorCode: iprotation.ErrCodeProviderTimeout,
+		Summary: "timed out",
+	}}
+	svc := newTestService(st, &fakeFactory{provider: provider}, &fakeObserver{})
+	op := confirmed(t, svc, st, "tw1", "key-00000001", oldIP, "")
+	svc.RunOnce(context.Background())
+
+	got, err := svc.GiveUpUnknown(context.Background(), "tw1", op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != string(iprotation.StatusRecoveryFailed) || got.ErrorCode != string(iprotation.ErrCodeRecoveryExhausted) {
+		t.Fatalf("status=%s code=%s", got.Status, got.ErrorCode)
+	}
+	if _, ferr := st.FindIPRotationInFlightForSlot(context.Background(), "server:tw1"); ferr == nil {
+		t.Fatal("slot still held after recovery_failed")
+	}
+	if cur, _ := st.GetIPRotationCurrentIP(context.Background(), "tw1"); cur.State != string(iprotation.IPStateUnverified) {
+		t.Fatalf("current_ip = %+v, want unverified", cur)
+	}
+
+	// Lease-expired unobservable dispatching can also be marked recovery_failed,
+	// while a live lease refuses with ErrDispatchInFlight.
+	st.states["tw1"] = store.IPRotationCurrentIP{ServerID: "tw1", Address: oldIP, State: string(iprotation.IPStateConfirmed)}
+	op2 := confirmed(t, svc, st, "tw1", "key-00000002", oldIP, "")
+	if _, err := st.ClaimIPRotationDispatch(context.Background(), op2.ID, st.now, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.GiveUpUnknown(context.Background(), "tw1", op2.ID); !errors.Is(err, ErrDispatchInFlight) {
+		t.Fatalf("live dispatch GiveUpUnknown = %v, want ErrDispatchInFlight", err)
+	}
+	st.advance(2 * time.Minute)
+	got2, err := svc.GiveUpUnknown(context.Background(), "tw1", op2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got2.Status != string(iprotation.StatusRecoveryFailed) {
+		t.Fatalf("status = %s, want recovery_failed", got2.Status)
 	}
 }

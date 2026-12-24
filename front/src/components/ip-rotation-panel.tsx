@@ -101,14 +101,26 @@ function isInFlight(op: IPRotationOperation): boolean {
   return op.status === "accepted" || op.status === "outcome_unknown"
 }
 
-export function IPRotationPanel({ serverId, canManage }: { serverId: string; canManage: boolean }) {
+export function IPRotationPanel({
+  serverId,
+  canView,
+  canConfigure,
+  canExecute,
+}: {
+  serverId: string
+  canView: boolean
+  canConfigure: boolean
+  canExecute: boolean
+}) {
   const queryClient = useQueryClient()
   const [showConfig, setShowConfig] = useState(false)
 
   const configQuery = useQuery({
     queryKey: ["ip-rotation", serverId],
     queryFn: () => api.getIPRotation(serverId),
+    enabled: canView,
     refetchInterval: (query) => {
+      if (!canView) return false
       const data = query.state.data
       if (!data?.config) return false
       return 4000
@@ -117,7 +129,9 @@ export function IPRotationPanel({ serverId, canManage }: { serverId: string; can
   const operationsQuery = useQuery({
     queryKey: ["ip-rotation-operations", serverId],
     queryFn: () => api.listIPRotationOperations(serverId, { page_size: 20 }),
+    enabled: canView,
     refetchInterval: (query) => {
+      if (!canView) return false
       const ops = query.state.data?.operations ?? []
       return ops.some(isInFlight) ? 3000 : false
     },
@@ -127,6 +141,18 @@ export function IPRotationPanel({ serverId, canManage }: { serverId: string; can
   const currentIP = configQuery.data?.current_ip
   const operations = operationsQuery.data?.operations ?? []
   const inFlight = useMemo(() => operations.find(isInFlight), [operations])
+
+  if (!canView) {
+    return (
+      <Card>
+        <CardContent className="p-6">
+          <Callout tone="info" icon={<HelpCircle className="size-4" />}>
+            当前账号没有 IP 轮换访问权限（需要管理员或对应的 IP 轮换查看/配置/执行角色）。公开服务器状态不授予查看、配置或执行换 IP 的权限。
+          </Callout>
+        </CardContent>
+      </Card>
+    )
+  }
 
   if (configQuery.isLoading) {
     return <div className="text-muted-foreground py-10 text-center">加载中…</div>
@@ -148,7 +174,7 @@ export function IPRotationPanel({ serverId, canManage }: { serverId: string; can
               <RefreshCw className="size-4" />
               换 IP 状态
             </CardTitle>
-            {canManage && (
+            {canConfigure && (
               <Button variant="outline" size="sm" onClick={() => setShowConfig((v) => !v)}>
                 <Settings2 />
                 {showConfig ? "收起配置" : "编辑配置"}
@@ -187,7 +213,7 @@ export function IPRotationPanel({ serverId, canManage }: { serverId: string; can
         </CardContent>
       </Card>
 
-      {showConfig && canManage && (
+      {showConfig && canConfigure && (
         <ConfigForm
           serverId={serverId}
           config={config}
@@ -202,11 +228,11 @@ export function IPRotationPanel({ serverId, canManage }: { serverId: string; can
         serverId={serverId}
         currentIP={currentIP}
         inFlight={inFlight}
-        canManage={canManage}
+        canConfigure={canConfigure}
         onChanged={() => queryClient.invalidateQueries({ queryKey: ["ip-rotation", serverId] })}
       />
 
-      {canManage ? (
+      {canExecute ? (
         <RotateCard
           serverId={serverId}
           inFlight={inFlight}
@@ -217,7 +243,7 @@ export function IPRotationPanel({ serverId, canManage }: { serverId: string; can
         />
       ) : (
         <Callout tone="info" icon={<HelpCircle className="size-4" />}>
-          只有管理员可以发起换 IP。你可以查看当前状态与历史，但无法执行操作。
+          当前账号无换 IP 执行权限（需要管理员或 IP 轮换执行角色）。你可以查看当前状态与历史，但无法发起换 IP 或执行核查。
         </Callout>
       )}
 
@@ -472,13 +498,13 @@ function CurrentIPCard({
   serverId,
   currentIP,
   inFlight,
-  canManage,
+  canConfigure,
   onChanged,
 }: {
   serverId: string
   currentIP?: IPRotationCurrentIP
   inFlight?: IPRotationOperation
-  canManage: boolean
+  canConfigure: boolean
   onChanged: () => void
 }) {
   const [address, setAddress] = useState("")
@@ -493,7 +519,7 @@ function CurrentIPCard({
       toast.error(err instanceof ApiError ? err.message : "确认失败"),
   })
 
-  if (!canManage) return null
+  if (!canConfigure) return null
 
   return (
     <Card>
@@ -656,7 +682,8 @@ function RotateCard({
               <Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} />
             </Field>
             <p className="text-muted-foreground text-xs">
-              确认有效期至 {formatTime(preflight.confirmation_expires_at)}，过期后需重新预检。
+              确认 ID：<span className="font-mono">{preflight.confirmation_id}</span>；有效期至{" "}
+              {formatTime(preflight.confirmation_expires_at)}，过期后需重新预检。
             </p>
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setPreflight(undefined)}>
@@ -703,8 +730,25 @@ function ResolveActions({
       toast.error(err instanceof ApiError ? err.message : "核查失败"),
   })
 
+  const giveUpMutation = useMutation({
+    mutationFn: () =>
+      api.resolveIPRotationOperation(serverId, operation.id, {
+        mark_recovery_failed: true,
+      }),
+    onSuccess: () => {
+      toast.success("已标记为恢复失败并释放槽位；当前公网 IPv4 需重新确认")
+      onResolved()
+    },
+    onError: (err) =>
+      toast.error(err instanceof ApiError ? err.message : "操作失败"),
+  })
+
+  const canMarkRecoveryFailed =
+    operation.status === "outcome_unknown" ||
+    (operation.status === "accepted" && operation.execution_state === "dispatching")
+
   return (
-    <div className="flex flex-col gap-2 border-t pt-3">
+    <div className="flex flex-col gap-3 border-t pt-3">
       <p className="text-muted-foreground text-xs">
         核查只做只读观察，不会再次向服务商发送换 IP 请求。若能直接看到服务器当前公网 IPv4，可填写后确认。
       </p>
@@ -719,10 +763,29 @@ function ResolveActions({
             className="font-mono"
           />
         </div>
-        <Button variant="outline" onClick={() => mutation.mutate()} disabled={mutation.isPending}>
+        <Button
+          variant="outline"
+          onClick={() => mutation.mutate()}
+          disabled={mutation.isPending || giveUpMutation.isPending}
+        >
           {mutation.isPending ? "核查中…" : "只读核查"}
         </Button>
       </div>
+      {canMarkRecoveryFailed && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+          <p className="text-muted-foreground text-xs">
+            若无法确认本次换 IP 结果，可将其标记为「恢复失败」以释放槽位；当前公网 IPv4 将保持「待重新确认」，核实并重新确认后才能再次发起换 IP。
+          </p>
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={() => giveUpMutation.mutate()}
+            disabled={mutation.isPending || giveUpMutation.isPending}
+          >
+            {giveUpMutation.isPending ? "处理中…" : "标记为恢复失败"}
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

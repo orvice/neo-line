@@ -31,15 +31,17 @@ func registerIPRotationTools(srv *mcp.Server, st store.Store, t *tools) {
 
 	addAuditedTool(srv, &mcp.Tool{
 		Name: "preflight_ip_rotation",
-		Description: "Check whether a rotation can be submitted now and, when eligible, return a short-lived " +
-			"confirmation. Requires confirmed_by: the human admin who accepts the impact. Never contacts the provider. " +
-			"Show the impact_summary, expected_previous_ip, target host and verification targets to that human before they confirm.",
+		Description: "Read-only preflight check for whether a rotation can be submitted now, returning impact_summary, " +
+			"expected_previous_ip, target host and verification targets. Never contacts the provider and never issues " +
+			"an executable confirmation_id: a human admin must confirm via an authenticated admin session (PreflightIPRotation) " +
+			"to obtain a confirmation_id before submit_ip_rotation can execute.",
 	}, st, t.preflightIPRotation)
 
 	addAuditedTool(srv, &mcp.Tool{
 		Name: "submit_ip_rotation",
-		Description: "Submit a confirmed rotation. Requires the confirmation_id from a preflight by the same human, " +
-			"the expected current IPv4 and a client idempotency_key. The request is executed asynchronously by the server; " +
+		Description: "Submit a confirmed rotation. Requires a live confirmation_id created by an authenticated human admin " +
+			"session (source=api), confirmed_by matching that human admin, the expected current IPv4 and a client " +
+			"idempotency_key. MCP tokens cannot self-authorize. The request is executed asynchronously by the server; " +
 			"HTTP acceptance is not success — poll get_ip_rotation_operation. Never retries the provider request.",
 	}, st, t.submitIPRotation)
 
@@ -51,7 +53,9 @@ func registerIPRotationTools(srv *mcp.Server, st store.Store, t *tools) {
 	addAuditedTool(srv, &mcp.Tool{
 		Name: "resolve_ip_rotation_operation",
 		Description: "Read-only check-in for an operation whose outcome is unknown. Observes the configured DDNS name " +
-			"(or uses observed_ip) and settles the operation. Never sends another rotation request.",
+			"(or uses observed_ip) and settles the operation, or sets mark_recovery_failed=true to transition an " +
+			"unverifiable outcome_unknown operation to recovery_failed (releasing the slot while keeping current IP " +
+			"unverified for admin re-confirmation). Never sends another rotation request.",
 	}, st, t.resolveIPRotationOperation)
 }
 
@@ -179,9 +183,9 @@ func (t *tools) listIPRotationOperations(ctx context.Context, _ *mcp.CallToolReq
 
 type preflightIPRotationInput struct {
 	ServerID string `json:"server_id" jsonschema:"the server id"`
-	// ConfirmedBy must be a human admin. An MCP token cannot authorize a
-	// rotation by itself.
-	ConfirmedBy string `json:"confirmed_by" jsonschema:"email of the human admin who confirms the impact; required"`
+	// ConfirmedBy is optional for read-only MCP preflight inspection; MCP
+	// preflight never mints an executable confirmation_id.
+	ConfirmedBy string `json:"confirmed_by,omitempty" jsonschema:"optional human admin label for read-only inspection; MCP preflight never issues an execution confirmation_id"`
 }
 
 type preflightIPRotationOutput struct {
@@ -202,9 +206,6 @@ type preflightIPRotationOutput struct {
 func (t *tools) preflightIPRotation(ctx context.Context, _ *mcp.CallToolRequest, in preflightIPRotationInput) (*mcp.CallToolResult, preflightIPRotationOutput, error) {
 	if t.ipRotation == nil {
 		return nil, preflightIPRotationOutput{}, errors.New("ip rotation is not available")
-	}
-	if strings.TrimSpace(in.ConfirmedBy) == "" {
-		return nil, preflightIPRotationOutput{}, errors.New("confirmed_by is required: an MCP token cannot authorize a rotation on its own")
 	}
 	pf, err := t.ipRotation.Preflight(ctx, in.ServerID, in.ConfirmedBy, "mcp")
 	if err != nil {
@@ -290,10 +291,11 @@ func (t *tools) getIPRotationOperation(ctx context.Context, _ *mcp.CallToolReque
 }
 
 type resolveIPRotationInput struct {
-	ServerID    string `json:"server_id" jsonschema:"the server id"`
-	OperationID string `json:"operation_id" jsonschema:"the operation id"`
-	ObservedIP  string `json:"observed_ip,omitempty" jsonschema:"the public IPv4 the caller observed, if known; empty observes the configured DDNS name"`
-	Confirm     bool   `json:"confirm_observed_ip,omitempty" jsonschema:"set when observed_ip is authoritative"`
+	ServerID           string `json:"server_id" jsonschema:"the server id"`
+	OperationID        string `json:"operation_id" jsonschema:"the operation id"`
+	ObservedIP         string `json:"observed_ip,omitempty" jsonschema:"the public IPv4 the caller observed, if known; empty observes the configured DDNS name"`
+	Confirm            bool   `json:"confirm_observed_ip,omitempty" jsonschema:"set when observed_ip is authoritative"`
+	MarkRecoveryFailed bool   `json:"mark_recovery_failed,omitempty" jsonschema:"mark an outcome_unknown operation as recovery_failed to release the slot while keeping current IP unverified; mutually exclusive with observed_ip"`
 }
 
 type resolveIPRotationOutput struct {
@@ -304,6 +306,22 @@ type resolveIPRotationOutput struct {
 func (t *tools) resolveIPRotationOperation(ctx context.Context, _ *mcp.CallToolRequest, in resolveIPRotationInput) (*mcp.CallToolResult, resolveIPRotationOutput, error) {
 	if t.ipRotation == nil {
 		return nil, resolveIPRotationOutput{}, errors.New("ip rotation is not available")
+	}
+	if in.MarkRecoveryFailed {
+		if strings.TrimSpace(in.ObservedIP) != "" {
+			return nil, resolveIPRotationOutput{}, errors.New("observed_ip and mark_recovery_failed are mutually exclusive")
+		}
+		op, err := t.ipRotation.GiveUpUnknown(ctx, in.ServerID, in.OperationID)
+		if err != nil {
+			switch {
+			case errors.Is(err, executor.ErrDispatchInFlight):
+				return nil, resolveIPRotationOutput{}, errors.New("a provider request may still be in flight for this operation; wait for its lease to expire")
+			case errors.Is(err, executor.ErrNotExecutable):
+				return nil, resolveIPRotationOutput{}, errors.New("operation is not eligible to be marked as recovery_failed")
+			}
+			return nil, resolveIPRotationOutput{}, mapErr(err)
+		}
+		return nil, resolveIPRotationOutput{Operation: ipRotationOperationViewOf(op), Resolved: true}, nil
 	}
 	op, resolved, err := t.ipRotation.ResolveOutcome(ctx, in.ServerID, in.OperationID, in.ObservedIP, in.Confirm)
 	if err != nil {

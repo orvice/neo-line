@@ -51,3 +51,27 @@ func TestResourceIDPrefersJobID(t *testing.T) {
 		t.Fatalf("commandField(exec start) = %q", got)
 	}
 }
+
+func TestMCPAuditIPRotationResourceTypeAndID(t *testing.T) {
+	for _, name := range []string{
+		"get_ip_rotation",
+		"list_ip_rotation_operations",
+		"preflight_ip_rotation",
+		"submit_ip_rotation",
+		"get_ip_rotation_operation",
+		"resolve_ip_rotation_operation",
+	} {
+		if got := mcpResourceType(name); got != "ip_rotation" {
+			t.Fatalf("mcpResourceType(%s) = %q, want ip_rotation", name, got)
+		}
+	}
+	if got := resourceID(ipRotationOperationInput{ServerID: "tw1", OperationID: "iprop_123"}); got != "iprop_123" {
+		t.Fatalf("resourceID(operation) = %q, want iprop_123", got)
+	}
+	if got := resourceID(resolveIPRotationInput{ServerID: "tw1", OperationID: "iprop_456"}); got != "iprop_456" {
+		t.Fatalf("resourceID(resolve) = %q, want iprop_456", got)
+	}
+	if got := resourceID(preflightIPRotationInput{ServerID: "tw1"}); got != "tw1" {
+		t.Fatalf("resourceID(preflight) = %q, want tw1", got)
+	}
+}

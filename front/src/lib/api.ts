@@ -1889,7 +1889,7 @@ export const api = {
   resolveIPRotationOperation: (
     serverId: string,
     operationId: string,
-    body?: { observed_ip?: string; confirm_observed_ip?: boolean }
+    body?: { observed_ip?: string; confirm_observed_ip?: boolean; mark_recovery_failed?: boolean }
   ) =>
     call<{ operation: IPRotationOperation; resolved: boolean }>(async () => {
       const res = await ipRotationClient.resolveIPRotationOperation({
@@ -1897,6 +1897,7 @@ export const api = {
         operationId,
         observedIp: body?.observed_ip ?? "",
         confirmObservedIp: body?.confirm_observed_ip ?? false,
+        markRecoveryFailed: body?.mark_recovery_failed ?? false,
       })
       return {
         operation: ipRotationOperationFromProto(res.operation!),

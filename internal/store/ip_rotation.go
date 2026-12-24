@@ -107,6 +107,9 @@ type IPRotationConfig struct {
 	// VerifyHTTPSURL is the write-only business URL checked after a rotation.
 	// Reads expose only VerifyHTTPSHost.
 	VerifyHTTPSURL string `bson:"verify_https_url,omitempty" json:"-"`
+	// ClearVerifyHTTPSURL is an input-only flag that explicitly clears any
+	// stored VerifyHTTPSURL / VerifyHTTPSHost on upsert.
+	ClearVerifyHTTPSURL bool `bson:"-" json:"-"`
 	// VerifyHTTPSHost is the display-only host[:port] of VerifyHTTPSURL.
 	VerifyHTTPSHost string `bson:"verify_https_host,omitempty" json:"verify_https_host,omitempty"`
 	// VerificationTimeoutSeconds bounds post-rotation verification. Default
@@ -214,6 +217,9 @@ type IPRotationAuthorization struct {
 	Source string `bson:"source,omitempty" json:"source,omitempty"`
 	// ConfirmationID is the consumed preflight confirmation.
 	ConfirmationID string `bson:"confirmation_id,omitempty" json:"confirmation_id,omitempty"`
+	// ConfirmationExpiresAt freezes the consumed confirmation's expiry so the
+	// executor re-checks expiry immediately before sending the POST.
+	ConfirmationExpiresAt *time.Time `bson:"confirmation_expires_at,omitempty" json:"confirmation_expires_at,omitempty"`
 	// DDNSHostname and VerifyHTTPSHost freeze the verification targets.
 	DDNSHostname string `bson:"ddns_hostname,omitempty" json:"ddns_hostname,omitempty"`
 	// VerifyHTTPSHost is display-safe only; the URL itself is never stored.
@@ -310,7 +316,12 @@ type IPRotationCompletion struct {
 	Verifications []IPRotationVerification
 	// ExecutionState moves the dispatch marker. Empty keeps the stored value.
 	ExecutionState iprotation.ExecutionState
-	Now            time.Time
+	// ExpectedExecutionState, when non-empty, adds a compare-and-set guard on
+	// the operation's current execution_state so a stale worker (for example a
+	// replica that saw a precondition failure after another replica already
+	// claimed DISPATCHING) cannot terminate an in-flight POST or release its slot.
+	ExpectedExecutionState iprotation.ExecutionState
+	Now                    time.Time
 }
 
 // TerminalStatusesRequiringResultIP are the statuses that assert a new address.
@@ -567,9 +578,13 @@ func normalizeIPRotationConfig(cfg, existing IPRotationConfig) (IPRotationConfig
 		return IPRotationConfig{}, invalidIPRotation(err)
 	}
 
-	// An empty verification URL keeps the stored one; the explicit clear flag
-	// removes it. A stored URL must stay https and carry no authorization.
-	if cfg.VerifyHTTPSURL == "" && existing.VerifyHTTPSURL != "" {
+	// An empty verification URL keeps the stored one unless the explicit clear
+	// flag removes it. A stored URL must stay https and carry no authorization.
+	if cfg.ClearVerifyHTTPSURL {
+		cfg.VerifyHTTPSURL = ""
+		cfg.VerifyHTTPSHost = ""
+		cfg.ClearVerifyHTTPSURL = false
+	} else if cfg.VerifyHTTPSURL == "" && existing.VerifyHTTPSURL != "" {
 		if _, err := iprotation.ValidateVerificationURL(existing.VerifyHTTPSURL); err == nil {
 			cfg.VerifyHTTPSURL = existing.VerifyHTTPSURL
 		}
@@ -635,6 +650,61 @@ func (s *MongoStore) UpsertIPRotationConfig(ctx context.Context, cfg IPRotationC
 	}
 	now := time.Now().UTC()
 	cfg.UpdatedAt = now
+	oldSlot := "server:" + cfg.ServerID
+	oldGroup := ""
+	if found {
+		oldSlot = existing.SlotKey()
+		oldGroup = existing.RotationGroup
+	}
+	newSlot := cfg.SlotKey()
+	groupChanged := found && oldGroup != cfg.RotationGroup
+	var syncedOpID string
+
+	if groupChanged {
+		// Leaving or changing an existing rotation_group is refused while any
+		// operation in that group is in flight, preventing a peer from
+		// detaching and starting a concurrent rotation on the same machine.
+		if oldGroup != "" {
+			if _, ferr := s.FindIPRotationInFlightForSlot(ctx, oldSlot); ferr == nil {
+				return IPRotationConfig{}, ErrIPRotationInFlight
+			} else if !IsNotFound(ferr) {
+				return IPRotationConfig{}, ferr
+			}
+		}
+		// If this Server already has an in-flight operation (for example
+		// started under server:<id> before a rotation_group was configured),
+		// atomically move its slot_key to the new slot. A duplicate key means
+		// another member of the target group is already rotating.
+		if inFlight, ferr := s.FindInFlightIPRotationOperation(ctx, cfg.ServerID); ferr == nil {
+			if inFlight.SlotKey != newSlot {
+				if _, uerr := s.ipRotationOperations().UpdateOne(ctx,
+					bson.M{"id": inFlight.ID, "status": bson.M{"$in": ipRotationInFlightStatuses()}},
+					bson.M{"$set": bson.M{"slot_key": newSlot}},
+				); uerr != nil {
+					if mongo.IsDuplicateKeyError(uerr) {
+						return IPRotationConfig{}, ErrIPRotationInFlight
+					}
+					return IPRotationConfig{}, uerr
+				}
+				syncedOpID = inFlight.ID
+			}
+		} else if !IsNotFound(ferr) {
+			return IPRotationConfig{}, ferr
+		}
+	}
+
+	revertSlot := func() {
+		if syncedOpID == "" {
+			return
+		}
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, _ = s.ipRotationOperations().UpdateOne(rctx,
+			bson.M{"id": syncedOpID, "status": bson.M{"$in": ipRotationInFlightStatuses()}, "slot_key": newSlot},
+			bson.M{"$set": bson.M{"slot_key": oldSlot}},
+		)
+	}
+
 	if !found {
 		cfg.Revision = 1
 		cfg.CreatedAt = now
@@ -650,10 +720,29 @@ func (s *MongoStore) UpsertIPRotationConfig(ctx context.Context, cfg IPRotationC
 	cfg.CreatedAt = existing.CreatedAt
 	res, err := s.ipRotationConfigs().ReplaceOne(ctx, bson.M{"server_id": cfg.ServerID, "revision": existing.Revision}, cfg)
 	if err != nil {
+		revertSlot()
 		return IPRotationConfig{}, err
 	}
 	if res.MatchedCount == 0 {
+		revertSlot()
 		return IPRotationConfig{}, ErrIPRotationConfigConflict
+	}
+	if groupChanged && syncedOpID == "" {
+		// Close the narrow window where an operation for this Server was
+		// inserted with the old slot key right before the config write landed.
+		if inFlight, ferr := s.FindInFlightIPRotationOperation(ctx, cfg.ServerID); ferr == nil && inFlight.SlotKey != newSlot {
+			if _, uerr := s.ipRotationOperations().UpdateOne(ctx,
+				bson.M{"id": inFlight.ID, "status": bson.M{"$in": ipRotationInFlightStatuses()}},
+				bson.M{"$set": bson.M{"slot_key": newSlot}},
+			); uerr != nil && mongo.IsDuplicateKeyError(uerr) {
+				// Best effort: roll the config back to the previous revision if
+				// nobody else modified it, and reject the conflicting change.
+				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				_, _ = s.ipRotationConfigs().ReplaceOne(rctx, bson.M{"server_id": cfg.ServerID, "revision": cfg.Revision}, existing)
+				return IPRotationConfig{}, ErrIPRotationInFlight
+			}
+		}
 	}
 	return cfg, nil
 }
@@ -904,6 +993,14 @@ func validateIPRotationCompletion(op IPRotationOperation, c IPRotationCompletion
 	if c.ExecutionState != "" && !c.ExecutionState.Valid() {
 		return c, invalidIPRotation(errors.New("invalid execution_state"))
 	}
+	if c.ExpectedExecutionState != "" {
+		if !c.ExpectedExecutionState.Valid() {
+			return c, invalidIPRotation(errors.New("invalid expected_execution_state"))
+		}
+		if op.ExecutionState != string(c.ExpectedExecutionState) {
+			return c, ErrIPRotationTransition
+		}
+	}
 	needsResultIP := false
 	for _, s := range TerminalStatusesRequiringResultIP {
 		if c.To == s {
@@ -964,12 +1061,11 @@ func ipRotationStateAfter(op IPRotationOperation, c IPRotationCompletion) bson.M
 // CompleteIPRotationOperation moves an operation to its next status and keeps
 // the Server's current-IP record consistent with it.
 //
-// Ordering matters: the IP record is written first and the operation is moved
-// second, because moving a terminal status releases the Server's in-flight
-// slot. A crash in between leaves the IP record ahead of an operation that is
-// still in flight, which the single resolving worker repeats idempotently.
-// The operation update is a compare-and-set on its previous status; losing it
-// returns ErrIPRotationTransition.
+// The operation update runs first as a compare-and-set on its previous status
+// (and expected execution_state, when supplied). Only the winner updates
+// ip_rotation_states, so a concurrent loser returning ErrIPRotationTransition
+// can never pollute the recorded current IP or overwrite a newer confirmed
+// address.
 func (s *MongoStore) CompleteIPRotationOperation(ctx context.Context, c IPRotationCompletion) (IPRotationOperation, error) {
 	op, err := s.GetIPRotationOperation(ctx, c.ServerID, c.OperationID)
 	if err != nil {
@@ -977,12 +1073,6 @@ func (s *MongoStore) CompleteIPRotationOperation(ctx context.Context, c IPRotati
 	}
 	c, err = validateIPRotationCompletion(op, c)
 	if err != nil {
-		return IPRotationOperation{}, err
-	}
-	if _, err := s.ipRotationStates().UpdateOne(ctx, bson.M{"server_id": op.ServerID},
-		bson.M{"$set": ipRotationStateAfter(op, c)},
-		options.UpdateOne().SetUpsert(true),
-	); err != nil {
 		return IPRotationOperation{}, err
 	}
 	set := bson.M{
@@ -1010,16 +1100,35 @@ func (s *MongoStore) CompleteIPRotationOperation(ctx context.Context, c IPRotati
 		set["execution_state"] = string(iprotation.ExecutionFinished)
 		set["next_verification_at"] = nil
 	}
+	filter := bson.M{"id": op.ID, "server_id": op.ServerID, "status": op.Status}
+	if c.ExpectedExecutionState != "" {
+		filter["execution_state"] = string(c.ExpectedExecutionState)
+	}
 	var updated IPRotationOperation
 	err = s.ipRotationOperations().FindOneAndUpdate(ctx,
-		bson.M{"id": op.ID, "server_id": op.ServerID, "status": op.Status},
+		filter,
 		bson.M{"$set": set},
 		options.FindOneAndUpdate().SetReturnDocument(options.After),
 	).Decode(&updated)
 	if IsNotFound(err) {
 		return IPRotationOperation{}, ErrIPRotationTransition
 	}
-	return updated, err
+	if err != nil {
+		return IPRotationOperation{}, err
+	}
+	stateCtx := ctx
+	if stateCtx.Err() != nil {
+		var cancel context.CancelFunc
+		stateCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+	}
+	if _, err := s.ipRotationStates().UpdateOne(stateCtx, bson.M{"server_id": op.ServerID},
+		bson.M{"$set": ipRotationStateAfter(op, c)},
+		options.UpdateOne().SetUpsert(true),
+	); err != nil {
+		return updated, err
+	}
+	return updated, nil
 }
 
 // ScrubLegacyIPRotationSecrets removes authorization material that configs

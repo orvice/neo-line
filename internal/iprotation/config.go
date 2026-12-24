@@ -2,6 +2,7 @@ package iprotation
 
 import (
 	"errors"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"sort"
@@ -23,7 +24,13 @@ const (
 )
 
 var (
-	ErrInvalidEndpointURL     = errors.New("endpoint_url must be an absolute http or https URL without userinfo")
+	ErrInvalidEndpointURL = errors.New("endpoint_url must be an absolute http or https URL without userinfo")
+	// ErrInsecureEndpoint is returned for a plain-http endpoint when production
+	// transport policy requires https.
+	ErrInsecureEndpoint = errors.New("endpoint must use https")
+	// ErrEndpointNotPermitted is returned when a literal IP destination is in a
+	// private/loopback/link-local/reserved range forbidden by transport policy.
+	ErrEndpointNotPermitted   = errors.New("endpoint destination is not permitted")
 	ErrInvalidTimeout         = errors.New("timeout_seconds must be between 1 and 60")
 	ErrInvalidStatusCodes     = errors.New("success_status_codes must be HTTP status codes between 200 and 299")
 	ErrInvalidResponseIPField = errors.New("response_ip_field must be 1-64 characters of [A-Za-z0-9_.-] or empty")
@@ -235,4 +242,43 @@ func ValidateVerificationURL(raw string) (host string, err error) {
 		}
 	}
 	return u.Host, nil
+}
+
+// ValidateEndpointPolicy checks ValidateStoredEndpoint plus the active
+// transport policy: production policy requires https and forbids literal
+// private/loopback/link-local/reserved destinations.
+func ValidateEndpointPolicy(raw string, allowInsecureHTTP, allowPrivateDestinations bool) (string, error) {
+	host, err := ValidateStoredEndpoint(raw)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", ErrInvalidEndpointURL
+	}
+	if u.Scheme != "https" && !allowInsecureHTTP {
+		return "", ErrInsecureEndpoint
+	}
+	if ip, perr := netip.ParseAddr(u.Hostname()); perr == nil && !allowPrivateDestinations && !DestinationAllowed(ip) {
+		return "", ErrEndpointNotPermitted
+	}
+	return host, nil
+}
+
+// ValidateVerificationURLPolicy checks ValidateVerificationURL plus the active
+// destination policy: literal private/loopback/link-local/reserved destinations
+// are rejected unless allowPrivateDestinations is set.
+func ValidateVerificationURLPolicy(raw string, allowPrivateDestinations bool) (string, error) {
+	host, err := ValidateVerificationURL(raw)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", ErrInvalidVerificationURL
+	}
+	if ip, perr := netip.ParseAddr(u.Hostname()); perr == nil && !allowPrivateDestinations && !DestinationAllowed(ip) {
+		return "", ErrEndpointNotPermitted
+	}
+	return host, nil
 }

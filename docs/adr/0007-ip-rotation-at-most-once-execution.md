@@ -16,21 +16,21 @@ T1/T2 只定义了状态机与 Provider，没有执行者，也没有「谁批�
 
 - 执行意图在发送 **之前** 持久化：操作创建时 `execution_state = pending_dispatch`；执行器用 compare-and-set 把它改为 `dispatching`，**只有赢得这次比较的副本才发送 POST**。
 - 跨副本、重启、租约接管都依赖这一次比较，而不是进程内锁或「先查再发」。
-- `dispatching` 标记永不回退为可发送。标记超过租约（默认 120 秒）后，执行器只做 **只读观察**（DNS 查询、HTTPS GET）来推断结果；无法推断时保持 `accepted` 继续占槽，等待管理员人工核查。
+- `dispatching` 标记永不回退为可发送。标记超过租约（默认 120 秒）后，执行器只做 **只读观察**（转入 `verifying` 在完整验证窗口内持续查询 DNS / HTTPS GET，绝不因首次查到旧地址而提前宣称未变化并释放槽位；超窗仍未确认地址变化则转为 `outcome_unknown` 继续占槽，等待管理员核查或标记 `recovery_failed`）。
 - 不引入 Provider 级重试，也不使用 `Idempotency-Key` 头（`net/http` 会因此把 POST 视为可重试）。
 
 ### 成功等于已验证
 
-- Provider 的 2xx 只记为 `provider_accepted`，不是成功。
+- Provider 的 2xx 只记为 `provider_accepted`，不是成功；若供应商不回传新 IP（`response_ip_field` 为空）且配置了 `ddns_hostname`，同样进入 `verifying` 在验证窗口内观测地址变化与业务恢复。
 - 换 IP 后分别记录四类验证：`provider_accepted`、`public_ip_changed`、`ddns_converged`、`service_recovered`。全部 `passed` 或 `skipped` 才进入 `changed`。
 - 地址已变但验证未通过 → `service_unrecovered`（终态，当前 IP 记为 `confirmed` 的新地址，业务需要人工介入）。
 - 验证可以重试（DDNS 传播、证书切换都需要时间），换 IP 请求永不重试。
 
 ### 预检确认
 
-- 提交必须携带预检产生的 `IPRotationConfirmation`：短期（默认 120 秒）、一次性、绑定 Server、当前 IPv4、配置版本与确认人。
-- 执行前再核对一次配置版本与当前 IP；任何变化都拒绝发送。
-- MCP 提交必须给出 `confirmed_by`（确认的人类管理员），token 不能自行授权；`authorization.authorized_by` 与 `actor` 分开记录，历史能回答「谁批准、谁执行」。
+- 提交必须携带由真实人类管理员认证会话（`source = api`）预检产生的 `IPRotationConfirmation`：短期（默认 120 秒）、一次性、绑定 Server、当前 IPv4、配置版本与确认人。
+- 执行前再核对一次配置版本、确认有效期与当前 IP；任何变化或过期都拒绝发送（并带 `pending_dispatch` CAS 守卫防止干扰已在途的 `dispatching` 操作）。
+- MCP `preflight_ip_rotation` 只做只读预检，不签发可执行确认；MCP 提交必须携带人类管理员认证会话签发的 `confirmation_id` 且匹配 `confirmed_by`，token 不能自行授权；`authorization.authorized_by` 与 `actor` 分开记录，历史能回答「谁批准、谁执行」。
 
 ### 槽位是轮换组，不是 Server
 

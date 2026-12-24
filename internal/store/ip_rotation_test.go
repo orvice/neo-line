@@ -55,6 +55,27 @@ func TestNormalizeIPRotationConfig(t *testing.T) {
 			t.Errorf("endpoint not retained: %+v", got)
 		}
 	})
+	t.Run("verify_https_url retained unless ClearVerifyHTTPSURL is set", func(t *testing.T) {
+		withVerify := base
+		withVerify.VerifyHTTPSURL = "https://tw1.example.test/health"
+		withVerify.VerifyHTTPSHost = "tw1.example.test"
+
+		kept, err := normalizeIPRotationConfig(IPRotationConfig{ServerID: "s1", CredentialRef: "tw1-token"}, withVerify)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kept.VerifyHTTPSURL != withVerify.VerifyHTTPSURL || kept.VerifyHTTPSHost != "tw1.example.test" {
+			t.Fatalf("verify_https_url not retained: %+v", kept)
+		}
+
+		cleared, err := normalizeIPRotationConfig(IPRotationConfig{ServerID: "s1", CredentialRef: "tw1-token", ClearVerifyHTTPSURL: true}, withVerify)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cleared.VerifyHTTPSURL != "" || cleared.VerifyHTTPSHost != "" || cleared.VerifyHTTPSConfigured() {
+			t.Fatalf("verify_https_url not cleared: url=%q host=%q", cleared.VerifyHTTPSURL, cleared.VerifyHTTPSHost)
+		}
+	})
 	t.Run("credential_ref is stored as a name only", func(t *testing.T) {
 		got, err := normalizeIPRotationConfig(IPRotationConfig{ServerID: "s1", CredentialRef: "vn1-token"}, base)
 		if err != nil {

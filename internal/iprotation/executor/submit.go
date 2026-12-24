@@ -30,22 +30,25 @@ type Preflight struct {
 }
 
 // Preflight checks eligibility from stored state only. It never contacts the
-// provider and never creates an operation; a successful preflight creates a
-// short-lived confirmation token that a submit must present.
+// provider and never creates an operation.
 //
-// confirmedBy is the human admin confirming the impact, and source is "api" or
-// "mcp". An MCP caller passes the human it acts for, never the token itself.
+// When source is "api" (an authenticated human admin session) and the Server is
+// eligible, Preflight creates a short-lived single-use confirmation token that
+// a submit must present. When source is "mcp", Preflight is strictly read-only
+// and never issues an executable confirmation token: an MCP token cannot
+// self-authorize a rotation and must present a confirmation created by an
+// authenticated human admin session.
 func (s *Service) Preflight(ctx context.Context, serverID, confirmedBy, source string) (Preflight, error) {
 	serverID = strings.TrimSpace(serverID)
 	confirmedBy = strings.TrimSpace(confirmedBy)
 	if serverID == "" {
 		return Preflight{}, errors.New("server_id is required")
 	}
-	if confirmedBy == "" {
-		return Preflight{}, errors.New("confirmed_by is required")
-	}
 	if source != "api" && source != "mcp" {
 		return Preflight{}, errors.New("source must be api or mcp")
+	}
+	if source == "api" && confirmedBy == "" {
+		return Preflight{}, errors.New("confirmed_by is required")
 	}
 	now := s.now()
 	out := Preflight{CheckedAt: now, CurrentIP: store.IPRotationCurrentIP{ServerID: serverID, State: string(iprotation.IPStateUnset)}}
@@ -71,6 +74,12 @@ func (s *Service) Preflight(ctx context.Context, serverID, confirmedBy, source s
 		}
 		if !cfg.EndpointConfigured() {
 			out.Issues = append(out.Issues, iprotation.PreflightConfigIncomplete)
+		} else if err := s.ValidateEndpoint(cfg.EndpointURL); err != nil {
+			out.Issues = append(out.Issues, iprotation.PreflightConfigIncomplete)
+		} else if cfg.VerifyHTTPSURL != "" {
+			if err := s.ValidateVerificationURL(cfg.VerifyHTTPSURL); err != nil {
+				out.Issues = append(out.Issues, iprotation.PreflightConfigIncomplete)
+			}
 		}
 		if cfg.CredentialRef != "" && s.creds != nil {
 			if cerr := s.creds(ctx, cfg.CredentialRef); cerr != nil {
@@ -126,7 +135,7 @@ func (s *Service) Preflight(ctx context.Context, serverID, confirmedBy, source s
 	}
 	out.ImpactSummary = impactSummary(out)
 	out.Eligible = len(out.Issues) == 0
-	if !out.Eligible {
+	if !out.Eligible || source != "api" {
 		return out, nil
 	}
 
@@ -178,11 +187,21 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (store.IPRotati
 	if strings.TrimSpace(req.ConfirmationID) == "" {
 		return store.IPRotationOperation{}, false, errConfirmationRequired
 	}
-	if req.AuthorizedBy == "" {
-		req.AuthorizedBy = req.Actor
-	}
 	if req.Source == "" {
 		req.Source = "api"
+	}
+	if req.Source != "api" && req.Source != "mcp" {
+		return store.IPRotationOperation{}, false, errors.New("source must be api or mcp")
+	}
+	if req.AuthorizedBy == "" {
+		if req.Source == "mcp" {
+			return store.IPRotationOperation{}, false, errConfirmationRequired
+		}
+		req.AuthorizedBy = req.Actor
+	}
+	req.AuthorizedBy = strings.TrimSpace(req.AuthorizedBy)
+	if req.AuthorizedBy == "" {
+		return store.IPRotationOperation{}, false, errConfirmationRequired
 	}
 	expected, err := iprotation.CanonicalIPv4(req.ExpectedIP)
 	if err != nil {
@@ -212,6 +231,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (store.IPRotati
 		return store.IPRotationOperation{}, false, err
 	}
 
+	expiresAt := confirmation.ExpiresAt
 	op := store.IPRotationOperation{
 		ServerID:       req.ServerID,
 		IdempotencyKey: strings.TrimSpace(req.IdempotencyKey),
@@ -221,6 +241,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (store.IPRotati
 			AuthorizedBy:               strings.TrimSpace(req.AuthorizedBy),
 			Source:                     req.Source,
 			ConfirmationID:             confirmation.ID,
+			ConfirmationExpiresAt:      &expiresAt,
 			Trigger:                    string(iprotation.TriggerManual),
 			Reason:                     req.Reason,
 			ProviderKind:               cfg.ProviderKind,

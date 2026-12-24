@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/orvice/neo-line/internal/iprotation"
+	"github.com/orvice/neo-line/internal/iprotation/httppost"
 	"github.com/orvice/neo-line/internal/store"
 )
 
@@ -61,6 +62,12 @@ type Config struct {
 	BatchSize int64
 	// Clock is overridable in tests; nil uses time.Now.
 	Clock func() time.Time
+	// AllowInsecureHTTP permits http:// provider endpoints. Local simulators
+	// only; production must keep it false.
+	AllowInsecureHTTP bool
+	// AllowPrivateDestinations permits loopback/private provider and
+	// verification destinations. Local simulators only.
+	AllowPrivateDestinations bool
 }
 
 // Service executes and verifies rotations and owns the preflight/submit
@@ -103,6 +110,21 @@ func New(st Store, providers ProviderFactory, observer Observer, creds Credentia
 }
 
 func (s *Service) now() time.Time { return s.cfg.Clock().UTC() }
+
+// ValidateEndpoint checks whether raw satisfies the active endpoint transport
+// policy (https-only and public destinations unless simulator switches are set).
+func (s *Service) ValidateEndpoint(raw string) error {
+	_, err := iprotation.ValidateEndpointPolicy(raw, s.cfg.AllowInsecureHTTP, s.cfg.AllowPrivateDestinations)
+	return err
+}
+
+// ValidateVerificationURL checks whether raw satisfies the active verification
+// URL policy (https-only and public destinations unless AllowPrivateDestinations
+// is set).
+func (s *Service) ValidateVerificationURL(raw string) error {
+	_, err := iprotation.ValidateVerificationURLPolicy(raw, s.cfg.AllowPrivateDestinations)
+	return err
+}
 
 // Run drives the background loop until ctx is cancelled. Each pass dispatches
 // due operations, advances verification and resolves abandoned dispatch
@@ -190,12 +212,22 @@ func (s *Service) execute(ctx context.Context, c store.IPRotationDispatchCandida
 
 	// Preconditions are re-checked here, immediately before the POST: expiry,
 	// config change, address change and an unreadable state all refuse.
-	if reason, code := s.preconditionFailure(ctx, op, cfg); reason != "" {
+	// ExpectedExecutionState guards against terminating an operation that
+	// another replica already claimed into DISPATCHING.
+	if reason, code := s.preconditionFailure(ctx, op, cfg, now); reason != "" {
 		_, err := s.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
-			OperationID: op.ID, ServerID: op.ServerID, To: iprotation.StatusFailed,
-			ErrorCode: code, Summary: reason, Now: now,
-			Verifications: s.allSkipped(op, "not dispatched"),
+			OperationID:            op.ID,
+			ServerID:               op.ServerID,
+			To:                     iprotation.StatusFailed,
+			ExpectedExecutionState: iprotation.ExecutionPendingDispatch,
+			ErrorCode:              code,
+			Summary:                reason,
+			Now:                    now,
+			Verifications:          s.allSkipped(op, "not dispatched"),
 		})
+		if errors.Is(err, store.ErrIPRotationTransition) {
+			return ErrNotExecutable
+		}
 		return err
 	}
 
@@ -212,18 +244,22 @@ func (s *Service) execute(ctx context.Context, c store.IPRotationDispatchCandida
 	if err != nil {
 		// Nothing was sent: the provider could not be constructed. This is a
 		// definite failure, and the address is unchanged.
+		code, summary := classifyProviderBuildError(err)
 		_, cerr := s.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
-			OperationID: op.ID, ServerID: op.ServerID, To: iprotation.StatusFailed,
-			ErrorCode:     iprotation.ErrCodeCredentialUnavailable,
-			Summary:       "provider could not be prepared from the stored config; request not sent",
-			Verifications: s.allSkipped(op, "not dispatched"),
-			Now:           s.now(),
+			OperationID:            op.ID,
+			ServerID:               op.ServerID,
+			To:                     iprotation.StatusFailed,
+			ExpectedExecutionState: iprotation.ExecutionDispatching,
+			ErrorCode:              code,
+			Summary:                summary,
+			Verifications:          s.allSkipped(op, "not dispatched"),
+			Now:                    s.now(),
 		})
 		if cerr != nil {
 			return cerr
 		}
 		s.log.Warn("ip rotation provider unavailable",
-			"server_id", op.ServerID, "operation_id", op.ID, "error", err.Error())
+			"server_id", op.ServerID, "operation_id", op.ID, "error_code", string(code), "error", err.Error())
 		return nil
 	}
 
@@ -239,8 +275,9 @@ func (s *Service) execute(ctx context.Context, c store.IPRotationDispatchCandida
 	})
 	if err != nil {
 		// A programming/configuration fault: the POST may or may not have been
-		// built. Never resend; record the uncertainty.
-		return s.completeUnknown(ctx, op, 0, "provider call failed unexpectedly; result unknown")
+		// built. Never resend; record the uncertainty and do NOT claim provider
+		// acceptance passed.
+		return s.completeProviderCallError(ctx, op, "provider call failed unexpectedly; result unknown")
 	}
 	s.log.Info("ip rotation provider answered",
 		"server_id", op.ServerID, "operation_id", op.ID,
@@ -250,38 +287,84 @@ func (s *Service) execute(ctx context.Context, c store.IPRotationDispatchCandida
 	case iprotation.OutcomeUnchanged:
 		if result.ErrorCode == iprotation.ErrCodeIPNotChanged {
 			_, err := s.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
-				OperationID: op.ID, ServerID: op.ServerID, To: iprotation.StatusUnchanged,
-				ProviderHTTPStatus: result.HTTPStatus, ErrorCode: result.ErrorCode,
-				Summary:       result.Summary,
-				Verifications: s.verificationsFor(op, false, result),
-				Now:           s.now(),
+				OperationID:            op.ID,
+				ServerID:               op.ServerID,
+				To:                     iprotation.StatusUnchanged,
+				ExpectedExecutionState: iprotation.ExecutionDispatching,
+				ProviderHTTPStatus:     result.HTTPStatus,
+				ErrorCode:              result.ErrorCode,
+				Summary:                result.Summary,
+				Verifications:          s.verificationsFor(op, cfg, result),
+				Now:                    s.now(),
 			})
 			return err
 		}
 		// The request was definitely not applied (rejected, unreachable, or a
 		// TLS failure before the request was sent).
 		_, err := s.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
-			OperationID: op.ID, ServerID: op.ServerID, To: iprotation.StatusFailed,
-			ProviderHTTPStatus: result.HTTPStatus, ErrorCode: result.ErrorCode,
-			Summary:       result.Summary,
-			Verifications: s.verificationsFor(op, false, result),
-			Now:           s.now(),
+			OperationID:            op.ID,
+			ServerID:               op.ServerID,
+			To:                     iprotation.StatusFailed,
+			ExpectedExecutionState: iprotation.ExecutionDispatching,
+			ProviderHTTPStatus:     result.HTTPStatus,
+			ErrorCode:              result.ErrorCode,
+			Summary:                result.Summary,
+			Verifications:          s.verificationsFor(op, cfg, result),
+			Now:                    s.now(),
 		})
 		return err
 
 	case iprotation.OutcomeUnknown:
-		return s.completeUnknownWithStatus(ctx, op, result)
+		// A configured 2xx without response_ip_field means the provider
+		// accepted the request without reporting the new address. When an
+		// observable target (DDNS) is configured, enter post-change
+		// verification so read-only observation retries across the verification
+		// window instead of stalling immediately in outcome_unknown.
+		if isConfiguredSuccessCode(cfg, result.HTTPStatus) &&
+			cfg.ResponseIPField == "" &&
+			result.ErrorCode == iprotation.ErrCodeResultUnverifiable &&
+			op.Authorization.DDNSHostname != "" &&
+			s.observer != nil {
+			return s.startVerificationWithoutIP(ctx, op, result)
+		}
+		return s.completeUnknownWithStatus(ctx, op, cfg, result)
 
 	case iprotation.OutcomeChanged:
-		return s.startVerification(ctx, op, result)
+		return s.startVerification(ctx, op, cfg, result)
 	}
-	return s.completeUnknown(ctx, op, result.HTTPStatus, "provider returned an unrecognised outcome; result unknown")
+	return s.completeUnknownWithStatus(ctx, op, cfg, iprotation.Result{
+		Outcome:    iprotation.OutcomeUnknown,
+		HTTPStatus: result.HTTPStatus,
+		ErrorCode:  iprotation.ErrCodeResultUnverifiable,
+		Summary:    "provider returned an unrecognised outcome; result unknown",
+	})
+}
+
+func classifyProviderBuildError(err error) (iprotation.ErrorCode, string) {
+	switch {
+	case errors.Is(err, httppost.ErrCredentialUnavailable), errors.Is(err, httppost.ErrInvalidCredential):
+		return iprotation.ErrCodeCredentialUnavailable, "credential reference could not be resolved; request not sent"
+	case errors.Is(err, httppost.ErrConfigRevisionChanged),
+		errors.Is(err, httppost.ErrConfigDisabled),
+		errors.Is(err, httppost.ErrNotConfigured),
+		errors.Is(err, httppost.ErrConfigIncomplete),
+		errors.Is(err, httppost.ErrUnsupportedProviderKind):
+		return iprotation.ErrCodeConfigChanged, "rotation config changed or is no longer usable; request not sent"
+	case errors.Is(err, httppost.ErrInsecureEndpoint),
+		errors.Is(err, httppost.ErrEndpointNotPermitted),
+		errors.Is(err, httppost.ErrEndpointCarriesSecret),
+		errors.Is(err, iprotation.ErrInvalidEndpointURL),
+		errors.Is(err, iprotation.ErrEndpointCarriesSecret):
+		return iprotation.ErrCodeProviderUnreachable, "provider endpoint is not permitted by transport policy; request not sent"
+	default:
+		return iprotation.ErrCodeResultUnverifiable, "provider could not be prepared from the stored config; request not sent"
+	}
 }
 
 // preconditionFailure re-checks the frozen authorization against live state. It
 // returns a summary and error code when the POST must not be sent. A non-empty
 // summary always means "do not send".
-func (s *Service) preconditionFailure(ctx context.Context, op store.IPRotationOperation, cfg store.IPRotationConfig) (string, iprotation.ErrorCode) {
+func (s *Service) preconditionFailure(ctx context.Context, op store.IPRotationOperation, cfg store.IPRotationConfig, now time.Time) (string, iprotation.ErrorCode) {
 	if cfg.ServerID == "" {
 		return "rotation config was removed after authorization; request not sent", iprotation.ErrCodeConfigChanged
 	}
@@ -290,6 +373,9 @@ func (s *Service) preconditionFailure(ctx context.Context, op store.IPRotationOp
 	}
 	if cfg.Revision != op.Authorization.ConfigRevision {
 		return "rotation config changed after authorization; request not sent", iprotation.ErrCodeConfigChanged
+	}
+	if op.Authorization.ConfirmationExpiresAt != nil && !now.Before(*op.Authorization.ConfirmationExpiresAt) {
+		return "rotation confirmation expired before dispatch; request not sent", iprotation.ErrCodeConfirmationExpired
 	}
 	cur, err := s.store.GetIPRotationCurrentIP(ctx, op.ServerID)
 	if err != nil {
@@ -304,52 +390,66 @@ func (s *Service) preconditionFailure(ctx context.Context, op store.IPRotationOp
 	return "", ""
 }
 
-func (s *Service) completeUnknown(ctx context.Context, op store.IPRotationOperation, httpStatus uint32, summary string) error {
+func (s *Service) completeProviderCallError(ctx context.Context, op store.IPRotationOperation, summary string) error {
+	now := s.now()
 	_, err := s.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
-		OperationID: op.ID, ServerID: op.ServerID, To: iprotation.StatusOutcomeUnknown,
-		ProviderHTTPStatus: httpStatus, ErrorCode: iprotation.ErrCodeResultUnverifiable,
-		Summary: summary,
-		// The provider accepted but did not prove a change: the address check
-		// stays inconclusive, and no read-only verification can settle it here.
+		OperationID:            op.ID,
+		ServerID:               op.ServerID,
+		To:                     iprotation.StatusOutcomeUnknown,
+		ExpectedExecutionState: iprotation.ExecutionDispatching,
+		ExecutionState:         iprotation.ExecutionFinished,
+		ProviderHTTPStatus:     0,
+		ErrorCode:              iprotation.ErrCodeResultUnverifiable,
+		Summary:                summary,
 		Verifications: []store.IPRotationVerification{
-			{Kind: string(iprotation.VerificationProviderAccepted), State: string(iprotation.VerificationPassed), Attempts: 1},
-			{Kind: string(iprotation.VerificationPublicIPChanged), State: string(iprotation.VerificationInconclusive), Attempts: 1},
+			{Kind: string(iprotation.VerificationProviderAccepted), State: string(iprotation.VerificationFailed), Attempts: 1, LastCheckedAt: now, Detail: summary},
+			{Kind: string(iprotation.VerificationPublicIPChanged), State: string(iprotation.VerificationInconclusive), Attempts: 1, LastCheckedAt: now},
 			{Kind: string(iprotation.VerificationDDNSConverged), State: string(iprotation.VerificationSkipped)},
 			{Kind: string(iprotation.VerificationServiceRecovered), State: string(iprotation.VerificationSkipped)},
 		},
-		Now: s.now(),
+		Now: now,
 	})
 	return err
 }
 
-func (s *Service) completeUnknownWithStatus(ctx context.Context, op store.IPRotationOperation, result iprotation.Result) error {
+func (s *Service) completeUnknownWithStatus(ctx context.Context, op store.IPRotationOperation, cfg store.IPRotationConfig, result iprotation.Result) error {
 	_, err := s.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
-		OperationID: op.ID, ServerID: op.ServerID, To: iprotation.StatusOutcomeUnknown,
-		ProviderHTTPStatus: result.HTTPStatus, ErrorCode: result.ErrorCode,
-		Summary:       result.Summary,
-		Verifications: s.verificationsFor(op, false, result),
-		Now:           s.now(),
+		OperationID:            op.ID,
+		ServerID:               op.ServerID,
+		To:                     iprotation.StatusOutcomeUnknown,
+		ExpectedExecutionState: iprotation.ExecutionDispatching,
+		ExecutionState:         iprotation.ExecutionFinished,
+		ProviderHTTPStatus:     result.HTTPStatus,
+		ErrorCode:              result.ErrorCode,
+		Summary:                result.Summary,
+		Verifications:          s.verificationsFor(op, cfg, result),
+		Now:                    s.now(),
 	})
 	return err
 }
 
-// startVerification moves the operation into post-change verification.
-func (s *Service) startVerification(ctx context.Context, op store.IPRotationOperation, result iprotation.Result) error {
+// startVerification moves an operation whose provider reported a new address
+// into post-change verification.
+func (s *Service) startVerification(ctx context.Context, op store.IPRotationOperation, cfg store.IPRotationConfig, result iprotation.Result) error {
 	now := s.now()
 	timeout := time.Duration(op.Authorization.VerificationTimeoutSeconds) * time.Second
 	if timeout <= 0 {
 		timeout = time.Duration(iprotation.DefaultVerificationTimeoutSeconds) * time.Second
 	}
 	deadline := now.Add(timeout)
-	checks := s.verificationsFor(op, true, result)
-	if allSettledSuccessfully(checks) {
+	checks := s.verificationsFor(op, cfg, result)
+	if allVerificationChecksSucceeded(checks) {
 		_, err := s.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
-			OperationID: op.ID, ServerID: op.ServerID, To: iprotation.StatusChanged,
-			ResultIP: result.NewIP.String(), ProviderHTTPStatus: result.HTTPStatus,
-			Summary:       result.Summary,
-			ObservedIP:    result.NewIP.String(),
-			Verifications: checks,
-			Now:           now,
+			OperationID:            op.ID,
+			ServerID:               op.ServerID,
+			To:                     iprotation.StatusChanged,
+			ExpectedExecutionState: iprotation.ExecutionDispatching,
+			ResultIP:               result.NewIP.String(),
+			ProviderHTTPStatus:     result.HTTPStatus,
+			Summary:                result.Summary,
+			ObservedIP:             result.NewIP.String(),
+			Verifications:          checks,
+			Now:                    now,
 		})
 		return err
 	}
@@ -358,26 +458,95 @@ func (s *Service) startVerification(ctx context.Context, op store.IPRotationOper
 	return err
 }
 
-// verificationsFor builds the recorded check list for a provider answer. DDNS
-// and service checks are only pending when the address actually changed; for any
-// other outcome they are skipped, because there is nothing new to verify.
-func (s *Service) verificationsFor(op store.IPRotationOperation, changed bool, result iprotation.Result) []store.IPRotationVerification {
-	a := op.Authorization
-	providerAccepted := store.IPRotationVerification{
-		Kind: string(iprotation.VerificationProviderAccepted), Attempts: 1,
-		State: string(iprotation.VerificationPassed),
+// startVerificationWithoutIP moves an accepted 2xx operation (where the
+// provider does not return the new IP in its body) into post-change
+// verification so DDNS and HTTPS checks can observe the change across the
+// verification window.
+func (s *Service) startVerificationWithoutIP(ctx context.Context, op store.IPRotationOperation, result iprotation.Result) error {
+	now := s.now()
+	timeout := time.Duration(op.Authorization.VerificationTimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = time.Duration(iprotation.DefaultVerificationTimeoutSeconds) * time.Second
 	}
-	if result.HTTPStatus == 0 {
+	deadline := now.Add(timeout)
+	checks := []store.IPRotationVerification{
+		{Kind: string(iprotation.VerificationProviderAccepted), State: string(iprotation.VerificationPassed), Attempts: 1, LastCheckedAt: now},
+		{Kind: string(iprotation.VerificationPublicIPChanged), State: string(iprotation.VerificationPending)},
+		{Kind: string(iprotation.VerificationDDNSConverged), State: string(iprotation.VerificationPending)},
+		{Kind: string(iprotation.VerificationServiceRecovered), State: string(iprotation.VerificationSkipped)},
+	}
+	if op.Authorization.VerifyHTTPSHost != "" {
+		checks[3].State = string(iprotation.VerificationPending)
+	}
+	_, err := s.store.MarkIPRotationVerifying(ctx, op.ID, result.HTTPStatus, "", deadline, now, checks, now)
+	return err
+}
+
+func isConfiguredSuccessCode(cfg store.IPRotationConfig, status uint32) bool {
+	if status == 0 {
+		return false
+	}
+	codes := cfg.SuccessStatusCodes
+	if len(codes) == 0 {
+		codes = []uint32{200}
+	}
+	for _, c := range codes {
+		if c == status {
+			return true
+		}
+	}
+	return false
+}
+
+// verificationsFor builds the recorded check list for a provider answer.
+//
+// provider_accepted is passed ONLY when the provider returned a configured
+// success status code:
+//   - 3xx / 4xx / pre-connect failure -> failed
+//   - 5xx / unconfigured 2xx / post-connect timeout or disconnect -> inconclusive
+//
+// public_ip_changed is passed on OutcomeChanged, failed on OutcomeUnchanged,
+// and inconclusive on OutcomeUnknown. DDNS and service checks are only pending
+// when the address actually changed; otherwise they are skipped.
+func (s *Service) verificationsFor(op store.IPRotationOperation, cfg store.IPRotationConfig, result iprotation.Result) []store.IPRotationVerification {
+	a := op.Authorization
+	now := s.now()
+	changed := result.Outcome == iprotation.OutcomeChanged
+
+	providerAccepted := store.IPRotationVerification{
+		Kind: string(iprotation.VerificationProviderAccepted), Attempts: 1, LastCheckedAt: now,
+	}
+	switch {
+	case isConfiguredSuccessCode(cfg, result.HTTPStatus):
+		providerAccepted.State = string(iprotation.VerificationPassed)
+	case result.HTTPStatus == 0 && result.Outcome == iprotation.OutcomeUnchanged:
 		providerAccepted.State = string(iprotation.VerificationFailed)
 		providerAccepted.Detail = result.Summary
+	case result.HTTPStatus == 0:
+		providerAccepted.State = string(iprotation.VerificationInconclusive)
+		providerAccepted.Detail = result.Summary
+	case result.HTTPStatus >= 300 && result.HTTPStatus < 500:
+		providerAccepted.State = string(iprotation.VerificationFailed)
+		providerAccepted.Detail = result.Summary
+	default:
+		// 5xx, unconfigured 2xx, or other unexpected HTTP status codes.
+		providerAccepted.State = string(iprotation.VerificationInconclusive)
+		providerAccepted.Detail = result.Summary
 	}
+
 	ipCheck := store.IPRotationVerification{
-		Kind: string(iprotation.VerificationPublicIPChanged), Attempts: 1,
-		State: string(iprotation.VerificationInconclusive),
+		Kind: string(iprotation.VerificationPublicIPChanged), Attempts: 1, LastCheckedAt: now,
 	}
-	if changed {
+	switch result.Outcome {
+	case iprotation.OutcomeChanged:
 		ipCheck.State = string(iprotation.VerificationPassed)
+	case iprotation.OutcomeUnchanged:
+		ipCheck.State = string(iprotation.VerificationFailed)
+		ipCheck.Detail = result.Summary
+	default:
+		ipCheck.State = string(iprotation.VerificationInconclusive)
 	}
+
 	ddns := store.IPRotationVerification{
 		Kind:  string(iprotation.VerificationDDNSConverged),
 		State: string(iprotation.VerificationSkipped),
@@ -405,27 +574,42 @@ func (s *Service) allSkipped(op store.IPRotationOperation, detail string) []stor
 	return out
 }
 
-// allSettledSuccessfully reports whether every check either passed or was
-// skipped. A failed or still-pending check keeps the operation in flight.
-func allSettledSuccessfully(checks []store.IPRotationVerification) bool {
+// allVerificationChecksSucceeded reports whether every check succeeded for a
+// terminal StatusChanged verdict. A failed provider_accepted check never counts
+// as success; an inconclusive provider_accepted check is allowed only when
+// post-interruption read-only observation proved the public IP changed and all
+// required DDNS/HTTPS checks passed.
+func allVerificationChecksSucceeded(checks []store.IPRotationVerification) bool {
+	ipChangedPassed := false
 	for _, c := range checks {
-		switch iprotation.VerificationState(c.State) {
-		case iprotation.VerificationPassed, iprotation.VerificationSkipped:
+		kind := iprotation.VerificationKind(c.Kind)
+		state := iprotation.VerificationState(c.State)
+		switch kind {
+		case iprotation.VerificationProviderAccepted:
+			if state != iprotation.VerificationPassed && state != iprotation.VerificationInconclusive {
+				return false
+			}
+		case iprotation.VerificationPublicIPChanged:
+			if state != iprotation.VerificationPassed {
+				return false
+			}
+			ipChangedPassed = true
 		default:
-			return false
+			if state != iprotation.VerificationPassed && state != iprotation.VerificationSkipped {
+				return false
+			}
 		}
 	}
-	return true
+	return ipChangedPassed
 }
 
-// anyUnsettled reports whether a check is still waiting for another attempt.
-func anyUnsettled(checks []store.IPRotationVerification) bool {
+func verificationStateOf(checks []store.IPRotationVerification, kind iprotation.VerificationKind) iprotation.VerificationState {
 	for _, c := range checks {
-		if !iprotation.VerificationState(c.State).Settled() {
-			return true
+		if iprotation.VerificationKind(c.Kind) == kind {
+			return iprotation.VerificationState(c.State)
 		}
 	}
-	return false
+	return ""
 }
 
 func failedKind(checks []store.IPRotationVerification) (iprotation.VerificationKind, bool) {
@@ -465,52 +649,119 @@ func (s *Service) verify(ctx context.Context, c store.IPRotationDispatchCandidat
 	}
 
 	checks := append([]store.IPRotationVerification(nil), op.Verifications...)
+	observedIP := op.ObservedIP
+	resultIP := op.ResultIP
+	if resultIP == "" &&
+		verificationStateOf(checks, iprotation.VerificationPublicIPChanged) == iprotation.VerificationPassed &&
+		observedIP != "" && observedIP != op.PreviousIP {
+		resultIP = observedIP
+	}
+
 	for i := range checks {
 		check := &checks[i]
 		if iprotation.VerificationState(check.State).Settled() {
 			continue
 		}
-		check.Attempts++
-		check.LastCheckedAt = now
 		switch iprotation.VerificationKind(check.Kind) {
-		case iprotation.VerificationDDNSConverged:
-			s.checkDDNS(ctx, op, cfg, check)
-		case iprotation.VerificationServiceRecovered:
-			s.checkService(ctx, op, cfg, check)
-		case iprotation.VerificationPublicIPChanged:
-			// The provider already reported the new address, which is why this
-			// operation is in the verifying state at all; the address check is
-			// settled by that report and is never re-derived here.
-			check.State = string(iprotation.VerificationPassed)
 		case iprotation.VerificationProviderAccepted:
-			// Acceptance was decided when the provider answered. If it is not
-			// passed, this operation could not be verifying, so it stays as
-			// recorded; it is never promoted to passed.
+			// Acceptance was decided when the provider answered (or marked
+			// inconclusive on crash recovery). Never retry or promote it.
+		case iprotation.VerificationPublicIPChanged:
+			check.Attempts++
+			check.LastCheckedAt = now
+			if resultIP != "" && resultIP != op.PreviousIP {
+				check.State = string(iprotation.VerificationPassed)
+				continue
+			}
+			obs, changed := s.checkPublicIPChanged(ctx, op, check)
+			if obs != "" {
+				observedIP = obs
+			}
+			if changed {
+				resultIP = obs
+			}
+		case iprotation.VerificationDDNSConverged:
+			if resultIP == "" {
+				// Wait until the new public IP is known before verifying DDNS
+				// convergence toward it.
+				continue
+			}
+			check.Attempts++
+			check.LastCheckedAt = now
+			s.checkDDNS(ctx, op, resultIP, check)
+		case iprotation.VerificationServiceRecovered:
+			// Only check business HTTPS after the new public IP is established
+			// and DDNS has converged (or is skipped), so we do not falsely pass
+			// by hitting the previous IP.
+			ddnsState := verificationStateOf(checks, iprotation.VerificationDDNSConverged)
+			if resultIP == "" || (ddnsState != "" && !ddnsState.Settled()) {
+				continue
+			}
+			check.Attempts++
+			check.LastCheckedAt = now
+			s.checkService(ctx, op, cfg, check)
 		default:
-			// An unknown kind cannot be verified; leave it as recorded rather
-			// than assuming success.
 			if !iprotation.VerificationState(check.State).Valid() {
 				check.State = string(iprotation.VerificationInconclusive)
 			}
 		}
 	}
 
-	if allSettledSuccessfully(checks) {
+	isRecovery := verificationStateOf(checks, iprotation.VerificationProviderAccepted) == iprotation.VerificationInconclusive
+
+	if allVerificationChecksSucceeded(checks) && resultIP != "" {
+		summary := "public address changed and every verification passed"
+		if isRecovery {
+			summary = "recovered after interruption: the public address changed and every verification passed"
+		}
 		_, err := s.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
-			OperationID: op.ID, ServerID: op.ServerID, To: iprotation.StatusChanged,
-			ResultIP:           op.ResultIP,
-			ProviderHTTPStatus: op.ProviderHTTPStatus,
-			Summary:            "public address changed and every verification passed",
-			ObservedIP:         op.ObservedIP,
-			Verifications:      checks,
-			Now:                now,
+			OperationID:            op.ID,
+			ServerID:               op.ServerID,
+			To:                     iprotation.StatusChanged,
+			ExpectedExecutionState: iprotation.ExecutionVerifying,
+			ResultIP:               resultIP,
+			ProviderHTTPStatus:     op.ProviderHTTPStatus,
+			Summary:                summary,
+			ObservedIP:             observedIP,
+			Verifications:          checks,
+			Now:                    now,
 		})
+		if errors.Is(err, store.ErrIPRotationTransition) {
+			return ErrNotExecutable
+		}
 		return err
 	}
 
 	if expired {
-		// A check is still failing or never settled. The address did change, so
-		// the honest outcome is "service unrecovered", not "unknown".
+		if resultIP == "" {
+			// The public address change was never observed before the deadline.
+			// Never claim unchanged / release the slot automatically: move to
+			// outcome_unknown so the slot stays blocked and the IP is
+			// unverified until an admin resolves it.
+			summary := "provider accepted the request but public address change was not confirmed before the deadline; outcome unknown"
+			if isRecovery {
+				summary = "recovered after interruption: public address change was not confirmed before the deadline; outcome unknown"
+			}
+			_, err := s.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
+				OperationID:            op.ID,
+				ServerID:               op.ServerID,
+				To:                     iprotation.StatusOutcomeUnknown,
+				ExpectedExecutionState: iprotation.ExecutionVerifying,
+				ExecutionState:         iprotation.ExecutionFinished,
+				ProviderHTTPStatus:     op.ProviderHTTPStatus,
+				ErrorCode:              iprotation.ErrCodeResultUnverifiable,
+				Summary:                summary,
+				ObservedIP:             observedIP,
+				Verifications:          checks,
+				Now:                    now,
+			})
+			if errors.Is(err, store.ErrIPRotationTransition) {
+				return ErrNotExecutable
+			}
+			return err
+		}
+
+		// The address did change, so the honest outcome is "service unrecovered".
 		code := iprotation.ErrCodeResultUnverifiable
 		if kind, failed := failedKind(checks); failed {
 			if kind == iprotation.VerificationDDNSConverged {
@@ -519,15 +770,26 @@ func (s *Service) verify(ctx context.Context, c store.IPRotationDispatchCandidat
 				code = iprotation.ErrCodeServiceUnhealthy
 			}
 		}
+		summary := "public address changed but verification did not pass before the deadline"
+		if isRecovery {
+			summary = "recovered after interruption: the public address changed but verification did not pass before the deadline"
+		}
 		_, err := s.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
-			OperationID: op.ID, ServerID: op.ServerID, To: iprotation.StatusServiceUnrecovered,
-			ResultIP:           op.ResultIP,
-			ProviderHTTPStatus: op.ProviderHTTPStatus, ErrorCode: code,
-			Summary:       "public address changed but verification did not pass before the deadline",
-			ObservedIP:    op.ObservedIP,
-			Verifications: checks,
-			Now:           now,
+			OperationID:            op.ID,
+			ServerID:               op.ServerID,
+			To:                     iprotation.StatusServiceUnrecovered,
+			ExpectedExecutionState: iprotation.ExecutionVerifying,
+			ResultIP:               resultIP,
+			ProviderHTTPStatus:     op.ProviderHTTPStatus,
+			ErrorCode:              code,
+			Summary:                summary,
+			ObservedIP:             observedIP,
+			Verifications:          checks,
+			Now:                    now,
 		})
+		if errors.Is(err, store.ErrIPRotationTransition) {
+			return ErrNotExecutable
+		}
 		return err
 	}
 
@@ -536,11 +798,56 @@ func (s *Service) verify(ctx context.Context, c store.IPRotationDispatchCandidat
 		interval = time.Duration(cfg.VerificationIntervalSeconds) * time.Second
 	}
 	next := now.Add(interval)
-	_, err := s.store.RecordIPRotationVerifications(ctx, op.ID, checks, op.ObservedIP, &next, now)
+	_, err := s.store.RecordIPRotationVerifications(ctx, op.ID, checks, observedIP, &next, now)
+	if errors.Is(err, store.ErrIPRotationTransition) {
+		return ErrNotExecutable
+	}
 	return err
 }
 
-func (s *Service) checkDDNS(ctx context.Context, op store.IPRotationOperation, cfg store.IPRotationConfig, check *store.IPRotationVerification) {
+func (s *Service) checkPublicIPChanged(ctx context.Context, op store.IPRotationOperation, check *store.IPRotationVerification) (string, bool) {
+	hostname := op.Authorization.DDNSHostname
+	if hostname == "" {
+		check.State = string(iprotation.VerificationInconclusive)
+		check.Detail = "no observable hostname configured"
+		return "", false
+	}
+	if s.observer == nil {
+		check.State = string(iprotation.VerificationInconclusive)
+		check.Detail = "no observer configured"
+		return "", false
+	}
+	addrs, err := s.observer.ResolveIPv4(ctx, hostname)
+	if err != nil {
+		check.State = string(iprotation.VerificationInconclusive)
+		check.Detail = iprotation.RedactSummary(err.Error())
+		return "", false
+	}
+	var sawPrevious bool
+	for _, a := range addrs {
+		canonical, perr := iprotation.CanonicalIPv4(a.String())
+		if perr != nil {
+			continue
+		}
+		if canonical == op.PreviousIP {
+			sawPrevious = true
+			continue
+		}
+		check.State = string(iprotation.VerificationPassed)
+		check.Detail = hostname + " resolves to a new public address"
+		return canonical, true
+	}
+	if sawPrevious {
+		check.State = string(iprotation.VerificationInconclusive)
+		check.Detail = hostname + " still resolves to the previous address"
+		return op.PreviousIP, false
+	}
+	check.State = string(iprotation.VerificationInconclusive)
+	check.Detail = hostname + " did not resolve to a valid public IPv4 address"
+	return "", false
+}
+
+func (s *Service) checkDDNS(ctx context.Context, op store.IPRotationOperation, want string, check *store.IPRotationVerification) {
 	hostname := op.Authorization.DDNSHostname
 	if hostname == "" {
 		check.State = string(iprotation.VerificationSkipped)
@@ -557,7 +864,9 @@ func (s *Service) checkDDNS(ctx context.Context, op store.IPRotationOperation, c
 		check.Detail = iprotation.RedactSummary(err.Error())
 		return
 	}
-	want := op.ResultIP
+	if want == "" {
+		want = op.ResultIP
+	}
 	if want == "" {
 		want = op.ObservedIP
 	}
@@ -617,42 +926,44 @@ func (s *Service) unresolvedPass(ctx context.Context) error {
 	return nil
 }
 
-// resolveByObservation settles an abandoned dispatch from read-only evidence.
+// resolveByObservation transitions an abandoned DISPATCHING operation into
+// post-change verification so read-only observation retries across the full
+// verification window. Observing previous_ip once never releases the slot or
+// declares execution_not_dispatched: if the window expires without confirming a
+// new IP, verify() moves the operation to outcome_unknown (keeping the slot
+// blocked and current IP unverified for manual resolution).
 func (s *Service) resolveByObservation(ctx context.Context, op store.IPRotationOperation, now time.Time) error {
 	if op.Authorization.DDNSHostname == "" || s.observer == nil {
 		// Nothing observable: keep the operation in flight so it still blocks a
 		// new rotation, and let an admin resolve it explicitly.
 		return ErrNotExecutable
 	}
-	addrs, err := s.observer.ResolveIPv4(ctx, op.Authorization.DDNSHostname)
+	timeout := time.Duration(op.Authorization.VerificationTimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = time.Duration(iprotation.DefaultVerificationTimeoutSeconds) * time.Second
+	}
+	deadline := now.Add(timeout)
+	checks := []store.IPRotationVerification{
+		{Kind: string(iprotation.VerificationProviderAccepted), State: string(iprotation.VerificationInconclusive), Detail: "delivery was never confirmed"},
+		{Kind: string(iprotation.VerificationPublicIPChanged), State: string(iprotation.VerificationPending)},
+		{Kind: string(iprotation.VerificationDDNSConverged), State: string(iprotation.VerificationPending)},
+		{Kind: string(iprotation.VerificationServiceRecovered), State: string(iprotation.VerificationSkipped)},
+	}
+	if op.Authorization.VerifyHTTPSHost != "" {
+		checks[3].State = string(iprotation.VerificationPending)
+	}
+	verifyingOp, err := s.store.MarkIPRotationVerifying(ctx, op.ID, op.ProviderHTTPStatus, "", deadline, now, checks, now)
 	if err != nil {
-		return nil // transient; retried next pass
-	}
-	observed := ""
-	for _, a := range addrs {
-		observed = a.String()
-		break
-	}
-	if observed == "" {
-		return nil
-	}
-	if observed == op.PreviousIP {
-		_, err := s.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
-			OperationID: op.ID, ServerID: op.ServerID, To: iprotation.StatusUnchanged,
-			ErrorCode:  iprotation.ErrCodeExecutionNotDispatched,
-			Summary:    "recovered after interruption: the public address is unchanged",
-			ObservedIP: observed,
-			Verifications: []store.IPRotationVerification{
-				{Kind: string(iprotation.VerificationProviderAccepted), State: string(iprotation.VerificationInconclusive), Detail: "delivery was never confirmed"},
-				{Kind: string(iprotation.VerificationPublicIPChanged), State: string(iprotation.VerificationFailed), Detail: "ddns still resolves to the previous address"},
-				{Kind: string(iprotation.VerificationDDNSConverged), State: string(iprotation.VerificationSkipped)},
-				{Kind: string(iprotation.VerificationServiceRecovered), State: string(iprotation.VerificationSkipped)},
-			},
-			Now: now,
-		})
+		if errors.Is(err, store.ErrIPRotationTransition) {
+			return ErrNotExecutable
+		}
 		return err
 	}
-	return s.settleChangedByObservation(ctx, op, observed, now)
+	cfg, cerr := s.store.GetIPRotationConfig(ctx, op.ServerID)
+	if cerr != nil && !isNotFound(cerr) {
+		return cerr
+	}
+	return s.verify(ctx, store.IPRotationDispatchCandidate{Operation: verifyingOp, Config: cfg}, now)
 }
 
 // settleChangedByObservation records an observed new address and verifies the
@@ -749,10 +1060,13 @@ func (s *Service) ResolveOutcome(ctx context.Context, serverID, operationID, obs
 			return op, false, ErrNotDispatched
 		}
 		_, err2 = s.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
-			OperationID: op.ID, ServerID: op.ServerID, To: iprotation.StatusUnchanged,
-			ErrorCode:  iprotation.ErrCodeExecutionNotDispatched,
-			Summary:    "the request was never sent; the public address is unchanged",
-			ObservedIP: observed,
+			OperationID:            op.ID,
+			ServerID:               op.ServerID,
+			To:                     iprotation.StatusUnchanged,
+			ExpectedExecutionState: iprotation.ExecutionPendingDispatch,
+			ErrorCode:              iprotation.ErrCodeExecutionNotDispatched,
+			Summary:                "the request was never sent; the public address is unchanged",
+			ObservedIP:             observed,
 			Verifications: []store.IPRotationVerification{
 				{Kind: string(iprotation.VerificationProviderAccepted), State: string(iprotation.VerificationSkipped), Detail: "no request was sent"},
 				{Kind: string(iprotation.VerificationPublicIPChanged), State: string(iprotation.VerificationFailed), Detail: "the address is unchanged"},
@@ -788,13 +1102,40 @@ func (s *Service) ResolveOutcome(ctx context.Context, serverID, operationID, obs
 	return updated, true, nil
 }
 
-// GiveUpUnknown marks an unknown-outcome operation as unresolved and distrusted,
-// so the Server's address must be re-confirmed before another rotation. It never
-// sends a POST.
+// GiveUpUnknown marks an unknown-outcome (or lease-expired unobservable
+// dispatching) operation as recovery_failed so the in-flight slot is released
+// while the Server's current IP stays unverified until an admin re-confirms it
+// with SetIPRotationCurrentIP. It never sends a POST.
 func (s *Service) GiveUpUnknown(ctx context.Context, serverID, operationID string) (store.IPRotationOperation, error) {
 	op, err := s.store.GetIPRotationOperation(ctx, serverID, operationID)
 	if err != nil {
 		return store.IPRotationOperation{}, err
+	}
+	now := s.now()
+	if s.dispatchMayBeInFlight(op, now) {
+		return store.IPRotationOperation{}, ErrDispatchInFlight
+	}
+	if op.Status == string(iprotation.StatusAccepted) &&
+		iprotation.ExecutionState(op.ExecutionState) == iprotation.ExecutionDispatching {
+		op, err = s.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
+			OperationID:            op.ID,
+			ServerID:               op.ServerID,
+			To:                     iprotation.StatusOutcomeUnknown,
+			ExpectedExecutionState: iprotation.ExecutionDispatching,
+			ExecutionState:         iprotation.ExecutionFinished,
+			ErrorCode:              iprotation.ErrCodeResultUnverifiable,
+			Summary:                "dispatch outcome could not be verified after interruption",
+			Verifications: []store.IPRotationVerification{
+				{Kind: string(iprotation.VerificationProviderAccepted), State: string(iprotation.VerificationInconclusive), Detail: "delivery was never confirmed"},
+				{Kind: string(iprotation.VerificationPublicIPChanged), State: string(iprotation.VerificationInconclusive), Detail: "address could not be observed"},
+				{Kind: string(iprotation.VerificationDDNSConverged), State: string(iprotation.VerificationSkipped)},
+				{Kind: string(iprotation.VerificationServiceRecovered), State: string(iprotation.VerificationSkipped)},
+			},
+			Now: now,
+		})
+		if err != nil {
+			return store.IPRotationOperation{}, err
+		}
 	}
 	if op.Status != string(iprotation.StatusOutcomeUnknown) {
 		return store.IPRotationOperation{}, ErrNotExecutable
@@ -803,6 +1144,6 @@ func (s *Service) GiveUpUnknown(ctx context.Context, serverID, operationID strin
 		OperationID: op.ID, ServerID: op.ServerID, To: iprotation.StatusRecoveryFailed,
 		ErrorCode: iprotation.ErrCodeRecoveryExhausted,
 		Summary:   "the outcome could not be established; the current address needs manual confirmation",
-		Now:       s.now(),
+		Now:       now,
 	})
 }

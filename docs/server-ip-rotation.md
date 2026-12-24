@@ -136,7 +136,8 @@ outcome_unknown -> changed | unchanged | failed | service_unrecovered | recovery
 - 幂等键：8–128 个 `[A-Za-z0-9_-]` 字符，按 Server 作用域。相同键且参数一致（`server_id` + `expected_current_ip` + 脱敏后的 `reason`，以 SHA-256 指纹比较）→ 返回原操作并标记 `replayed=true`；相同键但参数不同 → `ErrIPRotationIdempotencyConflict`。即使原操作已结束、当前 IP 已变化，重放仍返回原操作。幂等检查在消费确认之前完成，所以重放不会消耗确认。
 - 互斥：新键遇到槽位上进行中的操作 → `ErrIPRotationInFlight`。`outcome_unknown` 同样占槽，因此未解决的不明结果不会被新的尝试越过。
 - 当前 IP 校验在插入 **之后**（已持有槽位）进行：状态非 `confirmed` → `ErrIPRotationCurrentIPUnverified`，与 `expected_current_ip` 不符 → `ErrIPRotationStaleCurrentIP`；两种情况都会删除这条从未交给 Provider 的操作，释放槽位。
-- 状态迁移（`CompleteIPRotationOperation`）先写当前 IP，再以旧状态为条件更新操作（compare-and-set）并释放槽位，所以抢到槽位的请求总能看到上一次操作的最终 IP。若进程在两步之间中断，IP 记录会领先于仍在进行中的操作，由负责解决该操作的执行器幂等重放。
+- 状态迁移（`CompleteIPRotationOperation`）先对 `ip_rotation_operations` 以旧状态（以及调用方指定的 `expected_execution_state`）执行 compare-and-set，**仅 CAS 赢家** 才更新 `ip_rotation_states`；任何并发落败（返回 `ErrIPRotationTransition`）绝不会覆写或污染当前 IP 状态。
+- 在线修改 `rotation_group` 时：`UpsertIPRotationConfig` 若检测到目标 Server 已有在途操作，会原子同步其 `slot_key` 到新槽位（与目标组内已有在途操作冲突则拒绝返回 `ErrIPRotationInFlight`）；若离开或变更已有的非空 `rotation_group` 且原组存在任意在途操作，一律拒绝返回 `ErrIPRotationInFlight`，无需重启即可保证跨入口互斥。
 
 已知限制：`SetIPRotationCurrentIP` 与配置删除在有进行中操作时会被拒绝，但这是「检查后写入」；与同时到达的提交竞争时，由提交阶段的 `ErrIPRotationStaleCurrentIP` 校验兜底。Server 删除目前 **不会** 级联清理轮换配置与历史，留待后续阶段。
 
@@ -153,7 +154,7 @@ outcome_unknown -> changed | unchanged | failed | service_unrecovered | recovery
 | `PreflightIPRotation` | **预检**：仅依据已存状态返回 `eligible`、阻塞原因（`IPRotationPreflightIssue`）、当前 IP、目标端点、DDNS / 业务校验目标、影响说明，以及一个 **短期一次性确认** `confirmation_id`。不联系 Provider，不创建操作 |
 | `SubmitIPRotation` | **提交**：`server_id` + `idempotency_key` + `expected_current_ip` + 可选 `reason` + **必填** `confirmation_id`，返回 `operation` 与 `replayed` |
 | `GetIPRotationOperation` / `ListIPRotationOperations` | **查询**：单个操作 / 按 Server 的分页历史（最新优先） |
-| `ResolveIPRotationOperation` | **人工核查**：对结果不明或服务未恢复的操作做只读核查（观察 `ddns_hostname`，或使用管理员给出的 `observed_ip`），据实解决。**绝不** 再次发送 POST |
+| `ResolveIPRotationOperation` | **人工核查**：对结果不明或服务未恢复的操作做只读核查（观察 `ddns_hostname`，或使用管理员给出的 `observed_ip`），据实解决；无法确认时可传 `mark_recovery_failed=true` 将 `outcome_unknown`（或租约已过期的无可观测 `dispatching`）置为 `recovery_failed` 以释放槽位（当前 IP 保持 `unverified`）。**绝不** 再次发送 POST |
 
 预检阻塞原因：`CONFIG_MISSING`、`CONFIG_DISABLED`、`CONFIG_INCOMPLETE`、`SERVER_DISABLED`、`CURRENT_IP_UNSET`、`CURRENT_IP_UNVERIFIED`、`OPERATION_IN_FLIGHT`（按槽位判断，会带上进行中操作的 ID）、`CREDENTIAL_UNAVAILABLE`。
 
@@ -247,26 +248,26 @@ NEOLINE_TEST_MONGO_URI=mongodb://127.0.0.1:27017 go test ./internal/store -run I
 
 ### 预检与确认
 
-`Preflight` 只读已存状态，不联系 Provider、不创建操作。合格时它创建一个 `IPRotationConfirmation`：
+`Preflight` 只读已存状态，不联系 Provider、不创建操作。当来自真实人类管理员认证会话（`source = api`）且满足条件时，它创建一个 `IPRotationConfirmation`：
 
-- 绑定 `server_id`、`expected_ip`（当前记录的 IPv4）、`config_revision`、`slot_key`、确认人（`confirmed_by`）与来源（`api` / `mcp`）；
+- 绑定 `server_id`、`expected_ip`（当前记录的 IPv4）、`config_revision`、`slot_key`、确认人（`confirmed_by`）与来源（`source = api`）；
 - 默认有效期 120 秒（`ip_rotation.confirmation_ttl_seconds`），MongoDB TTL 索引自动清理；
-- **一次性**：`ConsumeIPRotationConfirmation` 以 compare-and-set 标记 `consumed_at`，第二次使用失败。
+- **一次性**：`ConsumeIPRotationConfirmation` 强制要求 `source = api` 且 `confirmed_by` 匹配并以 compare-and-set 标记 `consumed_at`，第二次使用失败。MCP `preflight_ip_rotation` 只做只读检查，**不签发** 可执行 `confirmation_id`，避免 token 自签自用绕过人工授权。
 
 `Submit` 必须在消费确认 **之前** 完成幂等检查，所以重放不消耗确认；消费成功后若创建操作失败，会释放确认，允许用同一份批准重试。
 
 ### 执行前的再检查
 
-即使已经确认，执行器在发送前仍重新核对：操作仍是 `accepted`、配置仍存在且启用、`revision` 未变、当前 IP 仍是 `confirmed` 且等于 `previous_ip`。任一项不满足就 **不发送 POST**，操作以 `failed` 结束，错误码为 `config_changed` / `current_ip_changed` / `result_unverifiable`。
+即使已经确认，执行器在发送前仍重新核对：操作仍是 `accepted` / `pending_dispatch`、配置仍存在且启用、`revision` 未变、确认未过有效期（`confirmation_expires_at`）、当前 IP 仍是 `confirmed` 且等于 `previous_ip`。任一项不满足就 **不发送 POST**，并带 `expected_execution_state = pending_dispatch` CAS 守卫以 `failed` 结束（绝不中断已被其他副本认领进入 `dispatching` 的操作），错误码为 `config_changed` / `confirmation_expired` / `current_ip_changed` / `result_unverifiable`。
 
 ### 至多一次投递
 
-`ClaimIPRotationDispatch` 把 `pending_dispatch` 以 compare-and-set 改为 `dispatching`。只有赢得这次比较的副本会发送 POST；多副本、并发点击、重启与租约接管都只会有一个赢家。这个标记在 POST 之前落库，因此：
+`ClaimIPRotationDispatch` 把 `accepted` + `pending_dispatch` 以 compare-and-set 改为 `dispatching`。只有赢得这次比较的副本会发送 POST；多副本、并发点击、重启与租约接管都只会有一个赢家。这个标记在 POST 之前落库，因此：
 
 - 进程在标记之后、POST 之前崩溃 → 标记 `dispatching`，操作仍占槽；
 - 进程在 POST 之后、记录结果之前崩溃 → 标记 `dispatching`，结果不确定。
 
-两种情况下执行器都 **不会重发**。`dispatching` 标记超过租约（默认 120 秒，`ip_rotation.dispatch_lease_seconds`）后，`unresolvedPass` 只做只读核查：有 `ddns_hostname` 时观察它解析到的地址，若仍是旧地址 → `unchanged`（`execution_not_dispatched`），若已是新地址 → 按观测结果走验证；没有可观测目标时操作保持 `accepted` 继续占槽，等待管理员用 `ResolveIPRotationOperation` 人工核查。
+两种情况下执行器都 **不会重发**。`dispatching` 标记超过租约（默认 120 秒，`ip_rotation.dispatch_lease_seconds`）后，`unresolvedPass` 只做只读核查：有 `ddns_hostname` 时通过 CAS 转入 `verifying` 在完整验证窗口内持续只读观测——首次查到旧地址不会误判 `unchanged` 释放槽位，若超窗仍未确认地址变化则转为 `outcome_unknown`（继续占槽、当前 IP 置 `unverified`）；观测到新地址后继续在验证窗口内重试 DDNS 与业务 HTTPS 校验。没有可观测目标时操作保持 `accepted` 继续占槽，等待管理员用 `ResolveIPRotationOperation` 人工核查或标记 `recovery_failed`。
 
 ### 验证与终态
 
@@ -274,13 +275,14 @@ Provider 返回后：
 
 | Provider 结果 | 动作 |
 | --- | --- |
-| `changed`（给出新 IP） | 进入 `verifying`，记录 `result_ip`，在验证窗口内重试 DDNS 与业务 HTTPS 检查；全部通过 → `changed`；超时仍有未通过 → `service_unrecovered` |
-| `unchanged` + `ip_not_changed` | `unchanged`（当前 IP 保持 `confirmed`） |
-| `unchanged` + 其它（拒绝 / 未送达 / TLS 失败） | `failed`（地址确定未变） |
-| `unknown` | `outcome_unknown`（当前 IP 置 `unverified`，继续占槽） |
-| Provider 构造失败（如凭据不可用） | `failed` + `credential_unavailable`（未发送） |
+| `changed`（给出新 IP） | 进入 `verifying`（`provider_accepted = passed`），记录 `result_ip`，在验证窗口内重试 DDNS 与业务 HTTPS 检查；全部通过 → `changed`；超时仍有未通过 → `service_unrecovered` |
+| 配置内 2xx 受理但 `response_ip_field` 为空，且配置了 `ddns_hostname` | 进入 `verifying`（`provider_accepted = passed`），在验证窗口内只读观测地址变化、DDNS 与业务 HTTPS；全部通过 → `changed`；地址已变但服务未恢复 → `service_unrecovered`；超窗未确认地址变化 → `outcome_unknown` |
+| `unchanged` + `ip_not_changed` | `unchanged`（`provider_accepted = passed`、`public_ip_changed = failed`，当前 IP 保持 `confirmed`） |
+| `unchanged` + 其它（3xx/4xx 拒绝 / 未建连 / TLS 失败） | `failed`（`provider_accepted = failed`、`public_ip_changed = failed`，地址确定未变） |
+| `unknown`（5xx / 未配置 2xx / 建连后超时或断连 / 响应无效且无可观测路径） | `outcome_unknown`（5xx/超时/未配置 2xx 记 `provider_accepted = inconclusive`；调用异常记 `failed`；当前 IP 置 `unverified`，继续占槽） |
+| Provider 构造失败（凭据不可用 / 配置变更 / 端点违反传输策略） | `failed` + 区分错误码（`credential_unavailable` / `config_changed` / `provider_unreachable`），未发送 |
 
-验证窗口与间隔来自配置（默认 300 秒 / 10 秒）。`failed` 与 `inconclusive` 都会重试，只有到窗口结束仍不通过才判定 `service_unrecovered`。观察器（`executor.Observer`）只做 DNS 查询与 HTTPS GET，两者都可安全重试。
+验证窗口与间隔来自配置（默认 300 秒 / 10 秒）。`failed` 与 `inconclusive` 都会重试，只有到窗口结束仍不通过才判定 `service_unrecovered`（地址已变）或 `outcome_unknown`（地址变化未确认）。观察器（`executor.NetObserver`）只做 DNS 查询与 HTTPS GET，生产策略下复用公网地址拨号守卫（拒绝回环/私网/链路本地/云元数据地址）且不跟随重定向。
 
 ### 人工核查
 
@@ -297,7 +299,12 @@ Provider 返回后：
 
 `IPRotationService` 全部 RPC 挂在 `/api/grpc`，由 Connect 拦截器处理：
 
-- **权限**：整个 `IPRotationService` 在 `requiresAdmin` 中，只有 `admin` 角色的会话可调用。公开状态页（`StatusService.GetStatusOverview`）与 MCP 只读工具都不授予操作权限。
+- **权限**：服务端在 `authInterceptor` 按查看 / 配置 / 执行三档权限边界鉴权（`ipRotationRequiredPermission`）：
+  - **查看（view）**：`GetIPRotationConfig`、`GetIPRotationOperation`、`ListIPRotationOperations`（允许 `admin`、`ip_rotation_viewer`、`ip_rotation_configurator`、`ip_rotation_operator`）
+  - **配置（configure）**：`UpsertIPRotationConfig`、`DeleteIPRotationConfig`、`SetIPRotationCurrentIP`（允许 `admin`、`ip_rotation_configurator`）
+  - **执行（execute）**：`PreflightIPRotation`、`SubmitIPRotation`、`ResolveIPRotationOperation`（允许 `admin`、`ip_rotation_operator`）
+  - 普通 `viewer`、匿名访问与公开状态页（`StatusService.GetStatusOverview`）均不授予任何 IP 轮换权限，调用任何 RPC 一律返回 `permission_denied` / `unauthenticated`。
+- **生产传输策略**：写入配置（`UpsertIPRotationConfig`）与预检（`PreflightIPRotation`）在默认生产策略下拒绝 `http://` 端点以及指向回环/私网/云元数据字面量 IP 的端点或 `verify_https_url`。
 - **审计**：`auditInterceptor` 记录每次调用（含被拒绝的），`resource_type = ip_rotation`，`resource_id` 优先取 `operation_id`。动作映射：`PreflightIPRotation` → `preflight`，`SubmitIPRotation` / `ResolveIPRotationOperation` → `execute`，`UpsertIPRotationConfig` / `SetIPRotationCurrentIP` → `configure`，其余 `read`。
 - **不泄露**：审计与日志只使用 `IPRotationConfig.AuditMetadata()`（`server_id`、`provider_kind`、`enabled`、`revision`、`endpoint_host`、`credential_ref`、`ddns_hostname`、`rotation_group`、`verify_https_host`），不含端点 URL、业务校验 URL 或任何 Secret。
 - 操作记录本身即审计：`authorization` 冻结操作者、确认人、来源、时间、操作 ID、目标与前后 IP。
@@ -306,12 +313,13 @@ Provider 返回后：
 
 `front/src/components/ip-rotation-panel.tsx`，挂在 Server 详情页的「IP Rotation」页签：
 
+- **权限与无权限态**：前端按用户角色与后端三档权限严格对齐（`canView` / `canConfigure` / `canExecute`）。无查看权限时不发起任何 `IPRotationService` 查询（避免必败报错）并直接展示与后端一致的无权限提示；仅有查看权限时展示状态与历史并隐藏配置/执行控件。
 - **状态**：配置状态（未配置 / 停用 / 缺端点 / 已启用）、当前公网 IPv4 与可信度、服务商端点 host、超时、成功码、DDNS、业务 HTTPS host、验证窗口、互斥组与配置版本。
-- **配置**：管理员可编辑端点 URL、`credential_ref`、超时、成功码、`response_ip_field`、DDNS、`rotation_group`、业务 HTTPS URL、验证窗口与间隔。两个 URL 均为只写，保存后只显示 host。
-- **当前 IP 确认**：管理员录入/重新确认公网 IPv4；有进行中操作时按钮禁用。
-- **发起换 IP**：先预检，展示旧 IP、目标端点、DDNS / 业务校验目标、影响说明与确认有效期；确认后才提交，并带 `confirmation_id`。
-- **进度与历史**：进行中操作显示状态、逐项验证与「只读核查」入口；历史表显示时间、状态、地址变化、逐项验证徽标、操作者 / 来源与脱敏摘要。
-- **覆盖的异常**：无权限（`canManage=false` 时隐藏所有写操作并给出说明）、未配置、重复提交（进行中占槽）、确认失效（提示重新预检）、结果未知（显示核查入口）、服务未恢复（状态徽标为 destructive）。
+- **配置**：具配置权限的用户可编辑端点 URL、`credential_ref`、超时、成功码、`response_ip_field`、DDNS、`rotation_group`、业务 HTTPS URL（支持显式清除）、验证窗口与间隔。两个 URL 均为只写，保存后只显示 host。
+- **当前 IP 确认**：具配置权限的用户录入/重新确认公网 IPv4；有进行中操作时按钮禁用。
+- **发起换 IP**：先预检，展示旧 IP、目标端点、DDNS / 业务校验目标、影响说明、`confirmation_id` 与确认有效期；确认后才提交，并带 `confirmation_id`。
+- **进度与历史**：进行中操作显示状态、逐项验证与「只读核查」/「标记为恢复失败」入口；历史表显示时间、状态、地址变化、逐项验证徽标、操作者 / 来源与脱敏摘要。
+- **覆盖的异常**：无权限、未配置、重复提交（进行中占槽）、确认失效（提示重新预检）、结果未知（显示只读核查与标记恢复失败脱困入口）、服务未恢复（状态徽标为 destructive）。
 - 敏感内容不回显：面板只使用读取接口返回的 `endpoint_host` / `verify_https_host`，从不持有 URL 或凭据。
 
 ## MCP 工具（T6）
@@ -322,12 +330,12 @@ Provider 返回后：
 | --- | --- |
 | `get_ip_rotation` | 脱敏配置与当前 IP |
 | `list_ip_rotation_operations` | 脱敏历史 |
-| `preflight_ip_rotation` | 预检；**必须** 传 `confirmed_by`（确认的人类管理员），返回影响说明与 `confirmation_id` |
-| `submit_ip_rotation` | 提交；**必须** 传 `confirmation_id` 与 `confirmed_by`，`actor` 记录为 `mcp:<token 前缀>` |
+| `preflight_ip_rotation` | 只读预检，返回是否合格、当前 IP、验证目标与影响说明；**绝不签发** `confirmation_id` |
+| `submit_ip_rotation` | 提交；**必须** 传由真实人类管理员认证会话（`source = api`）签发的 `confirmation_id` 与匹配的 `confirmed_by`，`actor` 记录为 `mcp:<token 前缀>` |
 | `get_ip_rotation_operation` | 单个操作与逐项验证 |
-| `resolve_ip_rotation_operation` | 只读核查 |
+| `resolve_ip_rotation_operation` | 只读核查，或传 `mark_recovery_failed = true` 将无法确认的 `outcome_unknown` 置为 `recovery_failed` 以释放槽位 |
 
-**缺少有效人工授权时拒绝执行**：MCP token 不能自行授权换 IP，`preflight_ip_rotation` 与 `submit_ip_rotation` 在 `confirmed_by` 为空时直接报错；`submit_ip_rotation` 的确认必须由该人创建，否则 `ConsumeIPRotationConfirmation` 拒绝。MCP 调用同样写入审计（`source = mcp`，`resource_type = ip_rotation`）。
+**缺少有效人工授权时拒绝执行**：MCP token 不能自行授权换 IP——`preflight_ip_rotation` 不签发可执行确认，`submit_ip_rotation` 在 `confirmed_by` 为空时直接报错，且存储层 `ConsumeIPRotationConfirmation` 强制校验确认必须来自 `source = api`（真实人类管理员会话）并与 `confirmed_by` 一致。MCP 调用同样写入审计（`source = mcp`，`resource_type = ip_rotation`，操作类工具 `resource_id` 提取 `operation_id`）。
 
 ## 配置与运维
 
@@ -355,8 +363,8 @@ Provider 返回后：
 
 | 现象 | 处置 |
 | --- | --- |
-| 操作停在 `accepted` / `dispatching` 很久 | 执行器会按租约只读核查；配置了 `ddns_hostname` 时可自动解决，否则用 `ResolveIPRotationOperation` 给出 `observed_ip` |
-| `outcome_unknown` 长期未解决 | 先人工确认服务器真实公网 IPv4，再用 `ResolveIPRotationOperation` 核查；无法确定时用 `SetIPRotationCurrentIP` 重新确认后再发起新操作 |
+| 操作停在 `accepted` / `dispatching` 很久 | 执行器会按租约转入 `verifying` 持续只读观测；若仍未确认变化则超窗转 `outcome_unknown`；无 `ddns_hostname` 时用 `ResolveIPRotationOperation` 给出 `observed_ip` 或传 `mark_recovery_failed=true` |
+| `outcome_unknown` 长期未解决 | 先人工确认服务器真实公网 IPv4，再用 `ResolveIPRotationOperation` 填入 `observed_ip` 核查；若实在无法确认本次是否生效，先调用 `ResolveIPRotationOperation(mark_recovery_failed=true)`（或在界面点击「标记为恢复失败」）将操作置为 `recovery_failed` 以释放槽位（当前 IP 保持 `unverified`），再核实服务器真实公网地址并调用 `SetIPRotationCurrentIP` 重新确认后方可发起新操作 |
 | `service_unrecovered` | 地址已变、业务未恢复；修复 DDNS 或证书后，用 `SetIPRotationCurrentIP` 确认新地址，再发起新的换 IP（如仍需要） |
 | 当前 IP 为 `unverified` | 任何新换 IP 都会被拒绝；先核实并 `SetIPRotationCurrentIP` |
 | 预检报 `credential_unavailable` | 检查环境变量是否设置、引用名是否拼写正确 |

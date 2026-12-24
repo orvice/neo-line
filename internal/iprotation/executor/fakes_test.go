@@ -176,12 +176,23 @@ func (f *fakeStore) CompleteIPRotationOperation(_ context.Context, c store.IPRot
 	if !iprotation.CanTransition(iprotation.Status(op.Status), c.To) {
 		return store.IPRotationOperation{}, store.ErrIPRotationTransition
 	}
+	if c.ExpectedExecutionState != "" && op.ExecutionState != string(c.ExpectedExecutionState) {
+		return store.IPRotationOperation{}, store.ErrIPRotationTransition
+	}
 	f.completions++
 	op.Status = string(c.To)
 	op.ErrorCode = string(c.ErrorCode)
 	op.Summary = c.Summary
 	op.ProviderHTTPStatus = c.ProviderHTTPStatus
-	op.ExecutionState = string(iprotation.ExecutionFinished)
+	if c.ExecutionState != "" {
+		op.ExecutionState = string(c.ExecutionState)
+	}
+	if c.To.IsTerminal() {
+		op.ExecutionState = string(iprotation.ExecutionFinished)
+		op.NextVerificationAt = nil
+		t := c.Now
+		op.FinishedAt = &t
+	}
 	if c.ResultIP != "" {
 		op.ResultIP = c.ResultIP
 	}
@@ -192,19 +203,13 @@ func (f *fakeStore) CompleteIPRotationOperation(_ context.Context, c store.IPRot
 		op.Verifications = c.Verifications
 	}
 	op.UpdatedAt = c.Now
-	if c.To.IsTerminal() {
-		t := c.Now
-		op.FinishedAt = &t
-	}
 	f.ops[op.ID] = op
 	if c.To.IsTerminal() {
 		if f.inflight[op.SlotKey] == op.ID {
 			delete(f.inflight, op.SlotKey)
 		}
-		f.states[op.ServerID] = stateAfter(op, c)
-	} else {
-		f.states[op.ServerID] = stateAfter(op, c)
 	}
+	f.states[op.ServerID] = stateAfter(op, c)
 	return op, nil
 }
 
@@ -226,7 +231,7 @@ func (f *fakeStore) ClaimIPRotationDispatch(_ context.Context, opID string, now 
 	if !ok {
 		return store.IPRotationOperation{}, store.ErrIPRotationOperationNotFound
 	}
-	if op.ExecutionState != string(iprotation.ExecutionPendingDispatch) {
+	if op.Status != string(iprotation.StatusAccepted) || op.ExecutionState != string(iprotation.ExecutionPendingDispatch) {
 		return store.IPRotationOperation{}, store.ErrIPRotationDispatchConflict
 	}
 	op.ExecutionState = string(iprotation.ExecutionDispatching)
@@ -242,6 +247,9 @@ func (f *fakeStore) MarkIPRotationVerifying(_ context.Context, opID string, http
 	op, ok := f.ops[opID]
 	if !ok {
 		return store.IPRotationOperation{}, store.ErrIPRotationOperationNotFound
+	}
+	if op.ExecutionState != string(iprotation.ExecutionDispatching) {
+		return store.IPRotationOperation{}, store.ErrIPRotationTransition
 	}
 	op.ExecutionState = string(iprotation.ExecutionVerifying)
 	op.ProviderHTTPStatus = httpStatus
@@ -340,12 +348,13 @@ func (f *fakeStore) GetIPRotationConfirmation(_ context.Context, id string) (sto
 func (f *fakeStore) ConsumeIPRotationConfirmation(_ context.Context, id, serverID, expectedIP string, revision uint64, confirmedBy string, now time.Time) (store.IPRotationConfirmation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	c, ok := f.confirms[id]
-	if !ok || c.ServerID != serverID || c.ExpectedIP != expectedIP || c.ConfigRevision != revision ||
-		c.ConsumedAt != nil || !c.ExpiresAt.After(now) {
+	if confirmedBy == "" {
 		return store.IPRotationConfirmation{}, store.ErrIPRotationConfirmationInvalid
 	}
-	if confirmedBy != "" && c.ConfirmedBy != confirmedBy {
+	c, ok := f.confirms[id]
+	if !ok || c.ServerID != serverID || c.ExpectedIP != expectedIP || c.ConfigRevision != revision ||
+		c.Source != "api" || c.ConfirmedBy != confirmedBy ||
+		c.ConsumedAt != nil || !c.ExpiresAt.After(now) {
 		return store.IPRotationConfirmation{}, store.ErrIPRotationConfirmationInvalid
 	}
 	c.ConsumedAt = &now

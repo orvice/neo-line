@@ -449,6 +449,12 @@ message ResolveIPRotationOperationRequest {
   // Server. Only used when observation is inconclusive; the operation still
   // resolves from observation when it is conclusive.
   bool confirm_observed_ip = 4;
+  // Mark an OUTCOME_UNKNOWN (or lease-expired unobservable DISPATCHING)
+  // operation as RECOVERY_FAILED when the outcome cannot be confirmed by
+  // observation. Releases the in-flight slot while keeping the Server's current
+  // IP UNVERIFIED until an admin re-confirms it with SetIPRotationCurrentIP.
+  // Mutually exclusive with observed_ip. Never sends a POST.
+  bool mark_recovery_failed = 5;
 }
 
 message ResolveIPRotationOperationResponse {

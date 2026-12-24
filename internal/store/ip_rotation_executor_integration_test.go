@@ -134,18 +134,26 @@ func newRotationEnv(t *testing.T, responseIP string) *rotationEnv {
 	}))
 	t.Cleanup(env.server.Close)
 
-	env.exec = executor.New(
-		env.store,
+	env.exec = env.newReplica()
+	return env
+}
+
+// newReplica constructs an independent executor.Service instance backed by the
+// same MongoDB store, simulator and clock, each with its own dispatchMu — just
+// like separate running pods/replicas competing on MongoDB CAS.
+func (e *rotationEnv) newReplica() *executor.Service {
+	return executor.New(
+		e.store,
 		localProviderFactory{
-			configs: env.store,
+			configs: e.store,
 			policy: httppost.Policy{
 				AllowInsecureHTTP:        true,
 				AllowPrivateDestinations: true,
-				RootCAs:                  env.server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
+				RootCAs:                  e.server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
 			},
 			creds: staticCredentials{"tw1-token": "secret-value", "vn1-token": "secret-value"},
 		},
-		env.observer,
+		e.observer,
 		func(_ context.Context, ref string) error {
 			if ref == "" {
 				return nil
@@ -157,17 +165,17 @@ func newRotationEnv(t *testing.T, responseIP string) *rotationEnv {
 		},
 		nil,
 		executor.Config{
-			PollInterval:    time.Second,
-			ConfirmationTTL: 2 * time.Minute,
-			DispatchLease:   time.Minute,
+			PollInterval:             time.Second,
+			ConfirmationTTL:          2 * time.Minute,
+			DispatchLease:            time.Minute,
+			AllowPrivateDestinations: true,
 			Clock: func() time.Time {
-				env.mu.Lock()
-				defer env.mu.Unlock()
-				return time.Now().UTC().Add(env.clockOffset)
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				return time.Now().UTC().Add(e.clockOffset)
 			},
 		},
 	)
-	return env
 }
 
 func (e *rotationEnv) advance(d time.Duration) {
@@ -259,24 +267,30 @@ func TestRotationEndToEnd(t *testing.T) {
 	}
 }
 
-// TestRotationConcurrentReplicasSendOnePost runs several executor instances
-// against one database. The store's compare-and-set must let only one send.
+// TestRotationConcurrentReplicasSendOnePost runs several INDEPENDENT executor
+// instances against one MongoDB database. Each replica has its own dispatchMu,
+// so they genuinely race on MongoDB ClaimIPRotationDispatch CAS; only one may
+// send a POST.
 func TestRotationConcurrentReplicasSendOnePost(t *testing.T) {
 	env := newRotationEnv(t, "203.0.113.31")
 	env.seedServer(t, "tw1", "203.0.113.30", nil)
 	env.submit(t, "tw1", "key-e2e-0002", "203.0.113.30")
 
-	// Every replica shares the same httptest server and store; each has its own
-	// Service, which is what a second pod looks like.
+	const replicaCount = 6
+	replicas := make([]*executor.Service, replicaCount)
+	for i := range replicas {
+		replicas[i] = env.newReplica()
+	}
+
 	var wg sync.WaitGroup
 	start := make(chan struct{})
-	for i := 0; i < 6; i++ {
+	for _, r := range replicas {
 		wg.Add(1)
-		go func() {
+		go func(exec *executor.Service) {
 			defer wg.Done()
 			<-start
-			env.exec.RunOnce(context.Background())
-		}()
+			exec.RunOnce(context.Background())
+		}(r)
 	}
 	close(start)
 	wg.Wait()
@@ -520,10 +534,11 @@ func TestRotationConfirmationBoundToRevision(t *testing.T) {
 	}
 }
 
-// TestRotationGroupAddedWhileInFlightBlocksPeer proves the slot is recomputed
-// from the live config: an operation started before a rotation_group existed
-// still blocks its peer once the group is added, and startup backfill makes the
-// two records collide in the unique in-flight index.
+// TestRotationGroupAddedWhileInFlightBlocksPeer proves P1-5 WITHOUT any
+// restart or manual EnsureIPRotationIndexes call: adding rotation_group online
+// via UpsertIPRotationConfig atomically syncs the in-flight operation's
+// slot_key so the peer is immediately blocked in both Preflight and Submit,
+// and detaching a peer from a group with an in-flight operation is refused.
 func TestRotationGroupAddedWhileInFlightBlocksPeer(t *testing.T) {
 	env := newRotationEnv(t, "203.0.113.11")
 	ctx := context.Background()
@@ -537,8 +552,8 @@ func TestRotationGroupAddedWhileInFlightBlocksPeer(t *testing.T) {
 	})
 	op := env.submit(t, "tw1", "key-e2e-0010", "203.0.113.10")
 
-	// An operator now realises both entries are one machine and sets the group
-	// on both configs while tw1's operation is still in flight.
+	// Operator adds rotation_group online while tw1 is in flight (NO restart,
+	// NO EnsureIPRotationIndexes call).
 	for _, id := range []string{"tw1", "vn1"} {
 		cfg, err := env.store.GetIPRotationConfig(ctx, id)
 		if err != nil {
@@ -549,20 +564,15 @@ func TestRotationGroupAddedWhileInFlightBlocksPeer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Startup backfill moves the in-flight operation into the group slot.
-	if err := env.store.EnsureIPRotationIndexes(ctx); err != nil {
-		t.Fatal(err)
-	}
 	moved, err := env.store.GetIPRotationOperation(ctx, "tw1", op.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if moved.SlotKey != "group:tw1-machine" {
-		t.Fatalf("in-flight slot_key = %q, want group:tw1-machine", moved.SlotKey)
+		t.Fatalf("in-flight slot_key = %q, want group:tw1-machine immediately after online upsert", moved.SlotKey)
 	}
 
-	// The peer is now blocked, by both the group slot and the legacy server slot
-	// check, so no second rotation can start on the same machine.
+	// Preflight for vn1 is immediately blocked.
 	pf, err := env.exec.Preflight(ctx, "vn1", "admin@example.test", "api")
 	if err != nil {
 		t.Fatal(err)
@@ -572,5 +582,274 @@ func TestRotationGroupAddedWhileInFlightBlocksPeer(t *testing.T) {
 	}
 	if pf.InFlightOperationID != op.ID {
 		t.Fatalf("in-flight id = %q, want %q", pf.InFlightOperationID, op.ID)
+	}
+
+	// Direct operation insert into vn1's group slot is also blocked by MongoDB's
+	// unique partial index.
+	if _, _, err := env.store.CreateIPRotationOperation(ctx, store.IPRotationOperation{
+		ServerID:       "vn1",
+		IdempotencyKey: "key-e2e-peer-blocked",
+		SlotKey:        "group:tw1-machine",
+		Authorization: store.IPRotationAuthorization{
+			Actor: "admin@example.test", ProviderKind: "http_post", ConfigRevision: 2,
+			EndpointHost: "sim.example.test", ServerHost: "vn1.example.test", ExpectedCurrentIP: "198.51.100.20",
+		},
+	}); !errors.Is(err, store.ErrIPRotationInFlight) {
+		t.Fatalf("peer CreateIPRotationOperation = %v, want ErrIPRotationInFlight", err)
+	}
+
+	// Attempting to clear or change vn1's rotation_group while tw1 holds the
+	// group slot must be rejected.
+	vnCfg, err := env.store.GetIPRotationConfig(ctx, "vn1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vnCfg.RotationGroup = ""
+	if _, err := env.store.UpsertIPRotationConfig(ctx, vnCfg); !errors.Is(err, store.ErrIPRotationInFlight) {
+		t.Fatalf("clearing peer rotation_group while group in-flight = %v, want ErrIPRotationInFlight", err)
+	}
+}
+
+// TestRotationPreconditionFailureDoesNotAbortInFlightDispatch proves P0-2 on
+// real MongoDB: a stale completion guarding PENDING_DISPATCH cannot clobber an
+// operation already in DISPATCHING, and CAS losers never pollute current_ip.
+func TestRotationPreconditionFailureDoesNotAbortInFlightDispatch(t *testing.T) {
+	env := newRotationEnv(t, "203.0.113.41")
+	ctx := context.Background()
+	env.seedServer(t, "tw1", "203.0.113.40", nil)
+	op := env.submit(t, "tw1", "key-e2e-0011", "203.0.113.40")
+
+	// Replica A claims DISPATCHING.
+	if _, err := env.store.ClaimIPRotationDispatch(ctx, op.ID, time.Now().UTC(), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	// Replica B attempts to fail the op with PENDING_DISPATCH guard.
+	if _, err := env.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
+		OperationID:            op.ID,
+		ServerID:               "tw1",
+		To:                     iprotation.StatusFailed,
+		ExpectedExecutionState: iprotation.ExecutionPendingDispatch,
+		ErrorCode:              iprotation.ErrCodeConfigChanged,
+		Summary:                "stale precondition failure",
+		Now:                    time.Now().UTC(),
+	}); !errors.Is(err, store.ErrIPRotationTransition) {
+		t.Fatalf("stale precondition completion = %v, want ErrIPRotationTransition", err)
+	}
+	// Operation is still DISPATCHING and holding its slot.
+	got, err := env.store.GetIPRotationOperation(ctx, "tw1", op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != string(iprotation.StatusAccepted) || got.ExecutionState != string(iprotation.ExecutionDispatching) {
+		t.Fatalf("operation clobbered: status=%s exec=%s", got.Status, got.ExecutionState)
+	}
+
+	// Complete as changed, then prove a late CAS loser cannot overwrite current_ip.
+	if _, err := env.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
+		OperationID:            op.ID,
+		ServerID:               "tw1",
+		To:                     iprotation.StatusChanged,
+		ExpectedExecutionState: iprotation.ExecutionDispatching,
+		ResultIP:               "203.0.113.41",
+		ProviderHTTPStatus:     200,
+		Summary:                "changed",
+		Now:                    time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
+		OperationID: op.ID,
+		ServerID:    "tw1",
+		To:          iprotation.StatusOutcomeUnknown,
+		Summary:     "stale loser",
+		Now:         time.Now().UTC(),
+	}); !errors.Is(err, store.ErrIPRotationTransition) {
+		t.Fatalf("CAS loser err = %v, want ErrIPRotationTransition", err)
+	}
+	cur, err := env.store.GetIPRotationCurrentIP(ctx, "tw1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cur.Address != "203.0.113.41" || cur.State != string(iprotation.IPStateConfirmed) {
+		t.Fatalf("CAS loser polluted current_ip: %+v", cur)
+	}
+}
+
+// TestRotationCrashRecoveryPreviousIPDoesNotReleaseSlot proves P0-3 on real
+// MongoDB: after a crash, observing previous_ip keeps the op in verifying
+// across the window and settles to outcome_unknown (not unchanged) on expiry.
+func TestRotationCrashRecoveryPreviousIPDoesNotReleaseSlot(t *testing.T) {
+	env := newRotationEnv(t, "203.0.113.51")
+	ctx := context.Background()
+	env.seedServer(t, "tw1", "203.0.113.50", func(c *store.IPRotationConfig) {
+		c.DDNSHostname = "tw1.example.test"
+		c.VerificationTimeoutSeconds = 30
+		c.VerificationIntervalSeconds = 5
+	})
+	env.observer.setDNS("tw1.example.test", "203.0.113.50")
+	op := env.submit(t, "tw1", "key-e2e-0012", "203.0.113.50")
+
+	if _, err := env.store.ClaimIPRotationDispatch(ctx, op.ID, time.Now().UTC().Add(-3*time.Minute), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	env.exec.RunOnce(ctx)
+
+	got, _ := env.store.GetIPRotationOperation(ctx, "tw1", op.ID)
+	if got.Status != string(iprotation.StatusAccepted) || got.ExecutionState != string(iprotation.ExecutionVerifying) {
+		t.Fatalf("first crash recovery pass: status=%s exec=%s, want accepted/verifying", got.Status, got.ExecutionState)
+	}
+	if env.postCount() != 0 {
+		t.Fatalf("crashed dispatch resent POST: %d", env.postCount())
+	}
+
+	env.advance(2 * time.Minute)
+	env.exec.RunOnce(ctx)
+	got, _ = env.store.GetIPRotationOperation(ctx, "tw1", op.ID)
+	if got.Status != string(iprotation.StatusOutcomeUnknown) {
+		t.Fatalf("after deadline expiry: status=%s, want outcome_unknown", got.Status)
+	}
+	cur, _ := env.store.GetIPRotationCurrentIP(ctx, "tw1")
+	if cur.State != string(iprotation.IPStateUnverified) {
+		t.Fatalf("current_ip state = %s, want unverified", cur.State)
+	}
+}
+
+// TestRotation2xxWithoutResponseIPFieldVerifiesViaDDNS proves P0-3 on real
+// MongoDB: a provider returning HTTP 200 with no IP field enters verifying and
+// succeeds once DDNS propagates to the new address.
+func TestRotation2xxWithoutResponseIPFieldVerifiesViaDDNS(t *testing.T) {
+	env := newRotationEnv(t, "203.0.113.61")
+	ctx := context.Background()
+	env.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		env.mu.Lock()
+		env.posts++
+		env.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	})
+	env.seedServer(t, "tw1", "203.0.113.60", func(c *store.IPRotationConfig) {
+		c.ResponseIPField = ""
+		c.DDNSHostname = "tw1.example.test"
+	})
+	env.observer.setDNS("tw1.example.test", "203.0.113.60")
+	op := env.submit(t, "tw1", "key-e2e-0013", "203.0.113.60")
+
+	env.exec.RunOnce(ctx)
+	got, _ := env.store.GetIPRotationOperation(ctx, "tw1", op.ID)
+	if got.Status != string(iprotation.StatusAccepted) || got.ExecutionState != string(iprotation.ExecutionVerifying) {
+		t.Fatalf("pass 1: status=%s exec=%s, want accepted/verifying", got.Status, got.ExecutionState)
+	}
+
+	env.observer.setDNS("tw1.example.test", "203.0.113.61")
+	env.advance(10 * time.Second)
+	env.exec.RunOnce(ctx)
+	got, _ = env.store.GetIPRotationOperation(ctx, "tw1", op.ID)
+	if got.Status != string(iprotation.StatusChanged) || got.ResultIP != "203.0.113.61" {
+		t.Fatalf("pass 2: status=%s result_ip=%q (%s)", got.Status, got.ResultIP, got.Summary)
+	}
+	if env.postCount() != 1 {
+		t.Fatalf("POSTs = %d, want 1", env.postCount())
+	}
+}
+
+// TestRotationClearVerifyHTTPSURLAndRecoveryEscapeHatch proves P0-4 and P2-8
+// against real MongoDB: ClearVerifyHTTPSURL clears stored verification settings,
+// and GiveUpUnknown releases an outcome_unknown slot so SetIPRotationCurrentIP
+// can re-confirm the real IP.
+func TestRotationClearVerifyHTTPSURLAndRecoveryEscapeHatch(t *testing.T) {
+	env := newRotationEnv(t, "203.0.113.71")
+	ctx := context.Background()
+	env.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		env.mu.Lock()
+		env.posts++
+		env.mu.Unlock()
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	env.seedServer(t, "tw1", "203.0.113.70", func(c *store.IPRotationConfig) {
+		c.VerifyHTTPSURL = "https://tw1.example.test/health"
+	})
+
+	// P0-4: ClearVerifyHTTPSURL clears verify_https_url and verify_https_host.
+	cfg, err := env.store.GetIPRotationConfig(ctx, "tw1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.VerifyHTTPSConfigured() || cfg.VerifyHTTPSHost != "tw1.example.test" {
+		t.Fatalf("expected verify_https_url to be set: %+v", cfg)
+	}
+	cfg.VerifyHTTPSURL = ""
+	cfg.ClearVerifyHTTPSURL = true
+	saved, err := env.store.UpsertIPRotationConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.VerifyHTTPSConfigured() || saved.VerifyHTTPSHost != "" {
+		t.Fatalf("verify_https_url was not cleared: url=%q host=%q", saved.VerifyHTTPSURL, saved.VerifyHTTPSHost)
+	}
+
+	// P2-8: outcome_unknown blocks SetIPRotationCurrentIP until GiveUpUnknown
+	// transitions it to recovery_failed.
+	op := env.submit(t, "tw1", "key-e2e-0014", "203.0.113.70")
+	env.exec.RunOnce(ctx)
+	if _, err := env.store.SetIPRotationCurrentIP(ctx, "tw1", "203.0.113.70"); !errors.Is(err, store.ErrIPRotationInFlight) {
+		t.Fatalf("SetIPRotationCurrentIP during outcome_unknown = %v, want ErrIPRotationInFlight", err)
+	}
+	gaveUp, err := env.exec.GiveUpUnknown(ctx, "tw1", op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gaveUp.Status != string(iprotation.StatusRecoveryFailed) {
+		t.Fatalf("status = %s, want recovery_failed", gaveUp.Status)
+	}
+	cur, err := env.store.SetIPRotationCurrentIP(ctx, "tw1", "203.0.113.70")
+	if err != nil {
+		t.Fatalf("SetIPRotationCurrentIP after recovery_failed: %v", err)
+	}
+	if cur.State != string(iprotation.IPStateConfirmed) || cur.Address != "203.0.113.70" {
+		t.Fatalf("reconfirmed current_ip = %+v", cur)
+	}
+}
+
+// TestRotationConfirmationExpiredAndMCPAuthBoundary proves P0-2 (confirmation
+// expiry re-check before dispatch) and P1-6 (MCP cannot mint or consume non-API
+// confirmations) against real MongoDB.
+func TestRotationConfirmationExpiredAndMCPAuthBoundary(t *testing.T) {
+	env := newRotationEnv(t, "203.0.113.81")
+	ctx := context.Background()
+	env.seedServer(t, "tw1", "203.0.113.80", nil)
+
+	// P1-6: MCP preflight returns eligible with empty ConfirmationID.
+	mcpPF, err := env.exec.Preflight(ctx, "tw1", "spoof@example.test", "mcp")
+	if err != nil || !mcpPF.Eligible {
+		t.Fatalf("mcp preflight: %v %v", err, mcpPF.Issues)
+	}
+	if mcpPF.ConfirmationID != "" {
+		t.Fatalf("mcp preflight returned confirmation_id %q", mcpPF.ConfirmationID)
+	}
+	// Forged source="mcp" confirmation stored directly is rejected by MongoDB CAS.
+	forged, err := env.store.CreateIPRotationConfirmation(ctx, store.IPRotationConfirmation{
+		ServerID: "tw1", ExpectedIP: "203.0.113.80", ConfigRevision: 1,
+		SlotKey: "server:tw1", ConfirmedBy: "admin@example.test", Source: "mcp",
+		ExpiresAt: time.Now().UTC().Add(2 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.ConsumeIPRotationConfirmation(ctx, forged.ID, "tw1", "203.0.113.80", 1, "admin@example.test", time.Now().UTC()); !errors.Is(err, store.ErrIPRotationConfirmationInvalid) {
+		t.Fatalf("source=mcp confirmation was consumed: %v", err)
+	}
+
+	// P0-2: confirmation expires between Submit and RunOnce -> no POST, failed with confirmation_expired.
+	op := env.submit(t, "tw1", "key-e2e-0015", "203.0.113.80")
+	env.advance(3 * time.Minute)
+	env.exec.RunOnce(ctx)
+	if env.postCount() != 0 {
+		t.Fatalf("POST sent after confirmation expiry: %d", env.postCount())
+	}
+	got, err := env.store.GetIPRotationOperation(ctx, "tw1", op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != string(iprotation.StatusFailed) || got.ErrorCode != string(iprotation.ErrCodeConfirmationExpired) {
+		t.Fatalf("expired op = status:%s code:%s, want failed/confirmation_expired", got.Status, got.ErrorCode)
 	}
 }

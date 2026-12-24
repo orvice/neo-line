@@ -12,10 +12,10 @@ import (
 	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
 )
 
-// ipRotationAdminService is the admin API surface for manual public-IPv4
-// rotation. Every procedure is admin-only (see requiresAdmin). Viewing a
-// Server's public status never grants the ability to configure or execute a
-// rotation.
+// ipRotationAdminService is the API surface for manual public-IPv4 rotation.
+// Procedures are separated server-side into view, configure, and execute
+// permissions (see ipRotationRequiredPermission). Viewing a Server's public
+// status never grants the ability to view, configure, or execute a rotation.
 type ipRotationAdminService struct {
 	store store.Store
 	exec  *executor.Service
@@ -131,6 +131,16 @@ func (a *ipRotationAdminService) UpsertIPRotationConfig(ctx context.Context, req
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
+	if cfg.EndpointURL != "" {
+		if err := a.exec.ValidateEndpoint(cfg.EndpointURL); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+	}
+	if cfg.VerifyHTTPSURL != "" {
+		if err := a.exec.ValidateVerificationURL(cfg.VerifyHTTPSURL); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+	}
 	saved, err := a.store.UpsertIPRotationConfig(ctx, cfg)
 	if err != nil {
 		return nil, toConnectError(err)
@@ -237,8 +247,32 @@ func (a *ipRotationAdminService) ListIPRotationOperations(ctx context.Context, r
 
 // ResolveIPRotationOperation is the manual, read-only check-in. It never sends a
 // POST; it observes the address (or takes an admin-supplied one) and settles the
-// operation from that evidence.
+// operation from that evidence, or marks an unverifiable outcome_unknown
+// operation as recovery_failed to release the slot while keeping current IP
+// unverified.
 func (a *ipRotationAdminService) ResolveIPRotationOperation(ctx context.Context, req *connect.Request[pb.ResolveIPRotationOperationRequest]) (*connect.Response[pb.ResolveIPRotationOperationResponse], error) {
+	if req.Msg.GetMarkRecoveryFailed() {
+		if strings.TrimSpace(req.Msg.GetObservedIp()) != "" {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("observed_ip and mark_recovery_failed are mutually exclusive"))
+		}
+		op, err := a.exec.GiveUpUnknown(ctx, req.Msg.GetServerId(), req.Msg.GetOperationId())
+		if err != nil {
+			switch {
+			case errors.Is(err, executor.ErrDispatchInFlight):
+				return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("a provider request may still be in flight for this operation; wait for its lease to expire before resolving it"))
+			case errors.Is(err, executor.ErrNotExecutable):
+				return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("operation is not eligible to be marked as recovery_failed"))
+			}
+			if store.IsNotFound(err) {
+				return nil, connect.NewError(connect.CodeNotFound, errors.New("operation not found"))
+			}
+			return nil, toConnectError(err)
+		}
+		return connect.NewResponse(&pb.ResolveIPRotationOperationResponse{
+			Operation: ipRotationOperationToProto(op),
+			Resolved:  true,
+		}), nil
+	}
 	op, resolved, err := a.exec.ResolveOutcome(ctx, req.Msg.GetServerId(), req.Msg.GetOperationId(), req.Msg.GetObservedIp(), req.Msg.GetConfirmObservedIp())
 	if err != nil {
 		switch {
@@ -288,7 +322,8 @@ func ipRotationConfigFromProto(msg *pb.IPRotationConfig, secrets *pb.IPRotationC
 	}
 	if secrets != nil {
 		cfg.EndpointURL = strings.TrimSpace(secrets.GetEndpointUrl())
-		if secrets.GetClearVerifyHttpsUrl() {
+		cfg.ClearVerifyHTTPSURL = secrets.GetClearVerifyHttpsUrl()
+		if cfg.ClearVerifyHTTPSURL {
 			cfg.VerifyHTTPSURL = ""
 		} else {
 			cfg.VerifyHTTPSURL = strings.TrimSpace(secrets.GetVerifyHttpsUrl())

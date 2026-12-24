@@ -50,20 +50,10 @@ func (s *MongoStore) ClaimIPRotationDispatch(ctx context.Context, opID string, n
 	if lease <= 0 {
 		lease = DefaultIPRotationDispatchLease
 	}
-	staleBefore := now.Add(-lease)
 	filter := bson.M{
-		"id": opID,
-		"$or": bson.A{
-			bson.M{
-				"execution_state": string(iprotation.ExecutionPendingDispatch),
-			},
-			// A previous owner's claim expired without a recorded result: the
-			// operation is still PENDING_DISPATCH but its heartbeat is stale.
-			bson.M{
-				"execution_state": string(iprotation.ExecutionPendingDispatch),
-				"updated_at":      bson.M{"$lte": staleBefore},
-			},
-		},
+		"id":              opID,
+		"status":          string(iprotation.StatusAccepted),
+		"execution_state": string(iprotation.ExecutionPendingDispatch),
 	}
 	pipeline := mongo.Pipeline{
 		{{Key: "$set", Value: bson.M{
@@ -156,9 +146,9 @@ type IPRotationDispatchCandidate struct {
 }
 
 // ListIPRotationDispatchCandidates returns ACCEPTED operations still in
-// PENDING_DISPATCH, oldest first. Each carries the Server's current config; an
-// operation whose config disappeared is skipped, because it can no longer be
-// authorized.
+// PENDING_DISPATCH, oldest first. Each carries the Server's current config (or
+// a zero config when it was deleted, so the executor can fail the operation and
+// release the slot instead of stalling it forever).
 func (s *MongoStore) ListIPRotationDispatchCandidates(ctx context.Context, now time.Time, limit int64) ([]IPRotationDispatchCandidate, error) {
 	if limit <= 0 {
 		limit = 20
@@ -179,6 +169,7 @@ func (s *MongoStore) ListIPRotationDispatchCandidates(ctx context.Context, now t
 	for _, op := range ops {
 		cfg, err := s.GetIPRotationConfig(ctx, op.ServerID)
 		if IsNotFound(err) {
+			out = append(out, IPRotationDispatchCandidate{Operation: op})
 			continue
 		}
 		if err != nil {
@@ -291,22 +282,25 @@ func (s *MongoStore) GetIPRotationConfirmation(ctx context.Context, id string) (
 }
 
 // ConsumeIPRotationConfirmation atomically marks a live confirmation used. It
-// verifies the Server, the expected address, the config revision **and the
-// confirmer**, and refuses a second use. Binding confirmedBy is what makes
-// "the same human confirmed and submitted" true for MCP: a caller holding a
-// confirmation id cannot attribute the rotation to a different person. This is
-// the single gate that makes a confirmed submit exactly-once per confirmation.
+// verifies the Server, the expected address, the config revision, the confirmer
+// and that the confirmation was issued by an authenticated human admin session
+// (source == "api"). An MCP token can never mint and self-consume a
+// confirmation. This is the single gate that makes a confirmed submit
+// exactly-once per human approval.
 func (s *MongoStore) ConsumeIPRotationConfirmation(ctx context.Context, id, serverID, expectedIP string, revision uint64, confirmedBy string, now time.Time) (IPRotationConfirmation, error) {
+	confirmedBy = strings.TrimSpace(confirmedBy)
+	if confirmedBy == "" {
+		return IPRotationConfirmation{}, ErrIPRotationConfirmationInvalid
+	}
 	filter := bson.M{
 		"id":              id,
 		"server_id":       serverID,
 		"expected_ip":     expectedIP,
 		"config_revision": revision,
+		"confirmed_by":    confirmedBy,
+		"source":          "api",
 		"consumed_at":     nil,
 		"expires_at":      bson.M{"$gt": now},
-	}
-	if strings.TrimSpace(confirmedBy) != "" {
-		filter["confirmed_by"] = strings.TrimSpace(confirmedBy)
 	}
 	var c IPRotationConfirmation
 	err := s.ipRotationConfirmations().FindOneAndUpdate(ctx,

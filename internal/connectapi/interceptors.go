@@ -37,6 +37,50 @@ var adminProcedureExempt = map[string]bool{
 	"AuthService": true,
 }
 
+// ipRotationPermission separates IP rotation access into view, configure, and
+// execute capabilities on the server side. Viewing public server status never
+// grants any of these permissions.
+type ipRotationPermission string
+
+const (
+	ipRotationPermView      ipRotationPermission = "view"
+	ipRotationPermConfigure ipRotationPermission = "configure"
+	ipRotationPermExecute   ipRotationPermission = "execute"
+	ipRotationPermAdmin     ipRotationPermission = "admin"
+)
+
+func ipRotationRequiredPermission(procedure string) (ipRotationPermission, bool) {
+	service, method := splitProcedure(procedure)
+	if service != "IPRotationService" {
+		return "", false
+	}
+	switch method {
+	case "GetIPRotationConfig", "GetIPRotationOperation", "ListIPRotationOperations":
+		return ipRotationPermView, true
+	case "UpsertIPRotationConfig", "DeleteIPRotationConfig", "SetIPRotationCurrentIP":
+		return ipRotationPermConfigure, true
+	case "PreflightIPRotation", "SubmitIPRotation", "ResolveIPRotationOperation":
+		return ipRotationPermExecute, true
+	default:
+		return ipRotationPermAdmin, true
+	}
+}
+
+func hasIPRotationPermission(role string, perm ipRotationPermission) bool {
+	switch role {
+	case store.RoleAdmin:
+		return true
+	case store.RoleIPRotationViewer:
+		return perm == ipRotationPermView
+	case store.RoleIPRotationConfigurator:
+		return perm == ipRotationPermView || perm == ipRotationPermConfigure
+	case store.RoleIPRotationOperator:
+		return perm == ipRotationPermView || perm == ipRotationPermExecute
+	default:
+		return false
+	}
+}
+
 // requiresAdmin reports whether a procedure is restricted to admin sessions:
 // remote command execution, MCP token management, config import/export (the
 // export contains channel secrets), and every mutating (Create/Update/Delete)
@@ -81,7 +125,11 @@ func (s *Service) authInterceptor() connect.UnaryInterceptorFunc {
 				slog.ErrorContext(ctx, "resolve session", "error", err)
 				return nil, connect.NewError(connect.CodeInternal, errors.New("internal error"))
 			}
-			if requiresAdmin(procedure) && session.Role != store.RoleAdmin {
+			if perm, isIPRotation := ipRotationRequiredPermission(procedure); isIPRotation {
+				if !hasIPRotationPermission(session.Role, perm) {
+					return nil, connect.NewError(connect.CodePermissionDenied, errors.New("insufficient ip rotation permission"))
+				}
+			} else if requiresAdmin(procedure) && session.Role != store.RoleAdmin {
 				return nil, connect.NewError(connect.CodePermissionDenied, errors.New("admin role required"))
 			}
 			return next(withSession(ctx, session), req)
