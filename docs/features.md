@@ -185,6 +185,22 @@ Down > Critical > Warning > Unknown > Healthy
 
 每台 server 可以关联多个 monitor。一个 monitor 对应一个具体端口或 endpoint 探测。
 
+## Server IP 轮换
+
+**状态：** 契约与存储基础已实现（T1）；Provider、服务处理器、恢复 worker 与界面为规划中
+
+支持对单台 Server 手动更换公网 IPv4（首版仅 TW1、VN1，共用 HTTP POST Provider，各自独立配置）。**不** 支持自动触发，也不接 Grafana、CloudSigma 或通用工作流。
+
+当前已落地：
+
+- `IPRotationService` Protobuf 契约（配置、预检、提交、查询），以及 Go / TypeScript 绑定
+- MongoDB collection：`ip_rotation_configs`（含写入型 Secret）、`ip_rotation_states`（当前 IP 及可信度）、`ip_rotation_operations`（脱敏历史与授权快照）
+- 操作状态：`accepted`、`changed`、`unchanged`、`outcome_unknown`、`recovery_failed`
+- 存储约束：幂等键按 Server 唯一；每台 Server 同时最多一个进行中（`accepted` / `outcome_unknown`）的操作
+- 脱敏：读取接口不返回端点 URL 与凭据，操作历史不含端点、凭据、请求体或原始响应
+
+详见 [Server IP 轮换 — 数据模型与契约](./server-ip-rotation.md)。
+
 ## 端口探测
 
 ### Monitor 通用模型

@@ -96,6 +96,17 @@ type Store interface {
 	TryRecordExpiredNotification(ctx context.Context, certID, versionID string, now time.Time) (bool, error)
 	SetCertificateNotificationWarning(ctx context.Context, certID, warning string, at time.Time) error
 
+	GetIPRotationConfig(ctx context.Context, serverID string) (IPRotationConfig, error)
+	UpsertIPRotationConfig(ctx context.Context, cfg IPRotationConfig) (IPRotationConfig, error)
+	DeleteIPRotationConfig(ctx context.Context, serverID string) error
+	GetIPRotationCurrentIP(ctx context.Context, serverID string) (IPRotationCurrentIP, error)
+	SetIPRotationCurrentIP(ctx context.Context, serverID, address string) (IPRotationCurrentIP, error)
+	FindInFlightIPRotationOperation(ctx context.Context, serverID string) (IPRotationOperation, error)
+	CreateIPRotationOperation(ctx context.Context, op IPRotationOperation) (IPRotationOperation, bool, error)
+	GetIPRotationOperation(ctx context.Context, serverID, id string) (IPRotationOperation, error)
+	ListIPRotationOperations(ctx context.Context, serverID string, limit int64, pageToken string) ([]IPRotationOperation, string, error)
+	CompleteIPRotationOperation(ctx context.Context, c IPRotationCompletion) (IPRotationOperation, error)
+
 	ListCheckResults(ctx context.Context, serverID, monitorID string, limit int64, pageToken string, start, end *time.Time) ([]CheckResult, string, error)
 	// SaveCheckResult persists a probe result and returns the monitor's prior
 	// status (empty when no prior status existed).
@@ -120,6 +131,7 @@ type Store interface {
 	EnsureMcpTokenIndexes(ctx context.Context) error
 	EnsureCertificateAccessTokenIndexes(ctx context.Context) error
 	EnsureResultIndexes(ctx context.Context) error
+	EnsureIPRotationIndexes(ctx context.Context) error
 
 	CacheGet(ctx context.Context, key string) ([]byte, bool, error)
 	CacheSet(ctx context.Context, key string, data []byte, ttl time.Duration) error

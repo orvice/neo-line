@@ -137,6 +137,9 @@ func main() {
 				if err := mongoStore.EnsureResultIndexes(ctx); err != nil {
 					return fmt.Errorf("ensure result indexes: %w", err)
 				}
+				if err := mongoStore.EnsureIPRotationIndexes(ctx); err != nil {
+					return fmt.Errorf("ensure ip rotation indexes: %w", err)
+				}
 				if err := bootstrapAdmin(ctx, mongoStore); err != nil {
 					return fmt.Errorf("bootstrap admin user: %w", err)
 				}

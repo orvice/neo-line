@@ -1,0 +1,282 @@
+syntax = "proto3";
+
+package neoline.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+
+// IPRotationProviderKind selects how a Server's public IPv4 is changed. Every
+// Server has its own IPRotationConfig, even when several share one kind.
+enum IPRotationProviderKind {
+  IP_ROTATION_PROVIDER_KIND_UNSPECIFIED = 0;
+  // A single HTTP POST request to the configured endpoint.
+  IP_ROTATION_PROVIDER_KIND_HTTP_POST = 1;
+}
+
+// IPRotationTrigger records what started an operation. The first version only
+// supports manual triggering; there is deliberately no automatic value.
+enum IPRotationTrigger {
+  IP_ROTATION_TRIGGER_UNSPECIFIED = 0;
+  IP_ROTATION_TRIGGER_MANUAL = 1;
+}
+
+// IPRotationIPState says how far the recorded current IP can be trusted.
+enum IPRotationIPState {
+  IP_ROTATION_IP_STATE_UNSPECIFIED = 0;
+  // No current IP has been recorded for the Server yet.
+  IP_ROTATION_IP_STATE_UNSET = 1;
+  // The address was recorded by an admin or confirmed by an operation result.
+  IP_ROTATION_IP_STATE_CONFIRMED = 2;
+  // An operation ended without a trustworthy result (outcome unknown or
+  // recovery failed). The address is the last known value and may be stale;
+  // an admin must confirm the real address before another rotation.
+  IP_ROTATION_IP_STATE_UNVERIFIED = 3;
+}
+
+// IPRotationOperationStatus is the lifecycle of one rotation attempt.
+//
+// ACCEPTED and OUTCOME_UNKNOWN are in-flight: at most one operation per Server
+// may be in either state, which is what serialises rotations per Server.
+// CHANGED, UNCHANGED and RECOVERY_FAILED are terminal.
+//
+//	ACCEPTED        -> CHANGED | UNCHANGED | OUTCOME_UNKNOWN
+//	OUTCOME_UNKNOWN -> CHANGED | UNCHANGED | RECOVERY_FAILED
+enum IPRotationOperationStatus {
+  IP_ROTATION_OPERATION_STATUS_UNSPECIFIED = 0;
+  // Request validated and recorded; the provider has not given a final answer.
+  IP_ROTATION_OPERATION_STATUS_ACCEPTED = 1;
+  // The provider confirmed a new public IPv4 different from the previous one.
+  IP_ROTATION_OPERATION_STATUS_CHANGED = 2;
+  // The provider confirmed the address was not changed.
+  IP_ROTATION_OPERATION_STATUS_UNCHANGED = 3;
+  // The request may or may not have taken effect (timeout, lost response).
+  // Blocks further rotations of the Server until resolved.
+  IP_ROTATION_OPERATION_STATUS_OUTCOME_UNKNOWN = 4;
+  // Resolving an unknown outcome failed. The Server's IP state becomes
+  // UNVERIFIED and needs manual confirmation.
+  IP_ROTATION_OPERATION_STATUS_RECOVERY_FAILED = 5;
+}
+
+// IPRotationErrorCode is a stable, redacted reason attached to an operation.
+// It never carries provider-controlled text.
+enum IPRotationErrorCode {
+  IP_ROTATION_ERROR_CODE_UNSPECIFIED = 0;
+  IP_ROTATION_ERROR_CODE_PROVIDER_REJECTED = 1;
+  IP_ROTATION_ERROR_CODE_PROVIDER_TIMEOUT = 2;
+  IP_ROTATION_ERROR_CODE_PROVIDER_UNREACHABLE = 3;
+  IP_ROTATION_ERROR_CODE_INVALID_PROVIDER_RESPONSE = 4;
+  IP_ROTATION_ERROR_CODE_IP_NOT_CHANGED = 5;
+  IP_ROTATION_ERROR_CODE_RESULT_UNVERIFIABLE = 6;
+  IP_ROTATION_ERROR_CODE_RECOVERY_EXHAUSTED = 7;
+}
+
+// IPRotationPreflightIssue is a reason a rotation cannot be submitted now.
+enum IPRotationPreflightIssue {
+  IP_ROTATION_PREFLIGHT_ISSUE_UNSPECIFIED = 0;
+  IP_ROTATION_PREFLIGHT_ISSUE_CONFIG_MISSING = 1;
+  IP_ROTATION_PREFLIGHT_ISSUE_CONFIG_DISABLED = 2;
+  IP_ROTATION_PREFLIGHT_ISSUE_CONFIG_INCOMPLETE = 3;
+  IP_ROTATION_PREFLIGHT_ISSUE_SERVER_DISABLED = 4;
+  IP_ROTATION_PREFLIGHT_ISSUE_CURRENT_IP_UNSET = 5;
+  IP_ROTATION_PREFLIGHT_ISSUE_CURRENT_IP_UNVERIFIED = 6;
+  IP_ROTATION_PREFLIGHT_ISSUE_OPERATION_IN_FLIGHT = 7;
+}
+
+// IPRotationConfig is the redacted view of one Server's rotation settings.
+// Secrets are write-only: reads expose only *_configured flags, the endpoint
+// host and the credential reference name.
+message IPRotationConfig {
+  string server_id = 1;
+  bool enabled = 2;
+  IPRotationProviderKind provider_kind = 3;
+  // True when an endpoint URL is stored. The URL itself is never returned.
+  bool endpoint_configured = 4;
+  // Host (and port) of the endpoint, for display only.
+  string endpoint_host = 5;
+  // True when an inline credential is stored. Never returned.
+  bool credential_configured = 6;
+  // Name of a credential held outside this document (runtime secret store).
+  // It is a reference, not a secret, and is mutually exclusive with an inline
+  // credential.
+  string credential_ref = 7;
+  // Per-request timeout. Default 15, valid range 1-60.
+  uint32 timeout_seconds = 8;
+  // HTTP status codes the provider uses to acknowledge success. Default [200].
+  repeated uint32 success_status_codes = 9;
+  // Name of the JSON field in the provider response that carries the new IPv4.
+  // Empty means the result is confirmed by the query contract instead.
+  string response_ip_field = 10;
+  // Increments on every change, including secret-only changes. Operations
+  // record the revision they were authorized under.
+  uint64 revision = 11;
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp updated_at = 13;
+}
+
+// IPRotationConfigSecrets carries the write-only part of a config. An empty
+// field keeps the stored value.
+message IPRotationConfigSecrets {
+  // Provider endpoint URL (http or https, no embedded userinfo). Required when
+  // the Server has no stored endpoint yet.
+  string endpoint_url = 1;
+  // Inline credential. Cannot be combined with config.credential_ref.
+  string credential = 2;
+}
+
+// IPRotationCurrentIP is the IPv4 currently believed to be public for a Server.
+message IPRotationCurrentIP {
+  string server_id = 1;
+  // Dotted-quad IPv4; empty while state is UNSET.
+  string address = 2;
+  IPRotationIPState state = 3;
+  google.protobuf.Timestamp observed_at = 4;
+  // Operation that last changed this record; empty for manual entries.
+  string last_operation_id = 5;
+}
+
+// IPRotationAuthorization freezes what was approved when an operation was
+// accepted, so later config changes cannot rewrite history.
+message IPRotationAuthorization {
+  // Admin identity (email) that submitted the request.
+  string actor = 1;
+  google.protobuf.Timestamp authorized_at = 2;
+  IPRotationTrigger trigger = 3;
+  // Free-text reason; sanitized and capped at 200 characters.
+  string reason = 4;
+  IPRotationProviderKind provider_kind = 5;
+  uint64 config_revision = 6;
+  string endpoint_host = 7;
+  // Server.host at authorization time.
+  string server_host = 8;
+  // The IPv4 the caller asserted was current. The request is rejected when it
+  // does not match the recorded current IP.
+  string expected_current_ip = 9;
+}
+
+// IPRotationOperation is the redacted history record of one rotation attempt.
+// It never contains endpoint URLs, credentials, request bodies or raw provider
+// responses.
+message IPRotationOperation {
+  string id = 1;
+  string server_id = 2;
+  string idempotency_key = 3;
+  IPRotationOperationStatus status = 4;
+  IPRotationAuthorization authorization = 5;
+  string previous_ip = 6;
+  // Set only when status is CHANGED.
+  string result_ip = 7;
+  // HTTP status returned by the provider; 0 when no response was received.
+  uint32 provider_http_status = 8;
+  IPRotationErrorCode error_code = 9;
+  // Short redacted description, capped at 256 characters.
+  string summary = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+  google.protobuf.Timestamp finished_at = 13;
+}
+
+message GetIPRotationConfigRequest {
+  string server_id = 1;
+}
+
+message GetIPRotationConfigResponse {
+  // Unset when the Server has no rotation config.
+  IPRotationConfig config = 1;
+  IPRotationCurrentIP current_ip = 2;
+}
+
+message UpsertIPRotationConfigRequest {
+  // config.server_id must match; revision, *_configured and endpoint_host are
+  // output-only and ignored.
+  IPRotationConfig config = 1;
+  IPRotationConfigSecrets secrets = 2;
+}
+
+message UpsertIPRotationConfigResponse {
+  IPRotationConfig config = 1;
+}
+
+message DeleteIPRotationConfigRequest {
+  string server_id = 1;
+}
+
+message DeleteIPRotationConfigResponse {}
+
+// SetIPRotationCurrentIPRequest records an admin-verified address and marks
+// the state CONFIRMED. It is rejected while an operation is in flight.
+message SetIPRotationCurrentIPRequest {
+  string server_id = 1;
+  string address = 2;
+}
+
+message SetIPRotationCurrentIPResponse {
+  IPRotationCurrentIP current_ip = 1;
+}
+
+// PreflightIPRotationRequest checks eligibility from stored state only. It
+// never contacts the provider and never creates an operation.
+message PreflightIPRotationRequest {
+  string server_id = 1;
+}
+
+message PreflightIPRotationResponse {
+  bool eligible = 1;
+  repeated IPRotationPreflightIssue issues = 2;
+  IPRotationCurrentIP current_ip = 3;
+  IPRotationConfig config = 4;
+  // Set when issues contains OPERATION_IN_FLIGHT.
+  string in_flight_operation_id = 5;
+  google.protobuf.Timestamp checked_at = 6;
+}
+
+message SubmitIPRotationRequest {
+  string server_id = 1;
+  // Client-generated key, 8-128 characters of [A-Za-z0-9_-], unique per Server.
+  // Replaying the same key with identical parameters returns the original
+  // operation; the same key with different parameters is rejected.
+  string idempotency_key = 2;
+  // Must equal the recorded current IP (see PreflightIPRotationResponse).
+  string expected_current_ip = 3;
+  // Optional free-text reason, capped at 200 characters.
+  string reason = 4;
+}
+
+message SubmitIPRotationResponse {
+  IPRotationOperation operation = 1;
+  // True when the key matched an earlier request and no new operation was made.
+  bool replayed = 2;
+}
+
+message GetIPRotationOperationRequest {
+  string server_id = 1;
+  string operation_id = 2;
+}
+
+message GetIPRotationOperationResponse {
+  IPRotationOperation operation = 1;
+}
+
+message ListIPRotationOperationsRequest {
+  string server_id = 1;
+  uint32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListIPRotationOperationsResponse {
+  // Newest first.
+  repeated IPRotationOperation operations = 1;
+  string next_page_token = 2;
+}
+
+// IPRotationService manages manual public-IPv4 rotation for individual Servers.
+service IPRotationService {
+  rpc GetIPRotationConfig(GetIPRotationConfigRequest) returns (GetIPRotationConfigResponse) {}
+  rpc UpsertIPRotationConfig(UpsertIPRotationConfigRequest) returns (UpsertIPRotationConfigResponse) {}
+  rpc DeleteIPRotationConfig(DeleteIPRotationConfigRequest) returns (DeleteIPRotationConfigResponse) {}
+  rpc SetIPRotationCurrentIP(SetIPRotationCurrentIPRequest) returns (SetIPRotationCurrentIPResponse) {}
+  rpc PreflightIPRotation(PreflightIPRotationRequest) returns (PreflightIPRotationResponse) {}
+  rpc SubmitIPRotation(SubmitIPRotationRequest) returns (SubmitIPRotationResponse) {}
+  rpc GetIPRotationOperation(GetIPRotationOperationRequest) returns (GetIPRotationOperationResponse) {}
+  rpc ListIPRotationOperations(ListIPRotationOperationsRequest) returns (ListIPRotationOperationsResponse) {}
+}

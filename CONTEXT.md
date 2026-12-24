@@ -75,6 +75,30 @@ MongoDB collection：`certificate_access_tokens`。
 
 MongoDB collection：`managed_certificates`（active/previous **不** 拆为独立 collection）。
 
+## IPRotationConfig
+
+**IPRotationConfig** 是一台 Server 的公网 IPv4 轮换配置（Provider 类型、端点、凭据或凭据引用、超时、成功状态码）。每台 Server 一份，以 `server_id` 关联，存于 `ip_rotation_configs`，不写入通用 `Server` 文档。
+
+要点：
+
+- 端点 URL 与内联凭据为 **写入型 Secret**：读取只返回 `endpoint_configured`、`endpoint_host`、`credential_configured` 与 `credential_ref`。
+- `revision` 每次变更加一；操作在授权时记录所用 revision。
+- 首版只有手动触发，没有自动触发开关。
+
+## IPRotationOperation
+
+**IPRotationOperation** 是一次公网 IPv4 轮换尝试的脱敏历史记录，含冻结的授权快照、幂等键、前后 IP、受限的错误码与摘要。状态为 `accepted`、`changed`、`unchanged`、`outcome_unknown`、`recovery_failed`。
+
+要点：
+
+- `accepted` 与 `outcome_unknown` 占用该 Server 唯一的进行中槽位；未解决的不明结果会阻止新的轮换。
+- 从不保存端点、凭据、请求体或原始 Provider 响应。
+- 与 **CertificateOperation** 独立：不使用 lease，也不共享状态定义。
+
+## IPRotationCurrentIP
+
+**IPRotationCurrentIP** 是 Server 当前记录的公网 IPv4 及可信度（`unset` / `confirmed` / `unverified`）。只有 `confirmed` 且与请求中的 `expected_current_ip` 一致时才允许提交轮换；结果不明或恢复失败后变为 `unverified`，需管理员重新确认。
+
 ## Visibility
 
 **Visibility** 是 Server 和 Monitor 上的状态页可见性设置，取值 `public`（默认，游客和登录用户均可见）或 `login_required`（仅登录可见）。
@@ -93,3 +117,4 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 - [ADR-0002：active/previous 单文档双版本模型](./docs/adr/0002-active-previous-single-document.md)
 - [ADR-0003：独立 Server 分发 Token](./docs/adr/0003-server-certificate-distribution-token.md)
 - [ADR-0004：独立 Certificate Reconciler](./docs/adr/0004-certificate-reconciler.md)
+- [ADR-0005：IP 轮换的单槽位互斥与不明结果](./docs/adr/0005-ip-rotation-single-slot-and-unknown-outcome.md)
