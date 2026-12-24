@@ -149,7 +149,11 @@ const authInterceptor: Interceptor = (next) => async (req) => {
   return next(req)
 }
 
-const transport = createGrpcWebTransport({
+// transport is the shared Connect gRPC-Web transport. Feature modules with
+// their own generated service client (for example lib/ip-history-api.ts) reuse
+// it so they inherit the same base URL and Authorization interceptor instead of
+// duplicating auth handling.
+export const transport = createGrpcWebTransport({
   baseUrl: "/api/grpc",
   interceptors: [authInterceptor],
 })
@@ -201,7 +205,8 @@ export function onSessionExpired(listener: SessionExpiredListener): () => void {
 
 // call normalizes Connect errors into the ApiError shape the UI already handles,
 // including the 401 -> token reset behavior the REST client used to provide.
-async function call<T>(fn: () => Promise<T>): Promise<T> {
+// It is exported for feature modules that build their own service client.
+export async function call<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn()
   } catch (err) {
