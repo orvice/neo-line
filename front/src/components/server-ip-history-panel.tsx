@@ -106,16 +106,24 @@ function AddressList({ addresses, empty }: { addresses: string[]; empty: string 
 function AddressDelta({
   previous,
   current,
+  family,
 }: {
   previous: string[]
   current: string[]
+  family: "IPv4" | "IPv6"
 }) {
+  // A family that never appears on either side is omitted entirely instead of
+  // rendering an unlabelled dash, so a pure-IPv6 change does not lead with a
+  // meaningless IPv4 row.
   if (previous.length === 0 && current.length === 0) {
-    return <span className="text-muted-foreground text-sm">—</span>
+    return null
   }
   return (
     <div className="flex flex-col gap-1 text-xs">
       <div className="flex flex-wrap items-center gap-1">
+        <Badge variant="outline" className="text-[10px]">
+          {family}
+        </Badge>
         <span className="text-muted-foreground">变更前</span>
         {previous.length === 0 ? (
           <span className="text-muted-foreground">（无）</span>
@@ -230,7 +238,7 @@ function ServerIPHistoryPanelInner({
   const tracker = trackerQuery.data
 
   const historyQuery = useQuery({
-    queryKey: ipHistoryQueryKeys.history(serverId, activeFilter),
+    queryKey: ipHistoryQueryKeys.history(serverId, activeFilter, pageToken),
     queryFn: () =>
       listServerIPHistory({
         serverId,
@@ -647,12 +655,14 @@ function ServerIPHistoryPanelInner({
                           <AddressDelta
                             previous={entry.previous_ipv4}
                             current={entry.current_ipv4}
+                            family="IPv4"
                           />
                           {(entry.previous_ipv6.length > 0 ||
                             entry.current_ipv6.length > 0) && (
                             <AddressDelta
                               previous={entry.previous_ipv6}
                               current={entry.current_ipv6}
+                              family="IPv6"
                             />
                           )}
                         </div>

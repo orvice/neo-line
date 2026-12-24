@@ -73,8 +73,11 @@ export const IP_HISTORY_PAGE_SIZE = 20
 
 export const ipHistoryQueryKeys = {
   tracker: (serverId: string) => ["server-ip-tracker", serverId] as const,
-  history: (serverId: string, operationId: string) =>
-    ["server-ip-history", serverId, operationId] as const,
+  // pageToken is part of the key: without it every page shares one cache entry,
+  // so clicking next/previous re-serves page 1 and the pager never moves.
+  // The ["server-ip-history", serverId] prefix still invalidates every page.
+  history: (serverId: string, operationId: string, pageToken: string) =>
+    ["server-ip-history", serverId, operationId, pageToken] as const,
 }
 
 function healthFromProto(
