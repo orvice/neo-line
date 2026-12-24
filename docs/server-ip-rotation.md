@@ -198,6 +198,8 @@ NEOLINE_TEST_MONGO_URI=mongodb://127.0.0.1:27017 go test ./internal/store -run I
 
 集成测试使用一次性数据库（测试结束后删除），覆盖：唯一索引与 partial index 行为、幂等重放与冲突、并发提交只产生一个操作、状态迁移与当前 IP 联动、跨 Server 隔离、操作文档中不含 Secret 字段。
 
+凭据保护的端到端集成测试（`internal/store/ip_rotation_e2e_integration_test.go`）同样使用一次性数据库和本地 httptest 模拟服务、虚构数据，覆盖：拒绝内联秘密与带授权能力的完整 URL（错误不回显、库中无残留）；`credential_ref` 持久化、执行时解析并随请求发送；Mongo 文档、普通查询、导出 JSON、fmt/slog 日志、审计与操作记录均不含秘密；TW1/VN1 跨节点隔离；引用缺失或悬空时 fail-closed 且不发请求；遗留敏感数据清理。运行时必须设置 `NEOLINE_TEST_MONGO_URI`，否则这些测试会被跳过而不算验证通过。
+
 ## 后续阶段
 
 后续阶段（`IPRotationService` 处理器与审计、异步执行与结果不明的恢复、前端界面）都应复用本阶段的类型与约束，而不是另建状态定义。
