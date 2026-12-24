@@ -1,0 +1,44 @@
+{
+  "receiver": "neoline-alerts",
+  "status": "firing",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "NeoLineNodeTrafficLow",
+        "severity": "warning",
+        "rule_uid": "rule-node-traffic",
+        "node": "tw1",
+        "job": "node-exporter",
+        "instance": "10.20.30.41:9100"
+      },
+      "annotations": {
+        "summary": "tw1 inbound traffic below baseline",
+        "description": "5m average below 1 Mbps"
+      },
+      "startsAt": "2026-12-24T11:00:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "fp-node-traffic-tw1",
+      "values": {
+        "A": 0.42
+      }
+    }
+  ],
+  "groupLabels": {
+    "alertname": "NeoLineNodeTrafficLow"
+  },
+  "commonLabels": {
+    "alertname": "NeoLineNodeTrafficLow",
+    "severity": "warning"
+  },
+  "commonAnnotations": {
+    "summary": "tw1 inbound traffic below baseline"
+  },
+  "version": "4",
+  "groupKey": "{}:{alertname=\"NeoLineNodeTrafficLow\"}",
+  "truncatedAlerts": 0,
+  "orgId": 1,
+  "title": "[FIRING:1] NeoLineNodeTrafficLow",
+  "state": "alerting",
+  "message": "low traffic on tw1"
+}

@@ -1,0 +1,49 @@
+{
+  "receiver": "neoline-alerts",
+  "status": "firing",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "NeoLineMonitorDown",
+        "severity": "critical",
+        "rule_uid": "rule-tcp-down",
+        "server_id": "srv_11111111-1111-1111-1111-111111111111",
+        "monitor_id": "mon_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "node": "tw1",
+        "job": "neoline-probe",
+        "instance": "10.20.30.40:443",
+        "env": "prod"
+      },
+      "annotations": {
+        "summary": "TCP 443 on tw1 is down",
+        "description": "probe failed for 3 consecutive attempts"
+      },
+      "startsAt": "2026-12-24T10:00:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "fp-monitor-down-tw1",
+      "values": {
+        "A": 0,
+        "B": 3
+      }
+    }
+  ],
+  "groupLabels": {
+    "alertname": "NeoLineMonitorDown"
+  },
+  "commonLabels": {
+    "alertname": "NeoLineMonitorDown",
+    "severity": "critical"
+  },
+  "commonAnnotations": {
+    "summary": "TCP 443 on tw1 is down"
+  },
+  "externalURL": "https://grafana.internal.example.com/grafana",
+  "version": "4",
+  "groupKey": "{}:{alertname=\"NeoLineMonitorDown\"}",
+  "truncatedAlerts": 0,
+  "orgId": 1,
+  "title": "[FIRING:1] NeoLineMonitorDown",
+  "state": "alerting",
+  "message": "monitor down"
+}

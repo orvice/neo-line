@@ -1,0 +1,43 @@
+{
+  "receiver": "neoline-alerts",
+  "status": "firing",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "NeoLineMonitorDown",
+        "severity": "critical",
+        "rule_uid": "rule-tcp-down",
+        "server_id": "srv_deleted-0000-0000-0000-000000000000",
+        "node": "tw9",
+        "job": "neoline-probe"
+      },
+      "annotations": {
+        "summary": "TCP 443 on deleted server is down"
+      },
+      "startsAt": "2026-12-24T14:00:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "fp-deleted-server",
+      "values": {
+        "A": 0
+      }
+    }
+  ],
+  "groupLabels": {
+    "alertname": "NeoLineMonitorDown"
+  },
+  "commonLabels": {
+    "alertname": "NeoLineMonitorDown",
+    "severity": "critical"
+  },
+  "commonAnnotations": {
+    "summary": "TCP 443 on deleted server is down"
+  },
+  "version": "4",
+  "groupKey": "{}:{alertname=\"NeoLineMonitorDown\"}",
+  "truncatedAlerts": 0,
+  "orgId": 1,
+  "title": "[FIRING:1] NeoLineMonitorDown",
+  "state": "alerting",
+  "message": "deleted server"
+}

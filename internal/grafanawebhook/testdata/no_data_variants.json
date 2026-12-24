@@ -1,0 +1,59 @@
+{
+  "receiver": "neoline-alerts",
+  "status": "firing",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "NeoLineNodeTrafficLow",
+        "severity": "warning",
+        "rule_uid": "rule-node-traffic",
+        "node": "tw1",
+        "job": "node-exporter",
+        "grafana_state_reason": "nodata"
+      },
+      "annotations": {
+        "summary": "No data for rule NeoLineNodeTrafficLow"
+      },
+      "startsAt": "2026-12-24T19:00:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "fp-state-reason-nodata",
+      "values": {}
+    },
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "NeoLineNodeTrafficLow",
+        "severity": "warning",
+        "rule_uid": "rule-node-traffic",
+        "node": "tw2",
+        "job": "node-exporter",
+        "instance": "[no value]"
+      },
+      "annotations": {
+        "summary": "Placeholder label value"
+      },
+      "startsAt": "2026-12-24T19:00:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "fp-no-value-placeholder",
+      "values": {}
+    }
+  ],
+  "groupLabels": {
+    "alertname": "NeoLineNodeTrafficLow"
+  },
+  "commonLabels": {
+    "alertname": "NeoLineNodeTrafficLow",
+    "severity": "warning"
+  },
+  "commonAnnotations": {
+    "summary": "No data variants"
+  },
+  "version": "4",
+  "groupKey": "{}:{alertname=\"NeoLineNodeTrafficLow\"}",
+  "truncatedAlerts": 0,
+  "orgId": 1,
+  "title": "[FIRING:2] NeoLineNodeTrafficLow",
+  "state": "alerting",
+  "message": "no data variants"
+}
