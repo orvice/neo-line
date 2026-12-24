@@ -84,6 +84,7 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 - 端点 URL 与内联凭据为 **写入型 Secret**：读取只返回 `endpoint_configured`、`endpoint_host`、`credential_configured` 与 `credential_ref`。
 - `revision` 每次变更加一；操作在授权时记录所用 revision。
 - 首版只有手动触发，没有自动触发开关。
+- 执行只接受已存配置绑定（`httppost.Binding`）：调用方不能提供 URL、Host 或 Header；两台 Server 各用各自的绑定与凭据。
 
 ## IPRotationOperation
 

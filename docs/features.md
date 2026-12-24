@@ -187,7 +187,7 @@ Down > Critical > Warning > Unknown > Healthy
 
 ## Server IP 轮换
 
-**状态：** 契约与存储基础已实现（T1）；Provider、服务处理器、恢复 worker 与界面为规划中
+**状态：** 契约与存储基础（T1）、HTTP POST Provider 与凭据保护（T2）已实现；服务处理器、恢复 worker 与界面为规划中
 
 支持对单台 Server 手动更换公网 IPv4（首版仅 TW1、VN1，共用 HTTP POST Provider，各自独立配置）。**不** 支持自动触发，也不接 Grafana、CloudSigma 或通用工作流。
 
@@ -198,6 +198,10 @@ Down > Critical > Warning > Unknown > Healthy
 - 操作状态：`accepted`、`changed`、`unchanged`、`outcome_unknown`、`recovery_failed`
 - 存储约束：幂等键按 Server 唯一；每台 Server 同时最多一个进行中（`accepted` / `outcome_unknown`）的操作
 - 脱敏：读取接口不返回端点 URL 与凭据，操作历史不含端点、凭据、请求体或原始响应
+- HTTP POST Provider（`internal/iprotation/httppost`）：两台 Server 共用实现、各自独立绑定；只按已存配置构造，调用方不能传入 URL
+  - 默认策略：仅 `https`、TLS 1.2+ 且始终校验证书；拒绝回环、内网、链路本地、CGNAT 等目的地址（在拨号时按解析后的 IP 检查）；不跟随重定向；不使用代理
+  - 超时默认 15 秒（1–60 秒）、响应最多读取 64 KiB；每次 `Submit` 只发送 **一次** POST，不重试，连接建立后的任何失败一律视为 `outcome_unknown`
+  - 凭据以 `credential_ref`（环境变量 `NEOLINE_IP_ROTATION_CREDENTIAL_<REF>`）引用，或使用内联凭据（遵循 ADR-0001）；端点与凭据在日志、错误、JSON、`fmt` 输出中一律显示为 `[redacted]`
 
 详见 [Server IP 轮换 — 数据模型与契约](./server-ip-rotation.md)。
 

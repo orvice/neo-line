@@ -1,6 +1,6 @@
 # Server IP 轮换 — 数据模型与契约
 
-本文档描述 **手动更换 Server 公网 IPv4** 能力的基础契约（T1）：数据模型、状态机、Protobuf 接口、存储约束与脱敏规则。本阶段 **只定义并验证契约**，不包含 Provider 的 HTTP 实现、`IPRotationService` 的服务端处理器、前端页面，也不连接任何真实供应商。
+本文档描述 **手动更换 Server 公网 IPv4** 能力的基础契约（T1）：数据模型、状态机、Protobuf 接口、存储约束与脱敏规则。T1 只定义并验证契约；T2 在此基础上增加共用的 HTTP POST Provider 与凭据保护（见 [HTTP POST Provider](#http-post-provider-与凭据保护t2)）。仍不包含 `IPRotationService` 的服务端处理器、异步执行与恢复、前端页面，也不连接任何真实供应商。
 
 ## 范围与边界
 
@@ -119,6 +119,70 @@ Provider 的 Go 契约在 `internal/iprotation/provider.go`：`Submit` 与 `Quer
 
 兼容性：新增文件只引入新的 message / enum / service，`buf breaking --against '.git#branch=main'` 通过；所有 enum 的 0 值均为 `*_UNSPECIFIED`。`internal/iprotation/protomap.go` 是持久化字符串与 proto enum 之间唯一的转换点，测试保证两侧枚举一一对应。
 
+## HTTP POST Provider 与凭据保护（T2）
+
+实现位于 `internal/iprotation/httppost`，实现 `iprotation.Provider`。`TW1`、`VN1` 共用同一份代码，但每台 Server 通过自己的 `Binding` 构造独立的 `Provider`。
+
+### 只接受预配置绑定
+
+- `Factory.ProviderFor(ctx, serverID, wantRevision)` 是唯一的构造入口：从 `ip_rotation_configs` 读取该 Server 的配置，要求 `enabled`、`provider_kind=http_post` 且已配置端点；`wantRevision` 非 0 时还要求配置仍是授权快照记录的 revision（否则 `ErrConfigRevisionChanged`）。
+- `Submit` / `Query` 的请求只含 `operation_id`、`server_id`、`idempotency_key`、`previous_ip`，**没有** URL、Host、Header 或 Body 字段；`server_id` 与 Provider 绑定的 Server 不一致时直接返回 `ErrServerMismatch`，不发送任何请求。
+- 配置里的 `success_status_codes`、`response_ip_field`、`timeout_seconds` 经过与存储层相同的校验。
+
+### 凭据保护
+
+- `credential_ref` 是推荐方式：Secret 保存在部署环境，不进 MongoDB。`EnvCredentialResolver` 把引用名映射到环境变量，例如 `tw1-token` → `NEOLINE_IP_ROTATION_CREDENTIAL_TW1_TOKEN`；未设置或为空返回 `ErrCredentialUnavailable`，错误中不含引用名或变量名。
+- 内联 `credential` 仍按 ADR-0001 明文存储，仅在构造 Provider 时读取到内存。
+- 端点 URL 与凭据在内存中使用 `Secret` 类型：`fmt`（`%v %+v %#v %s`）、`log/slog`、JSON、文本序列化一律输出 `[redacted]`；`Binding` 只输出 `server_id` 与端点 host。凭据通过 `Authorization: Bearer <凭据>` 发送，含空白或控制字符的凭据在构造时被拒绝。
+- 结果的 `Summary` 全部是固定文案（只可能带 HTTP 状态码），**从不** 拼接供应商响应、URL、`error.Error()`；写入前仍会再经过 `iprotation.RedactSummary`。供应商在响应体中回显端点或凭据也不会进入历史。
+- Provider 使用独立的 `http.Transport`，未接入 OpenTelemetry HTTP 插桩，因此 URL 不会进入追踪 span；日志只记录 `server_id`、`operation_id`、端点 host、结果与状态码。
+
+### 网络与资源限制
+
+默认 `Policy`（代码级，不能由配置或请求修改）：
+
+| 项目 | 行为 |
+| --- | --- |
+| 协议 | 仅 `https`；`http` 返回 `ErrInsecureEndpoint` |
+| TLS | TLS 1.2+，始终校验证书与主机名；证书错误视为「请求未发送」 |
+| 目的地址 | 拨号时检查实际连接的 IP，拒绝回环、RFC 1918 / ULA、链路本地（含云元数据 `169.254.169.254`）、CGNAT、组播、未指定、保留、NAT64 / 6to4 / Teredo 等；可防止 DNS 重绑定。字面量内网 IP 端点在构造绑定时即被拒绝 |
+| 重定向 | 一律不跟随；`3xx` 视为被拒绝 |
+| 代理 | 不使用环境代理 |
+| 超时 | 配置的 `timeout_seconds`（默认 15、范围 1–60），覆盖连接、握手、响应头与读取响应体 |
+| 响应大小 | 最多读取 64 KiB（`Policy.MaxResponseBytes`），超限视为响应无效 |
+| 重试 | 每次 `Submit` 只发一次 POST：关闭 keep-alive、请求体不可回放、不带 `Idempotency-Key` 头（`net/http` 会把带该头的 POST 当作可重试），应用层没有重试循环 |
+
+`Policy.AllowInsecureHTTP`、`AllowPrivateDestinations`、`RootCAs` 仅供本地模拟服务测试使用，不会从配置读取；证书校验在任何情况下都不会被关闭。
+
+### 结果分类
+
+Provider 把传输与 HTTP 结果翻译为 T1 定义的 `Outcome`。**连接建立之前** 的失败说明请求没有送达；**连接建立之后** 无法确认是否已生效，一律不明。
+
+| 场景 | Outcome | ErrorCode |
+| --- | --- | --- |
+| 响应状态在 `success_status_codes` 内，且 `response_ip_field` 给出不同于旧 IP 的公网 IPv4 | `changed` | — |
+| 同上但给出的 IP 与旧 IP 相同 | `unchanged` | `ip_not_changed` |
+| 成功状态码，但未配置 `response_ip_field` | `unknown` | `result_unverifiable`（HTTP 200 不等于已换 IP，需后续独立验证） |
+| 成功状态码，但响应不是 JSON、缺字段、字段非公网 IPv4 或响应超限 | `unknown` | `invalid_provider_response` |
+| `4xx` | `unchanged` | `provider_rejected` |
+| `3xx`（不跟随） | `unchanged` | `provider_rejected` |
+| `5xx`，或未列入配置的 `2xx` | `unknown` | `result_unverifiable` |
+| DNS / 拨号失败、目的地址被拒、TLS 校验失败（请求未发送） | `unchanged` | `provider_unreachable`（拨号超时为 `provider_timeout`） |
+| 连接后超时 | `unknown` | `provider_timeout` |
+| 连接后断开（含读取响应体中途断开） | `unknown` | `provider_unreachable` |
+
+`response_ip_field` 先按字面量顶层键查找，再按 `.` 分隔的路径逐层查找（如 `data.ip`）；值必须是规范的公网 IPv4 字符串。
+
+`Query` **不发送任何请求**：此 Provider 没有只读查询端点，而唯一的 HTTP 调用是有副作用的 POST，不得为了「核查」而重发。`Query` 恒返回 `unknown` / `result_unverifiable`，恢复需由 T3 的独立 IP / DDNS / TLS 验证完成。
+
+### 测试
+
+测试只使用本地 `httptest` 模拟服务与文档保留网段的虚构地址，覆盖：成功受理、拒绝、5xx、超时、断连（含响应体中途断开）、重定向、响应超限、TLS 校验失败、连接被拒、内网目的地址、仅 https、错误与日志脱敏、两台 Server 隔离、单次 POST（命中次数断言）。
+
+```bash
+go test ./internal/iprotation/... -race
+```
+
 ## 验证
 
 ```bash
@@ -134,4 +198,4 @@ NEOLINE_TEST_MONGO_URI=mongodb://127.0.0.1:27017 go test ./internal/store -run I
 
 ## 后续阶段
 
-后续阶段（Provider 实现、`IPRotationService` 处理器与审计、结果不明的查询/恢复、前端界面）都应复用本阶段的类型与约束，而不是另建状态定义。
+后续阶段（`IPRotationService` 处理器与审计、异步执行与结果不明的恢复、前端界面）都应复用本阶段的类型与约束，而不是另建状态定义。

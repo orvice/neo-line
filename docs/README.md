@@ -43,7 +43,7 @@ neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控�
 - ManagedCertificateService：托管证书 desired config CRUD（admin 专用；创建后自动 Pending Issue；读取脱敏）
 - CertificateAccessTokenService：按 Server 创建、列出、删除证书分发 token（admin 专用；明文 secret 仅创建时返回一次）
 - ServerCertificateService：Server 侧 `ListCertificates` 与 `GetCertificateBundle`（Bearer `nlct_*` token 鉴权）
-- IPRotationService（契约已定义，处理器待后续阶段实现）：按 Server 手动更换公网 IPv4 的配置、预检、提交与历史查询
+- IPRotationService（契约与 HTTP POST Provider 已实现，处理器待后续阶段实现）：按 Server 手动更换公网 IPv4 的配置、预检、提交与历史查询
 - AuditLogService：按来源、动作、资源、调用方、结果与时间范围查询操作审计日志
 - DataService：Admin 专用的监控配置导入导出（单个 JSON 文件，支持 `MERGE` / `UPSERT` 与 `dry_run` 预检）
 - 探测调度器：随应用启动，每 `5s` 从 MongoDB 读取已启用的 monitor 并按各自间隔执行探测
