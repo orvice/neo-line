@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"log/slog"
+
+	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
 // StatusViewVersionKey is the cache counter that versions every cached status
@@ -53,6 +55,24 @@ func (s *statusViewInvalidator) ServerIPHistory() ServerIPHistoryStore {
 	}
 	return ip
 }
+
+// ResolveMcpTokenID forwards to the wrapped store. Like SaveAuditLog this is an
+// optional capability discovered by type assertion rather than part of Store, so
+// without this forward the wrapper would hide it and the MCP refresh
+// authorization would silently lose its primary path: a stored token granted in
+// server_ip_refresh_grants would be denied forever in production, where every
+// handler is wired through this wrapper.
+func (s *statusViewInvalidator) ResolveMcpTokenID(ctx context.Context, plaintext string) (string, error) {
+	if r, ok := s.Store.(McpTokenIDResolver); ok {
+		return r.ResolveMcpTokenID(ctx, plaintext)
+	}
+	return "", mongo.ErrNoDocuments
+}
+
+// The wrapper must keep every optional capability the Connect API and MCP layers
+// rely on; a missing forward here is invisible to unit tests that pass the inner
+// store directly, so it is asserted at compile time.
+var _ McpTokenIDResolver = (*statusViewInvalidator)(nil)
 
 func (s *statusViewInvalidator) invalidate(ctx context.Context) {
 	// Detach from request cancellation: the write already happened, so the

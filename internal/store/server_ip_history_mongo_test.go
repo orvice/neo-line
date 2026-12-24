@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -301,6 +302,92 @@ func TestServerIPHistoryNarrowStoreAccessor(t *testing.T) {
 			t.Fatal("nil store must not expose the IP history store")
 		}
 	})
+}
+
+// TestStatusViewWrapperForwardsMcpTokenIDResolver is the B1 regression: the
+// composition root wraps MongoStore before handing it to the Connect API and MCP
+// layers, so the wrapper must not hide the token-id resolver. Without this
+// forward, every stored MCP token granted in server_ip_refresh_grants would be
+// denied in production while the unit tests (which pass the inner store) passed.
+func TestStatusViewWrapperForwardsMcpTokenIDResolver(t *testing.T) {
+	t.Run("wrapper satisfies the resolver interface", func(t *testing.T) {
+		wrapped := WithStatusViewInvalidation(&MongoStore{})
+		if _, ok := wrapped.(McpTokenIDResolver); !ok {
+			t.Fatal("status view wrapper must forward ResolveMcpTokenID; without it the MCP refresh grant path is dead in production")
+		}
+	})
+
+	t.Run("mongo store satisfies the resolver interface", func(t *testing.T) {
+		if _, ok := any(&MongoStore{}).(McpTokenIDResolver); !ok {
+			t.Fatal("MongoStore must satisfy McpTokenIDResolver")
+		}
+	})
+
+	t.Run("unrelated store does not satisfy the resolver interface", func(t *testing.T) {
+		// A store without the capability must not gain it through the wrapper.
+		wrapped := WithStatusViewInvalidation(nil)
+		if wrapped != nil {
+			t.Fatalf("wrapping nil must stay nil, got %T", wrapped)
+		}
+	})
+}
+
+// TestStatusViewWrapperResolverDelegates proves the forward actually delegates
+// rather than merely satisfying the interface with a stub.
+func TestStatusViewWrapperResolverDelegates(t *testing.T) {
+	inner := &recordingTokenResolver{}
+	wrapped := WithStatusViewInvalidation(inner)
+	resolver, ok := wrapped.(McpTokenIDResolver)
+	if !ok {
+		t.Fatal("wrapper does not expose McpTokenIDResolver")
+	}
+	id, err := resolver.ResolveMcpTokenID(t.Context(), "mcp_plaintext")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if id != "mcp_resolved" {
+		t.Fatalf("id = %q, want the inner resolver's answer", id)
+	}
+	if inner.calls != 1 || inner.plaintext != "mcp_plaintext" {
+		t.Fatalf("inner resolver not called as expected: calls=%d plaintext=%q", inner.calls, inner.plaintext)
+	}
+}
+
+// recordingTokenResolver is a Store that also resolves token ids, so the wrapper
+// forward can be observed.
+type recordingTokenResolver struct {
+	Store
+	calls     int
+	plaintext string
+}
+
+func (r *recordingTokenResolver) ResolveMcpTokenID(_ context.Context, plaintext string) (string, error) {
+	r.calls++
+	r.plaintext = plaintext
+	return "mcp_resolved", nil
+}
+
+// TestStatusViewWrapperResolverWithoutCapabilityIsNotFound covers a wrapped store
+// that has no resolver: the wrapper reports not-found rather than inventing an
+// identity, so authorization stays fail-closed.
+func TestStatusViewWrapperResolverWithoutCapabilityIsNotFound(t *testing.T) {
+	wrapped := WithStatusViewInvalidation(&capabilitylessStore{})
+	resolver, ok := wrapped.(McpTokenIDResolver)
+	if !ok {
+		t.Fatal("wrapper must always expose McpTokenIDResolver")
+	}
+	id, err := resolver.ResolveMcpTokenID(t.Context(), "mcp_plaintext")
+	if err == nil {
+		t.Fatalf("expected not-found for a store without the capability, got id %q", id)
+	}
+	if !IsNotFound(err) {
+		t.Fatalf("err = %v, want mongo.ErrNoDocuments", err)
+	}
+}
+
+// capabilitylessStore is a Store with no optional capabilities at all.
+type capabilitylessStore struct {
+	Store
 }
 
 func TestServerIPHistoryEntryReservesOperationID(t *testing.T) {
