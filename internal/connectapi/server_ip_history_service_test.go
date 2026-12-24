@@ -829,3 +829,63 @@ func entriesOf(out map[string]any) []any {
 	}
 	return raw
 }
+
+// TestIPHistoryGrantAuditCarriesResourceID is the N2 regression: the grant and
+// revoke RPCs identify their subject with mcp_token_id, so the audit row must
+// carry it as resource_id instead of leaving it empty.
+func TestIPHistoryGrantAuditCarriesResourceID(t *testing.T) {
+	env := newIPHistoryEnv(t)
+
+	decode[map[string]any](t, env.call(t, "/neoline.v1.ServerIPHistoryService/GrantServerIPRefresh",
+		map[string]any{"mcpTokenId": "mcp_readonly"}, "admin-token"))
+	decode[map[string]any](t, env.call(t, "/neoline.v1.ServerIPHistoryService/RevokeServerIPRefresh",
+		map[string]any{"mcpTokenId": "mcp_readonly"}, "admin-token"))
+
+	var grants, revokes int
+	for _, entry := range env.store.auditEntriesFor("server_ip_history") {
+		switch entry.Action {
+		case "grant":
+			grants++
+			if entry.ResourceID != "mcp_readonly" {
+				t.Fatalf("grant audit resource_id = %q, want the granted token id", entry.ResourceID)
+			}
+		case "revoke":
+			revokes++
+			if entry.ResourceID != "mcp_readonly" {
+				t.Fatalf("revoke audit resource_id = %q, want the revoked token id", entry.ResourceID)
+			}
+		}
+	}
+	if grants != 1 || revokes != 1 {
+		t.Fatalf("grant/revoke audit entries = %d/%d, want 1/1", grants, revokes)
+	}
+}
+
+// TestAuditResourceIDMatchesMcpTokenID covers the mapping directly, including
+// that a message with both fields prefers server_id so server-scoped RPCs keep
+// their existing resource_id.
+func TestAuditResourceIDMatchesMcpTokenID(t *testing.T) {
+	grant := &pbGrantRequest{McpTokenId: "mcp_42"}
+	if got := auditResourceID(grant); got != "mcp_42" {
+		t.Fatalf("auditResourceID(grant) = %q, want mcp_42", got)
+	}
+	// A request carrying both fields stays server-scoped.
+	both := &pbBothRequest{ServerId: "srv_1", McpTokenId: "mcp_42"}
+	if got := auditResourceID(both); got != "srv_1" {
+		t.Fatalf("auditResourceID(both) = %q, want srv_1 (server_id wins)", got)
+	}
+}
+
+// pbGrantRequest stands in for a real request message that only carries
+// mcp_token_id, without importing the generated type just for a getter.
+type pbGrantRequest struct{ McpTokenId string }
+
+func (r *pbGrantRequest) GetMcpTokenId() string { return r.McpTokenId }
+
+type pbBothRequest struct {
+	ServerId   string
+	McpTokenId string
+}
+
+func (r *pbBothRequest) GetServerId() string   { return r.ServerId }
+func (r *pbBothRequest) GetMcpTokenId() string { return r.McpTokenId }

@@ -247,6 +247,10 @@ func auditResourceID(msg any) string {
 	type managedCertificateID interface{ GetManagedCertificateId() string }
 	type serverID interface{ GetServerId() string }
 	type tokenID interface{ GetTokenId() string }
+	// mcpTokenID is the refresh-grant subject: GrantServerIPRefresh and
+	// RevokeServerIPRefresh identify their target token this way, so without it
+	// those audit rows lose their resource_id.
+	type mcpTokenID interface{ GetMcpTokenId() string }
 
 	if m, ok := msg.(monitorID); ok && m.GetMonitorId() != "" {
 		return m.GetMonitorId()
@@ -274,6 +278,9 @@ func auditResourceID(msg any) string {
 	}
 	if m, ok := msg.(tokenID); ok && m.GetTokenId() != "" {
 		return m.GetTokenId()
+	}
+	if m, ok := msg.(mcpTokenID); ok && m.GetMcpTokenId() != "" {
+		return m.GetMcpTokenId()
 	}
 	return ""
 }
