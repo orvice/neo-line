@@ -103,6 +103,16 @@ func (r *IPHistoryRuntime) StartBackground(ctx context.Context) {
 	r.Manager.StartBackground(ctx)
 }
 
+// StopClaiming stops this replica from taking new tracker leases. In-flight
+// observations still finish and commit, which is why shutdown stops admission
+// before cancelling the worker context.
+func (r *IPHistoryRuntime) StopClaiming() {
+	if r == nil || r.Manager == nil {
+		return
+	}
+	r.Manager.StopClaiming()
+}
+
 // Retention exposes the effective history retention window (startup log and
 // diagnostics).
 func (r *IPHistoryRuntime) Retention() iphistory.Retention {

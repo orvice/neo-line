@@ -156,12 +156,6 @@ const (
 	refreshServerIPToolName     = "refresh_server_ip"
 )
 
-// recordIPRefreshDecision annotates a refresh_server_ip audit entry with the
-// authorization outcome. It reads only the structured tool output, so it never
-// needs the request headers and therefore can never capture a credential.
-//
-// Both a denial and a failed observation are recorded as Success=false by the
-// caller; the metadata distinguishes them through auth_decision and the error.
 // applyIPRefreshAudit annotates a refresh_server_ip audit entry with the
 // authorization outcome and, separately, the observation outcome.
 //

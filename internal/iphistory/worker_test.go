@@ -558,3 +558,132 @@ func TestDetachedSampleContextIsBounded(t *testing.T) {
 		t.Fatalf("detached deadline = %v away, want at most the 3s lease", remaining)
 	}
 }
+
+// TestStartBackgroundShutdownWithoutInflightReturnsPromptly is the B5 regression.
+//
+// It reproduces the production shutdown order through the real StartBackground
+// path. The worker's pollLoop is a taskWG member that only exits on ctx.Done(), so
+// waiting for it before cancelling the worker context deadlocks for the whole
+// teardown timeout — which is what cmd/server/main.go did after the N1 fix.
+//
+// The correct order is: stop admission, cancel the worker context so the loop can
+// observe Done, then wait for the loop and any detached in-flight attempt.
+func TestStartBackgroundShutdownWithoutInflightReturnsPromptly(t *testing.T) {
+	st := newFakeTrackerStore()
+	resolver := newFakeResolver()
+	m := NewManager(st, resolver, Config{PollInterval: 5 * time.Millisecond})
+	m.SetClock(newFakeClock(fixedNow))
+	m.SetReplicaID("replica-b5")
+
+	workerCtx, cancelWorker := context.WithCancel(context.Background())
+	m.StartBackground(workerCtx)
+	if !m.claiming.Load() {
+		t.Fatal("StartBackground must mark the worker as claiming")
+	}
+
+	// Let the loop tick at least once so it is genuinely running.
+	time.Sleep(20 * time.Millisecond)
+
+	// Production order: stop admission, cancel the loop, then wait.
+	m.StopClaiming()
+	cancelWorker()
+
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	start := time.Now()
+	m.WaitForInflight(waitCtx)
+	elapsed := time.Since(start)
+	waitErr := waitCtx.Err()
+	waitCancel()
+
+	if waitErr != nil {
+		t.Fatalf("WaitForInflight timed out after %v: the poll loop never observed cancellation "+
+			"(this is the B5 deadlock)", elapsed)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("shutdown took %v, want an immediate return", elapsed)
+	}
+	if m.claiming.Load() {
+		t.Fatal("the worker still claims after shutdown")
+	}
+}
+
+// TestStartBackgroundShutdownWithInflightCommitsAndReleasesLease covers the other
+// half of the contract: cancelling the worker while a lookup is blocked must not
+// abort the observation. The detached, lease-bounded attempt still commits and
+// releases the lease, and the wait then returns promptly.
+func TestStartBackgroundShutdownWithInflightCommitsAndReleasesLease(t *testing.T) {
+	st := newFakeTrackerStore()
+	mustPutTracker(st, "srv_1", "ddns.example.com")
+	resolver := newFakeResolver()
+	resolver.resolveOK("ddns.example.com", []string{"192.0.2.10"}, nil, 120)
+	resolver.gate = make(chan struct{})
+
+	m := NewManager(st, resolver, Config{PollInterval: 5 * time.Millisecond})
+	m.SetClock(newFakeClock(fixedNow))
+	m.SetReplicaID("replica-b5-inflight")
+
+	workerCtx, cancelWorker := context.WithCancel(context.Background())
+	m.StartBackground(workerCtx)
+
+	// Wait until the loop has started an observation and it is blocked.
+	select {
+	case <-resolver.started:
+	case <-time.After(5 * time.Second):
+		cancelWorker()
+		t.Fatal("the poll loop never started a lookup")
+	}
+
+	// Shutdown while the lookup is in flight.
+	m.StopClaiming()
+	cancelWorker()
+	close(resolver.gate)
+
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	m.WaitForInflight(waitCtx)
+	waitErr := waitCtx.Err()
+	waitCancel()
+	if waitErr != nil {
+		t.Fatalf("WaitForInflight timed out: %v", waitErr)
+	}
+
+	tracker := st.tracker("srv_1")
+	if tracker.LeaseOwner != "" || tracker.LeaseExpiresAt != nil {
+		t.Fatalf("shutdown orphaned the lease: owner=%q expires=%v",
+			tracker.LeaseOwner, tracker.LeaseExpiresAt)
+	}
+	if st.historyLen() != 1 {
+		t.Fatalf("history rows = %d, want the in-flight observation committed", st.historyLen())
+	}
+	if !sameSet(tracker.IPv4Addresses, []string{"192.0.2.10"}) {
+		t.Fatalf("ipv4 = %v, want the resolved address", tracker.IPv4Addresses)
+	}
+}
+
+// TestWaitBeforeCancelDeadlocks documents the wrong order as a guard against
+// reintroducing it: waiting for the worker before cancelling it cannot return.
+// It asserts the timeout path is reachable rather than hanging the suite.
+func TestWaitBeforeCancelDeadlocks(t *testing.T) {
+	st := newFakeTrackerStore()
+	m := NewManager(st, newFakeResolver(), Config{PollInterval: time.Hour})
+	m.SetReplicaID("replica-b5-deadlock")
+
+	workerCtx, cancelWorker := context.WithCancel(context.Background())
+	m.StartBackground(workerCtx)
+	// Deliberately cancel only after the wait, and let cleanup fix it up.
+	defer cancelWorker()
+
+	// A short timeout must expire: the loop cannot exit without cancellation.
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	m.WaitForInflight(waitCtx)
+	expired := waitCtx.Err() != nil
+	waitCancel()
+
+	if !expired {
+		t.Fatal("waiting before cancelling unexpectedly returned; the B5 deadlock guard is stale")
+	}
+	// Unblock the loop so the goroutine does not leak past the test.
+	cancelWorker()
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	m.WaitForInflight(cleanupCtx)
+	cleanupCancel()
+}

@@ -116,3 +116,55 @@ func TestInitIPHistoryDefaultsToTheSystemResolver(t *testing.T) {
 		t.Fatalf("default retention = %d days, want 365", got)
 	}
 }
+
+// TestIPHistoryRuntimeShutdownOrderIsNotDeadlocking is the B5 regression at the
+// wiring layer.
+//
+// The production teardown must stop admission, cancel the worker context so the
+// poll loop can observe Done, and only then wait. Waiting before cancelling
+// deadlocks for the whole timeout, because the loop is tracked by the worker's
+// task WaitGroup and never exits on its own.
+func TestIPHistoryRuntimeShutdownOrderIsNotDeadlocking(t *testing.T) {
+	runtime, err := InitIPHistory(IPHistoryConfig{
+		DNSServers:           []string{"192.0.2.53:53"},
+		PollIntervalSeconds:  1,
+		LeaseDurationSeconds: 30,
+	}, &store.MongoStore{}, nil)
+	if err != nil {
+		t.Fatalf("init ip history: %v", err)
+	}
+
+	workerCtx, cancelWorker := context.WithCancel(context.Background())
+	runtime.StartBackground(workerCtx)
+
+	// Production order from cmd/server/main.go: stop claiming, cancel the loop,
+	// then tear down.
+	start := time.Now()
+	runtime.StopClaiming()
+	cancelWorker()
+
+	teardownCtx, teardownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	runtime.Teardown(teardownCtx)
+	elapsed := time.Since(start)
+	teardownErr := teardownCtx.Err()
+	teardownCancel()
+
+	if teardownErr != nil {
+		t.Fatalf("Teardown timed out after %v: the poll loop was never cancelled "+
+			"(B5: waiting before cancelling deadlocks)", elapsed)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("shutdown took %v, want a prompt return", elapsed)
+	}
+}
+
+// TestIPHistoryRuntimeTeardownIsNilSafe keeps the unconditional call sites safe
+// when the worker is disabled.
+func TestIPHistoryRuntimeTeardownIsNilSafe(t *testing.T) {
+	var runtime *IPHistoryRuntime
+	runtime.StopClaiming()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	runtime.Teardown(ctx)
+	runtime.StartBackground(ctx)
+}

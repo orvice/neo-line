@@ -258,19 +258,23 @@ func main() {
 				if certRunnerCancel != nil {
 					certRunnerCancel()
 				}
-				if ipHistoryRuntime != nil {
-					// Stop claiming trackers first, then let in-flight lookups
-					// finish and commit before MongoDB closes. Teardown also
-					// cancels nothing: each in-flight attempt runs on a detached,
-					// lease-bounded context so its commit cannot be aborted by
-					// this shutdown and leave the lease orphaned.
+				if ipHistoryRuntime != nil && ipHistoryRuntime.ManagerOrNil() != nil {
+					// Shutdown order matters. The poll loop is tracked by the
+					// worker's task WaitGroup and only exits on ctx.Done(), so it
+					// must be cancelled BEFORE waiting — otherwise the wait can
+					// never observe it finish and blocks for the whole timeout.
+					//
+					// Stop admission first, cancel the loop so it can observe
+					// Done, then wait for the loop and any in-flight attempt. Each
+					// in-flight attempt runs on a detached, lease-bounded context,
+					// so cancelling here does not abort its commit or orphan the
+					// tracker lease.
+					ipHistoryRuntime.StopClaiming()
+					cancelIPHistory()
 					ipWaitCtx, ipWaitCancel := context.WithTimeout(context.Background(), 30*time.Second)
 					ipHistoryRuntime.Teardown(ipWaitCtx)
 					ipWaitCancel()
 				}
-				// Cancel the worker loop only after Teardown has stopped admission
-				// and drained in-flight work, so no sample is cancelled mid-commit.
-				cancelIPHistory()
 				if certRuntime != nil && certRuntime.Manager != nil {
 					certRuntime.Manager.SetClaimingLeases(false)
 					opGrace := certmanager.OperationAttemptGracePeriod + 30*time.Second
