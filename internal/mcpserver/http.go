@@ -31,8 +31,12 @@ const (
 // /api/mcp. Requests authenticate with a token presented via the Authorization
 // bearer header or the X-MCP-Token header. Valid tokens are those stored in the
 // mcp_tokens collection, plus the optional static MCP_AUTH_TOKEN env value.
-func Register(r *gin.Engine, st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager) {
-	server := NewServer(st, ssh, jobs)
+//
+// Options are variadic so existing callers are unaffected; they are forwarded to
+// NewServer, where WithGrafanaAlertQuery adds the read-only alert tools. The
+// auth middleware applies to those tools exactly as it does to every other one.
+func Register(r *gin.Engine, st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, opts ...ServerOption) {
+	server := NewServer(st, ssh, jobs, opts...)
 	// None of the tools use sampling, roots, elicitation or server-initiated
 	// notifications, so run stateless with plain JSON responses. This avoids a
 	// silent standalone SSE stream (GET) that proxies idle-time out, and avoids

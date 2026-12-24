@@ -1,0 +1,217 @@
+syntax = "proto3";
+
+package neoline.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+
+// GrafanaAlertService is a strictly read-only admin surface over the Grafana
+// alert events recorded by the webhook receiver. It answers four questions and
+// nothing else: which transitions were accepted, what one transition says,
+// which alert episodes are still active, and what happened on one server.
+//
+// Every field below is part of the frozen, already-sanitized event contract
+// (internal/grafanawebhook). There is deliberately no field — and no RPC — for
+// the raw webhook body, request headers, credentials, URL query strings, or any
+// mapping/replay/configuration management. This service cannot mutate state,
+// rotate an IP, or call a provider.
+//
+// Enum-valued filters and fields are plain strings because the frozen contract
+// stores them as strings; the accepted values are:
+//
+//	signal_kind    metric_alert | no_data | collection_error
+//	state          firing | resolved | no_data | collection_error
+//	mapping_status resolved | unmapped | missing_server | ambiguous
+//
+// An unknown value is rejected with INVALID_ARGUMENT rather than silently
+// matching nothing, so a typo can never be mistaken for "no alerts".
+//
+// Pagination is the repository-wide contract: page_size defaults to 50 and is
+// capped at 200, page_token is an opaque cursor taken from a previous response,
+// next_page_token is empty when there is no further page, and a malformed
+// page_token is rejected with INVALID_ARGUMENT.
+message GrafanaAlertEvent {
+  // event_id is the deterministic identity of one accepted transition
+  // (gaev_<hash>).
+  string event_id = 1;
+  // dedup_key is the deterministic semantic idempotency key
+  // (gadk_<hash>) of the (episode_id, state) pair.
+  string dedup_key = 2;
+  // episode_id identifies the alert lifecycle this transition belongs to; the
+  // firing and resolved transitions of one episode share it.
+  string episode_id = 3;
+  // source_id is the receiver-side identifier that scopes episode ids.
+  string source_id = 4;
+  // fingerprint is the Grafana alert fingerprint, or a deterministic local
+  // fallback when Grafana did not supply one.
+  string fingerprint = 5;
+  // fingerprint_synthetic is true when fingerprint is the local fallback.
+  bool fingerprint_synthetic = 6;
+
+  string group_key = 7;
+  string receiver = 8;
+  string rule_uid = 9;
+  string alert_name = 10;
+  string rule_name = 11;
+  string severity = 12;
+
+  // signal_kind and state are orthogonal and must be read together: only
+  // signal_kind=metric_alert with state=firing can describe a real threshold
+  // breach. no_data and collection_error are observation gaps, never low
+  // traffic.
+  string signal_kind = 13;
+  string state = 14;
+  // signal_reason is the sanitized classification rationale, if any.
+  string signal_reason = 15;
+
+  google.protobuf.Timestamp starts_at = 16;
+  // ends_at is unset while the episode is still active.
+  google.protobuf.Timestamp ends_at = 17;
+  google.protobuf.Timestamp received_at = 18;
+  google.protobuf.Timestamp last_seen_at = 19;
+  // delivery_count is how many times this transition was delivered; repeated
+  // deliveries are deduplicated and never re-notify.
+  uint32 delivery_count = 20;
+
+  // server_id is set only when mapping_status is resolved, and only after the
+  // target was verified to exist in the servers collection.
+  string server_id = 21;
+  string monitor_id = 22;
+  string mapping_status = 23;
+  string mapping_source = 24;
+  // mapping_label_key/value record the whitelist label that resolved the
+  // server; the value is sanitized before it is stored.
+  string mapping_label_key = 25;
+  string mapping_label_value = 26;
+
+  // matched_labels holds only whitelisted, sanitized labels.
+  map<string, string> matched_labels = 27;
+  // summary is truncated and sanitized; it never carries URL query strings or
+  // credentials.
+  string summary = 28;
+  // values keeps numeric series values only, keyed by Grafana refId.
+  map<string, double> values = 29;
+  // payload_sha256 is a digest of the original delivery, recorded so the raw
+  // body never has to be stored.
+  string payload_sha256 = 30;
+}
+
+// GrafanaAlertEpisode is the current snapshot of one alert lifecycle.
+message GrafanaAlertEpisode {
+  string episode_id = 1;
+  string source_id = 2;
+  string fingerprint = 3;
+  string group_key = 4;
+  string receiver = 5;
+  string rule_uid = 6;
+  string alert_name = 7;
+  string rule_name = 8;
+  string severity = 9;
+
+  string signal_kind = 10;
+  string state = 11;
+  string mapping_status = 12;
+  string mapping_source = 13;
+
+  string server_id = 14;
+  string monitor_id = 15;
+
+  google.protobuf.Timestamp starts_at = 16;
+  google.protobuf.Timestamp ends_at = 17;
+  google.protobuf.Timestamp first_seen_at = 18;
+  google.protobuf.Timestamp last_seen_at = 19;
+  uint32 delivery_count = 20;
+  // last_event_id points at the most recent accepted transition.
+  string last_event_id = 21;
+
+  map<string, string> matched_labels = 22;
+  string summary = 23;
+}
+
+// ListAlertEventsRequest queries accepted transitions, newest first.
+//
+// Time bounds are half-open [start_time, end_time) and apply to received_at.
+message ListAlertEventsRequest {
+  uint32 page_size = 1;
+  string page_token = 2;
+
+  string server_id = 3;
+  string episode_id = 4;
+  string fingerprint = 5;
+  string alert_name = 6;
+  string state = 7;
+  string signal_kind = 8;
+  string mapping_status = 9;
+  google.protobuf.Timestamp start_time = 10;
+  google.protobuf.Timestamp end_time = 11;
+}
+
+message ListAlertEventsResponse {
+  repeated GrafanaAlertEvent events = 1;
+  string next_page_token = 2;
+}
+
+// GetAlertEventRequest fetches a single transition by its deterministic id.
+message GetAlertEventRequest {
+  string event_id = 1;
+}
+
+message GetAlertEventResponse {
+  GrafanaAlertEvent event = 1;
+}
+
+// ListActiveAlertsRequest queries episodes that have not reached resolved,
+// newest start first. Active-only is part of the contract, not a filter: a
+// resolved episode never appears here.
+//
+// Time bounds are half-open [start_time, end_time) and apply to starts_at.
+message ListActiveAlertsRequest {
+  uint32 page_size = 1;
+  string page_token = 2;
+
+  string server_id = 3;
+  string alert_name = 4;
+  string severity = 5;
+  string signal_kind = 6;
+  google.protobuf.Timestamp start_time = 7;
+  google.protobuf.Timestamp end_time = 8;
+}
+
+message ListActiveAlertsResponse {
+  repeated GrafanaAlertEpisode alerts = 1;
+  string next_page_token = 2;
+}
+
+// ListServerAlertsRequest queries the episodes of one server, including
+// resolved ones, newest start first.
+//
+// An empty server_id matches no episode at all: unmapped events carry no
+// server_id, so this query never degrades into a full scan of every episode.
+//
+// Time bounds are half-open [start_time, end_time) and apply to starts_at.
+message ListServerAlertsRequest {
+  string server_id = 1;
+  uint32 page_size = 2;
+  string page_token = 3;
+
+  string state = 4;
+  string signal_kind = 5;
+  string severity = 6;
+  google.protobuf.Timestamp start_time = 7;
+  google.protobuf.Timestamp end_time = 8;
+}
+
+message ListServerAlertsResponse {
+  repeated GrafanaAlertEpisode alerts = 1;
+  string next_page_token = 2;
+}
+
+// GrafanaAlertService exposes recorded Grafana alert events to administrators.
+// Every RPC requires an admin session and is audited.
+service GrafanaAlertService {
+  rpc ListAlertEvents(ListAlertEventsRequest) returns (ListAlertEventsResponse) {}
+  rpc GetAlertEvent(GetAlertEventRequest) returns (GetAlertEventResponse) {}
+  rpc ListActiveAlerts(ListActiveAlertsRequest) returns (ListActiveAlertsResponse) {}
+  rpc ListServerAlerts(ListServerAlertsRequest) returns (ListServerAlertsResponse) {}
+}

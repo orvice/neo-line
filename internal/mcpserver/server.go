@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/orvice/neo-line/internal/grafanawebhook"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/sshjob"
 	"github.com/orvice/neo-line/internal/statusview"
@@ -19,9 +20,18 @@ import (
 // is non-nil, SSH command tools (ssh_exec, ssh_test_connection) are registered;
 // when jobs is also non-nil, the asynchronous long-running command tools
 // (ssh_exec_start, ssh_job_get, ssh_job_cancel, ssh_job_list) are registered.
-func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager) *mcp.Server {
+//
+// Options are variadic so existing callers are unaffected. WithGrafanaAlertQuery
+// adds the four read-only Grafana alert query tools; without it they are absent
+// rather than registered in an always-failing state.
+func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, opts ...ServerOption) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "neo-line", Version: "v1.0.0"}, nil)
 	t := &tools{store: st, ssh: ssh, jobs: jobs}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(t)
+		}
+	}
 
 	addAuditedTool(srv, &mcp.Tool{
 		Name:        "list_servers",
@@ -190,13 +200,27 @@ func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager) *mcp.Ser
 		}
 	}
 
+	// Read-only Grafana alert history. Registered last so the alert tools sit
+	// after the existing surface; nothing here writes.
+	registerGrafanaAlertTools(srv, t, st)
+
 	return srv
+}
+
+// ServerOption customises the MCP server at construction time.
+type ServerOption func(*tools)
+
+// WithGrafanaAlertQuery backs the read-only Grafana alert tools with query.
+func WithGrafanaAlertQuery(query grafanawebhook.EventQuery) ServerOption {
+	return func(t *tools) { t.grafanaAlerts = query }
 }
 
 type tools struct {
 	store store.Store
 	ssh   *nlssh.Runner
 	jobs  *sshjob.Manager
+	// grafanaAlerts is nil unless the Grafana alert tools are enabled.
+	grafanaAlerts grafanawebhook.EventQuery
 }
 
 type emptyInput struct{}

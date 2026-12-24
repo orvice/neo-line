@@ -114,6 +114,11 @@ func main() {
 	var sshJobs *sshjob.Manager
 	var archiver archive.Archiver = archive.Noop{}
 	var webhookHandler *grafanawebhook.Handler
+	// grafanaAlertQuery backs the read-only admin RPC and MCP alert tools. It is
+	// independent of whether the receiver endpoint is mounted: alert history is
+	// queryable whenever MongoDB is, and reads an empty collection as "no alerts
+	// recorded" rather than failing.
+	var grafanaAlertQuery grafanawebhook.EventQuery
 	archiveEnabled := false
 	appCfg := &runtimeConfig{}
 
@@ -132,8 +137,12 @@ func main() {
 			// Writes made through the API, config import and MCP must retire
 			// cached status overviews immediately (visibility can tighten).
 			apiStore := store.WithStatusViewInvalidation(mongoStore)
-			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner)
-			mcpserver.Register(r, apiStore, sshRunner, sshJobs)
+			// The alert query surface is read-only and admin-only on the Connect
+			// side; it can never write, rotate an IP, or call a provider.
+			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner,
+				connectapi.WithGrafanaAlertQuery(grafanaAlertQuery))
+			mcpserver.Register(r, apiStore, sshRunner, sshJobs,
+				mcpserver.WithGrafanaAlertQuery(grafanaAlertQuery))
 			// Grafana alert webhook receiver. Mounted only when a secret is
 			// configured: an endpoint that can only reject is not mounted, so
 			// operators are not misled into thinking it is live. Once mounted
@@ -212,6 +221,11 @@ func main() {
 				}
 				if err := initGrafanaWebhook(appCfg.GrafanaWebhook, mongoStore, &webhookHandler); err != nil {
 					return err
+				}
+				// Reads share the receiver's collections but do not depend on the
+				// endpoint being mounted.
+				if db := mongoStore.Database(); db != nil {
+					grafanaAlertQuery = grafanawebhook.NewMongoStore(db)
 				}
 				certRuntime = bootstrap.InitCertificates(mongoStore, corelog.FromContext(context.Background()))
 				return nil

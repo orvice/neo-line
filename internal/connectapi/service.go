@@ -9,6 +9,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/gin-gonic/gin"
 	"github.com/orvice/neo-line/internal/certmanager"
+	"github.com/orvice/neo-line/internal/grafanawebhook"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/store"
 	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
@@ -24,35 +25,58 @@ type Service struct {
 	certManager  *certmanager.Manager
 	ssh          *nlssh.Runner
 	loginLimiter *loginLimiter
+	// grafanaAlerts backs the read-only GrafanaAlertService. It is optional so
+	// deployments that never enable the Grafana receiver are unaffected; when
+	// it is nil those four procedures fail closed instead of answering with an
+	// empty page.
+	grafanaAlerts grafanawebhook.EventQuery
 }
 
-func New(st store.Store, certMgr *certmanager.Manager, ssh *nlssh.Runner) *Service {
-	return &Service{store: st, certManager: certMgr, ssh: ssh, loginLimiter: newLoginLimiter()}
+// Option customises the Connect service at registration time. Options are
+// variadic so existing callers (and tests) keep working unchanged.
+type Option func(*Service)
+
+// WithGrafanaAlertQuery backs the read-only Grafana alert queries with query.
+func WithGrafanaAlertQuery(query grafanawebhook.EventQuery) Option {
+	return func(s *Service) { s.grafanaAlerts = query }
+}
+
+func New(st store.Store, certMgr *certmanager.Manager, ssh *nlssh.Runner, opts ...Option) *Service {
+	svc := &Service{store: st, certManager: certMgr, ssh: ssh, loginLimiter: newLoginLimiter()}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(svc)
+		}
+	}
+	return svc
 }
 
 // Register mounts the Connect handlers on the Gin engine under BasePath.
-func Register(r *gin.Engine, st store.Store, certMgr *certmanager.Manager, ssh *nlssh.Runner) {
-	svc := New(st, certMgr, ssh)
+func Register(r *gin.Engine, st store.Store, certMgr *certmanager.Manager, ssh *nlssh.Runner, serviceOpts ...Option) {
+	svc := New(st, certMgr, ssh, serviceOpts...)
 	// Audit must wrap auth so rejected (unauthenticated/forbidden) calls are
 	// recorded too; auth fills the session holder for actor attribution.
-	opts := connect.WithInterceptors(svc.auditInterceptor(), svc.authInterceptor())
+	handlerOpts := connect.WithInterceptors(svc.auditInterceptor(), svc.authInterceptor())
 
 	mux := http.NewServeMux()
-	mux.Handle(neolinev1connect.NewAuthServiceHandler(svc, opts))
-	mux.Handle(neolinev1connect.NewAuditLogServiceHandler(svc, opts))
-	mux.Handle(neolinev1connect.NewSettingsServiceHandler(svc, opts))
-	mux.Handle(neolinev1connect.NewStatusServiceHandler(svc, opts))
-	mux.Handle(neolinev1connect.NewServerServiceHandler(svc, opts))
-	mux.Handle(neolinev1connect.NewMonitorServiceHandler(svc, opts))
-	mux.Handle(neolinev1connect.NewMonitorGroupServiceHandler(svc, opts))
-	mux.Handle(neolinev1connect.NewNotifyGroupServiceHandler(svc, opts))
-	mux.Handle(neolinev1connect.NewDNSProviderAccountServiceHandler(svc, opts))
-	mux.Handle(neolinev1connect.NewCertificateIssuerServiceHandler(svc, opts))
-	mux.Handle(neolinev1connect.NewManagedCertificateServiceHandler(svc, opts))
-	mux.Handle(neolinev1connect.NewCertificateAccessTokenServiceHandler(svc, opts))
-	mux.Handle(neolinev1connect.NewMcpTokenServiceHandler(svc, opts))
-	mux.Handle(neolinev1connect.NewSshServiceHandler(svc, opts))
-	mux.Handle(neolinev1connect.NewDataServiceHandler(svc, opts, connect.WithReadMaxBytes(16<<20)))
+	mux.Handle(neolinev1connect.NewAuthServiceHandler(svc, handlerOpts))
+	mux.Handle(neolinev1connect.NewAuditLogServiceHandler(svc, handlerOpts))
+	// Read-only Grafana alert queries. Admin-only via requiresAdmin and audited
+	// by the same auditInterceptor as every other procedure.
+	mux.Handle(neolinev1connect.NewGrafanaAlertServiceHandler(svc, handlerOpts))
+	mux.Handle(neolinev1connect.NewSettingsServiceHandler(svc, handlerOpts))
+	mux.Handle(neolinev1connect.NewStatusServiceHandler(svc, handlerOpts))
+	mux.Handle(neolinev1connect.NewServerServiceHandler(svc, handlerOpts))
+	mux.Handle(neolinev1connect.NewMonitorServiceHandler(svc, handlerOpts))
+	mux.Handle(neolinev1connect.NewMonitorGroupServiceHandler(svc, handlerOpts))
+	mux.Handle(neolinev1connect.NewNotifyGroupServiceHandler(svc, handlerOpts))
+	mux.Handle(neolinev1connect.NewDNSProviderAccountServiceHandler(svc, handlerOpts))
+	mux.Handle(neolinev1connect.NewCertificateIssuerServiceHandler(svc, handlerOpts))
+	mux.Handle(neolinev1connect.NewManagedCertificateServiceHandler(svc, handlerOpts))
+	mux.Handle(neolinev1connect.NewCertificateAccessTokenServiceHandler(svc, handlerOpts))
+	mux.Handle(neolinev1connect.NewMcpTokenServiceHandler(svc, handlerOpts))
+	mux.Handle(neolinev1connect.NewSshServiceHandler(svc, handlerOpts))
+	mux.Handle(neolinev1connect.NewDataServiceHandler(svc, handlerOpts, connect.WithReadMaxBytes(16<<20)))
 
 	certDistSvc := &ServerCertService{parent: svc}
 	certDistOpts := connect.WithInterceptors(

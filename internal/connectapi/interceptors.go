@@ -39,15 +39,20 @@ var adminProcedureExempt = map[string]bool{
 
 // requiresAdmin reports whether a procedure is restricted to admin sessions:
 // remote command execution, MCP token management, config import/export (the
-// export contains channel secrets), and every mutating (Create/Update/Delete)
-// procedure.
+// export contains channel secrets), the recorded Grafana alert history, and
+// every mutating (Create/Update/Delete) procedure.
+//
+// GrafanaAlertService is listed by service, not by method, because it is
+// entirely admin-only: its four procedures are all reads (List*/Get*), so the
+// method-prefix rule below would otherwise leave alert history — including
+// per-server incident timing — readable by any signed-in viewer.
 func requiresAdmin(procedure string) bool {
 	service, method := splitProcedure(procedure)
 	if adminProcedureExempt[service] {
 		return false
 	}
 	switch service {
-	case "SshService", "McpTokenService", "DataService", "CertificateAccessTokenService", "DNSProviderAccountService", "CertificateIssuerService", "ManagedCertificateService":
+	case "SshService", "McpTokenService", "DataService", "CertificateAccessTokenService", "DNSProviderAccountService", "CertificateIssuerService", "ManagedCertificateService", "GrafanaAlertService":
 		return true
 	}
 	return strings.HasPrefix(method, "Create") ||
@@ -187,6 +192,8 @@ func auditResourceType(procedure string) string {
 	switch service {
 	case "AuditLogService":
 		return "audit_log"
+	case "GrafanaAlertService":
+		return "grafana_alert_event"
 	case "AuthService":
 		return "auth"
 	case "SettingsService":
@@ -228,12 +235,16 @@ func auditResourceID(msg any) string {
 	type managedCertificateID interface{ GetManagedCertificateId() string }
 	type serverID interface{ GetServerId() string }
 	type tokenID interface{ GetTokenId() string }
+	type grafanaAlertEventID interface{ GetEventId() string }
 
 	if m, ok := msg.(monitorID); ok && m.GetMonitorId() != "" {
 		return m.GetMonitorId()
 	}
 	if m, ok := msg.(serverID); ok && m.GetServerId() != "" {
 		return m.GetServerId()
+	}
+	if m, ok := msg.(grafanaAlertEventID); ok && m.GetEventId() != "" {
+		return m.GetEventId()
 	}
 	if m, ok := msg.(id); ok && m.GetId() != "" {
 		return m.GetId()

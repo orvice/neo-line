@@ -72,6 +72,11 @@ func contextString(ctx context.Context, key mcpContextKey) string {
 
 func mcpResourceType(toolName string) string {
 	switch {
+	// Alert queries are matched first: "list_server_alerts" contains "server",
+	// and attributing it to the server resource would hide which collection was
+	// actually read.
+	case strings.Contains(toolName, "alert"):
+		return "grafana_alert_event"
 	case strings.HasPrefix(toolName, "ssh"):
 		return "ssh"
 	case strings.Contains(toolName, "notify_group"):
@@ -126,7 +131,9 @@ func resourceID(input any) string {
 	if value.Kind() != reflect.Struct {
 		return ""
 	}
-	for _, name := range []string{"JobID", "MonitorID", "ID", "GroupID", "NotifyGroupID", "ServerID"} {
+	// EventID is listed first so get_alert_event records the event it looked up
+	// rather than falling through to an unrelated identifier.
+	for _, name := range []string{"JobID", "EventID", "MonitorID", "ID", "GroupID", "NotifyGroupID", "ServerID"} {
 		field := value.FieldByName(name)
 		if field.IsValid() && field.Kind() == reflect.String && field.String() != "" {
 			return field.String()
