@@ -628,6 +628,68 @@ neoline_monitor_status
 - 支持「标准 / 紧凑」两种布局密度切换：标准布局每个 monitor 展示完整明细卡片（探测参数、证书环、心跳条等）；紧凑布局将服务器卡片排布为更多列（最多 3 列），并把每个 monitor 折叠为单行（状态圆点、名称、目标、迷你心跳条、24h 可用率与响应时间），从而在一屏内显示更多服务器。该偏好保存在浏览器 `localStorage`（键 `status-page-density`），按访问者本地记忆，不写入服务端。
 - 原服务器管理列表移动到 `/servers`，顶部导航新增「状态」入口指向首页。
 
+## Grafana 告警 Webhook 接收与只读查询
+
+**状态：** 已实现（仅接收、存储与查询）
+
+neo-line 可以接收 Grafana Unified Alerting 的告警生命周期事件，按生命周期幂等去重后落库，并通过 Admin Connect RPC 与 MCP 只读工具查询。**该能力只接收、存储与查询事件：绝不触发换 IP、不接入生产 Grafana、不调用任何 Provider、不执行任何服务器操作。**
+
+完整契约与运维说明见 [`docs/grafana-webhook-receiver.md`](./grafana-webhook-receiver.md)。
+
+### 入口与安全默认值
+
+- 路由：`POST /api/webhooks/grafana`，落在既有 `^/(api|ping)` 代理规则内，无需修改 Nginx 或前端。
+- 密钥只通过运行时配置或环境变量注入（`GRAFANA_WEBHOOK_BEARER_TOKEN` / `GRAFANA_WEBHOOK_HMAC_SECRET`），**不入 MongoDB、不进配置导入导出**。
+- **未配置密钥时入口不挂载**；一旦挂载即 fail-closed，不存在匿名放行路径。
+- 配置 `hmac_secret` 后，`X-Webhook-Timestamp` 时间窗与 `X-Webhook-Signature` 签名校验为**强制**，缺头 / 超窗 / 签名不匹配均 `401`，**绝不降级**为仅校验 Bearer。
+- 本入口只认自己的密钥：Admin session、MCP token 与 `nlct_*` 证书 token 均无法通过。
+- **Redis 不可用时返回 `503`，不降级为本地内存**；**MongoDB 落库失败返回 `5xx`，绝不误报接收成功**，也不会在未落库时触发下游通知。
+
+### 事件契约
+
+事件同时携带两个正交字段，消费方必须同时判断：
+
+- `signal_kind`：`metric_alert` / `no_data` / `collection_error`
+- `state`：`firing` / `resolved` / `no_data` / `collection_error`
+
+**`state=firing` 只可能由 `signal_kind=metric_alert` 产生。** Grafana 的 `DatasourceNoData` / `DatasourceError` 会被归类为 `no_data` / `collection_error`，结构上不可能落入 `firing`，因此**无数据与采集错误绝不当作低流量**。
+
+单调状态机保证状态不倒退：同周期内 `resolved` 之后任何活动态都不会覆盖它；跨周期旧事件被判为 `stale_episode` 且不回退水位线。重复投递按 `(episode_id, state)` 语义去重，只递增 `delivery_count`，不重复通知。
+
+确定性标识：`episode_id=gaep_<hash>`、`dedup_key=gadk_<hash>`、`event_id=gaev_<hash>`。
+
+### 可信 `server_id` 映射
+
+只允许两条白名单路径，且都必须实查 `servers` 确认目标存在：`labels.server_id` 直连，或 `grafana_server_mappings` 显式别名表（如 `labels.node=tw1`）。**严禁按 Server 名称或主机名模糊匹配**，也严禁自动创建 Server。未命中、目标已删或多路径冲突时，事件仍脱敏落库供追溯，但 `server_id` 为空且**不可作为自动化输入**。
+
+### 只读查询
+
+Connect RPC `GrafanaAlertService`（`/api/grpc`，**全部要求 admin 会话**）：
+
+```text
+GrafanaAlertService.ListAlertEvents     # 按 server/episode/fingerprint/state/signal_kind/mapping_status/时间过滤
+GrafanaAlertService.GetAlertEvent       # 按 event_id 取单条，未命中返回 not_found
+GrafanaAlertService.ListActiveAlerts    # 仅非 resolved 的活动态周期
+GrafanaAlertService.ListServerAlerts    # 按 server_id 查周期（含已结束）
+```
+
+MCP 只读工具（`/api/mcp`，复用 MCP Token 鉴权）：`list_alert_events`、`get_alert_event`、`list_active_alerts`、`list_server_alerts`。
+
+两个入口共用同一份冻结契约，因此过滤、分页、脱敏行为完全一致：
+
+- `page_size` 默认 `50`、上限 `200`（超出按上限截断）；`page_token` 为不透明游标；非法 token 返回 `invalid_argument`。
+- 未知的 `state` / `signal_kind` / `mapping_status` 取值返回 `invalid_argument`，不静默匹配为空。
+- 响应只含脱敏字段，不含原始载荷、认证头、URL query 或凭据。
+- 全部调用写入 `audit_logs`（RPC：`source=api`；MCP：`source=mcp`；`resource_type=grafana_alert_event`）。
+
+**暂不做前端 UI**（无页面、组件或路由）。
+
+### 独立集合与指标
+
+新增 4 个独立集合，对既有 `servers` / `monitors` / `monitor_results` 零影响：`grafana_alert_episodes`、`grafana_alert_events`、`grafana_alert_series`、`grafana_server_mappings`。
+
+指标：`neoline_grafana_webhook_requests_total{outcome}`、`neoline_grafana_webhook_failures_total{stage}`、`neoline_grafana_webhook_events_total{state,signal_kind,disposition}`。
+
 ## 站点设置
 
 **状态：** 已实现
@@ -1077,7 +1139,7 @@ AuthService.Logout          # 需鉴权，吊销当前 token
 
 - 公开接口：`GET /ping`、`AuthService.Login`、`SettingsService.GetSettings`、`StatusService.GetStatusOverview`。
 - 需鉴权的接口：除上述公开 Connect procedure 外的所有 Connect API，包括 server / monitor / monitor group / notify group / MCP token 的读写操作、审计日志查询、SSH 远程执行、`SettingsService.UpdateSettings`、`AuthService.GetCurrentUser` 和 `AuthService.Logout`。
-- 需 `admin` 角色的接口：在已登录的基础上，所有 mutating procedure（方法名以 `Create` / `Update` / `Delete` 开头）、`SshService`、`McpTokenService`、`DataService` 全部接口额外要求会话角色为 `admin`，否则返回 `permission_denied`。`AuthService`（登录、登出、查询当前用户）不受此限制。
+- 需 `admin` 角色的接口：在已登录的基础上，所有 mutating procedure（方法名以 `Create` / `Update` / `Delete` 开头）、`SshService`、`McpTokenService`、`DataService`、`GrafanaAlertService` 全部接口额外要求会话角色为 `admin`，否则返回 `permission_denied`。`AuthService`（登录、登出、查询当前用户）不受此限制。`GrafanaAlertService` 的四个方法虽然都是读操作，但按**服务**整体要求 admin，避免告警历史（含各服务器故障时间）对普通只读会话可见。
 
 ## Monitor 分组
 

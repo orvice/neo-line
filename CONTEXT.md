@@ -75,6 +75,42 @@ MongoDB collection：`certificate_access_tokens`。
 
 MongoDB collection：`managed_certificates`（active/previous **不** 拆为独立 collection）。
 
+## AlertEpisode
+
+**AlertEpisode** 是 Grafana 告警的一个**生命周期周期**（从首次 `firing` 到最终 `resolved`），以 `episode_id`（`gaep_<sha256(source_id, fingerprint, starts_at_utc)[:24]>`）为唯一标识。同一周期的重复 `firing` 与最终 `resolved` 共享同一个 `episode_id`，这是下游按生命周期去重的唯一依据。
+
+要点：
+
+- 存储于 MongoDB `grafana_alert_episodes`，保存周期当前快照（状态、信号类型、映射结果、起止时间、投递计数）。
+- `state` 与 `signal_kind` **正交**，必须同时判断：`state=firing` 只可能由 `signal_kind=metric_alert` 产生。
+- 单调性：`resolved`（rank 2）之后任何活动态（rank 1）都不可能覆盖它；活动态之间（`firing` / `no_data` / `collection_error`）可以互相推进，因为数据恢复是真实的状态变化。
+- 只读查询入口：`GrafanaAlertService.ListActiveAlerts` / `ListServerAlerts` 与 MCP `list_active_alerts` / `list_server_alerts`。
+
+与 **CertificateInfo**、**ManagedCertificate** 无关：告警周期描述的是 Grafana 规则的生命周期，不是证书观测结果或签发配置。
+
+## NormalizedAlertEvent
+
+**NormalizedAlertEvent** 是**一次状态迁移**的脱敏、归一化记录，以 `event_id`（`gaev_<sha256(episode_id, state[, ends_at])[:24]>`）为唯一标识，语义幂等键为 `dedup_key`（`gadk_<sha256(episode_id, state)[:24]>`）。
+
+要点：
+
+- 存储于 MongoDB `grafana_alert_events`，`event_id` 与 `dedup_key` 均有唯一索引。
+- 只包含白名单字段：脱敏标签、截断摘要（≤512 字符）、纯数值 `values`、载荷 SHA-256。**永不**包含请求头密钥、原始请求体、URL query 或 userinfo。
+- `disposition`（`created` / `deduplicated` / `stale_out_of_order` / `stale_episode`）是**单次投递的裁决结论**，用于指标与处理结果，不落库、不通过只读接口返回。
+- 因 `resolved` 的 `event_id` 关联 `ends_at`，同一周期不同 `endsAt` 的重复 `resolved` 会有不同 `event_id`，去重必须以 `dedup_key` 为准。
+- `IsActionableAlert()` 是唯一允许触发自动化动作的判定入口，要求 `state=firing` + `signal_kind=metric_alert` + `mapping_status=resolved` + 非空 `server_id` 同时成立。
+
+## GrafanaServerMapping
+
+**GrafanaServerMapping** 是 `grafana_server_mappings` 集合中的一行：把某个 Grafana 标签键值对（如 `node=tw1`）精确映射到一台 Server。它是可信 `server_id` 解析的第二条白名单路径（第一条是 `labels.server_id` 直连）。
+
+要点：
+
+- 唯一键 `(label_key, label_value)`；映射目标 `server_id` 在每次解析时**实查** `servers`，不缓存。
+- 只表达登记关系，不缓存 Server 元数据，避免「映射有效但 Server 已删」的陈旧副本。
+- 严禁按 Server 名称或主机名模糊匹配，也严禁自动创建 Server。
+- 当前**无管理 API 或 MCP 工具**，需直接维护集合。
+
 ## Visibility
 
 **Visibility** 是 Server 和 Monitor 上的状态页可见性设置，取值 `public`（默认，游客和登录用户均可见）或 `login_required`（仅登录可见）。
