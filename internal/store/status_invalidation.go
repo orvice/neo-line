@@ -43,6 +43,17 @@ func (s *statusViewInvalidator) SaveAuditLog(ctx context.Context, entry AuditLog
 	return nil
 }
 
+// ServerIPHistory exposes the narrow DDNS IP tracking store behind the wrapper.
+// DDNS tracking is admin-only and never appears on the status page, so it needs
+// no cache invalidation of its own.
+func (s *statusViewInvalidator) ServerIPHistory() ServerIPHistoryStore {
+	ip, ok := s.Store.(ServerIPHistoryStore)
+	if !ok {
+		return nil
+	}
+	return ip
+}
+
 func (s *statusViewInvalidator) invalidate(ctx context.Context) {
 	// Detach from request cancellation: the write already happened, so the
 	// invalidation must not be skipped because the caller went away.

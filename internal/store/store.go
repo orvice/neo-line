@@ -495,6 +495,9 @@ func (s *MongoStore) DeleteServer(ctx context.Context, id string) error {
 	if err := s.DeleteCertificateAccessTokensByServer(ctx, id); err != nil {
 		return err
 	}
+	if err := s.deleteServerIPTracking(ctx, id); err != nil {
+		return err
+	}
 	return s.RemoveServerFromManagedCertificates(ctx, id)
 }
 
