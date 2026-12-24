@@ -78,13 +78,20 @@ func TestIPRotationConfigIntegration(t *testing.T) {
 		t.Fatalf("expected not found, got %v", err)
 	}
 
-	c1, err := s.UpsertIPRotationConfig(ctx, IPRotationConfig{ServerID: "tw1", Enabled: true, EndpointURL: "https://tw1.sim.test/rotate?token=TW1SECRET", Credential: "TW1CRED"})
+	c1, err := s.UpsertIPRotationConfig(ctx, IPRotationConfig{ServerID: "tw1", Enabled: true, EndpointURL: "https://tw1.sim.test/rotate", CredentialRef: "tw1-token"})
 	if err != nil || c1.Revision != 1 {
 		t.Fatalf("create: %+v %v", c1, err)
 	}
-	// Secret-free update keeps stored secrets and bumps the revision.
-	c2, err := s.UpsertIPRotationConfig(ctx, IPRotationConfig{ServerID: "tw1", Enabled: false, TimeoutSeconds: 30})
-	if err != nil || c2.Revision != 2 || c2.EndpointURL != c1.EndpointURL || c2.Credential != "TW1CRED" || c2.Enabled {
+	// Inline secrets and capability URLs are refused and leave nothing behind.
+	if _, err := s.UpsertIPRotationConfig(ctx, IPRotationConfig{ServerID: "tw1", Enabled: true, InlineCredential: "TW1INLINE"}); !errors.Is(err, ErrIPRotationInlineSecret) {
+		t.Fatalf("inline credential: %v", err)
+	}
+	if _, err := s.UpsertIPRotationConfig(ctx, IPRotationConfig{ServerID: "tw1", Enabled: true, EndpointURL: "https://tw1.sim.test/rotate?token=TW1SECRET"}); !errors.Is(err, iprotation.ErrEndpointCarriesSecret) {
+		t.Fatalf("token url: %v", err)
+	}
+	// An update without an endpoint keeps the stored one and bumps the revision.
+	c2, err := s.UpsertIPRotationConfig(ctx, IPRotationConfig{ServerID: "tw1", Enabled: false, TimeoutSeconds: 30, CredentialRef: "tw1-token"})
+	if err != nil || c2.Revision != 2 || c2.EndpointURL != c1.EndpointURL || c2.CredentialRef != "tw1-token" || c2.Enabled {
 		t.Fatalf("update: %+v %v", c2, err)
 	}
 	if !c2.CreatedAt.Equal(c1.CreatedAt.Truncate(time.Millisecond)) && !c2.CreatedAt.Equal(c1.CreatedAt) {
@@ -92,11 +99,11 @@ func TestIPRotationConfigIntegration(t *testing.T) {
 	}
 	// Servers are independent.
 	v, err := s.UpsertIPRotationConfig(ctx, IPRotationConfig{ServerID: "vn1", Enabled: true, EndpointURL: "http://127.0.0.1:9100/vn", CredentialRef: "vn1-token"})
-	if err != nil || v.Revision != 1 || v.Credential != "" || v.CredentialRef != "vn1-token" {
+	if err != nil || v.Revision != 1 || v.CredentialRef != "vn1-token" {
 		t.Fatalf("vn1: %+v %v", v, err)
 	}
 	got, _ := s.GetIPRotationConfig(ctx, "tw1")
-	if got.EndpointHost != "tw1.sim.test" || got.Credential != "TW1CRED" {
+	if got.EndpointHost != "tw1.sim.test" || got.CredentialRef != "tw1-token" {
 		t.Errorf("tw1 clobbered: %+v", got)
 	}
 
@@ -108,7 +115,7 @@ func TestIPRotationConfigIntegration(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			c, err := s.UpsertIPRotationConfig(ctx, IPRotationConfig{ServerID: "vn1", Enabled: true})
+			c, err := s.UpsertIPRotationConfig(ctx, IPRotationConfig{ServerID: "vn1", Enabled: true, CredentialRef: "vn1-token"})
 			if err != nil && !errors.Is(err, ErrIPRotationConfigConflict) {
 				t.Errorf("concurrent upsert: %v", err)
 				return
@@ -127,13 +134,24 @@ func TestIPRotationConfigIntegration(t *testing.T) {
 		}
 	}
 
-	// Secrets live in the document but the typed JSON view hides them.
-	var raw bson.M
-	if err := s.ipRotationConfigs().FindOne(ctx, bson.M{"server_id": "tw1"}).Decode(&raw); err != nil {
-		t.Fatal(err)
-	}
-	if raw["endpoint_url"] == nil || raw["credential"] != "TW1CRED" {
-		t.Errorf("stored secrets missing: %v", raw)
+	// The persisted documents hold a plain endpoint and a reference name, and
+	// no secret field of any kind, for both Servers.
+	for server, ref := range map[string]string{"tw1": "tw1-token", "vn1": "vn1-token"} {
+		var raw bson.M
+		if err := s.ipRotationConfigs().FindOne(ctx, bson.M{"server_id": server}).Decode(&raw); err != nil {
+			t.Fatal(err)
+		}
+		if raw["credential_ref"] != ref {
+			t.Errorf("%s: credential_ref = %v", server, raw["credential_ref"])
+		}
+		for _, k := range []string{"credential", "inline_credential", "token", "api_token", "password"} {
+			if _, has := raw[k]; has {
+				t.Errorf("%s: stored document has secret field %q", server, k)
+			}
+		}
+		if u, _ := raw["endpoint_url"].(string); strings.ContainsAny(u, "?#@") || strings.Contains(u, "SECRET") {
+			t.Errorf("%s: stored endpoint carries authorization: %q", server, u)
+		}
 	}
 
 	if err := s.DeleteIPRotationConfig(ctx, "tw1"); err != nil {
@@ -412,5 +430,60 @@ func TestIPRotationConcurrentSubmitIntegration(t *testing.T) {
 	}
 	if n, _ := s.ipRotationOperations().CountDocuments(ctx, bson.M{"server_id": "tw1"}); n != 1 {
 		t.Fatalf("stored %d operations", n)
+	}
+}
+
+// TestScrubLegacyIPRotationSecretsIntegration covers documents written before
+// ADR-0006: inline credentials and capability URLs are removed and the config
+// is disabled with a new revision; clean documents are untouched.
+func TestScrubLegacyIPRotationSecretsIntegration(t *testing.T) {
+	s := newIPRotationTestStore(t)
+	ctx := context.Background()
+	coll := s.ipRotationConfigs()
+	docs := []bson.M{
+		{"server_id": "legacy", "enabled": true, "provider_kind": "http_post", "endpoint_url": "https://x.test/rotate?token=LEGACYURL", "endpoint_host": "x.test", "credential": "LEGACYCRED", "revision": int64(5)},
+		{"server_id": "credonly", "enabled": true, "provider_kind": "http_post", "endpoint_url": "https://x.test/rotate", "endpoint_host": "x.test", "credential": "LEGACYCRED2", "revision": int64(2)},
+		{"server_id": "clean", "enabled": true, "provider_kind": "http_post", "endpoint_url": "https://x.test/rotate", "endpoint_host": "x.test", "credential_ref": "clean-token", "revision": int64(7)},
+	}
+	for _, d := range docs {
+		if _, err := coll.InsertOne(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := s.ScrubLegacyIPRotationSecrets(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("scrub: n=%d err=%v", n, err)
+	}
+	get := func(id string) bson.M {
+		var d bson.M
+		if err := coll.FindOne(ctx, bson.M{"server_id": id}).Decode(&d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	legacy := get("legacy")
+	for _, k := range []string{"credential", "endpoint_url", "endpoint_host"} {
+		if _, has := legacy[k]; has {
+			t.Errorf("legacy still has %q", k)
+		}
+	}
+	if legacy["enabled"] != false || legacy["revision"] != int64(6) {
+		t.Errorf("legacy not disabled/bumped: %v", legacy)
+	}
+	credOnly := get("credonly")
+	if _, has := credOnly["credential"]; has || credOnly["endpoint_url"] != "https://x.test/rotate" || credOnly["enabled"] != false || credOnly["revision"] != int64(3) {
+		t.Errorf("credonly: %v", credOnly)
+	}
+	if clean := get("clean"); clean["enabled"] != true || clean["revision"] != int64(7) || clean["credential_ref"] != "clean-token" {
+		t.Errorf("clean doc changed: %v", clean)
+	}
+	// Idempotent.
+	if n, err := s.ScrubLegacyIPRotationSecrets(ctx); err != nil || n != 0 {
+		t.Fatalf("second scrub: n=%d err=%v", n, err)
+	}
+	// A scrubbed config cannot be re-enabled without a clean endpoint.
+	seedServer(t, s, "legacy")
+	if _, err := s.UpsertIPRotationConfig(ctx, IPRotationConfig{ServerID: "legacy", Enabled: true}); !errors.Is(err, ErrIPRotationEndpointRequired) {
+		t.Fatalf("re-enable without endpoint: %v", err)
 	}
 }

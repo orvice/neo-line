@@ -13,7 +13,7 @@
 
 | 概念 | 说明 | MongoDB collection |
 | --- | --- | --- |
-| `IPRotationConfig` | 一台 Server 的轮换配置（含写入型 Secret） | `ip_rotation_configs` |
+| `IPRotationConfig` | 一台 Server 的轮换配置（不含内联秘密，凭据仅为 `credential_ref` 引用名） | `ip_rotation_configs` |
 | `IPRotationCurrentIP` | 该 Server 当前记录的公网 IPv4 及其可信度 | `ip_rotation_states` |
 | `IPRotationOperation` | 一次轮换尝试的脱敏历史，含授权快照 | `ip_rotation_operations` |
 
@@ -26,20 +26,21 @@
 | `server_id` | Server ID，唯一索引 |
 | `enabled` | 是否允许提交轮换 |
 | `provider_kind` | 首版仅 `http_post` |
-| `endpoint_url` | **写入型 Secret**：Provider 端点，可能在 path/query 中带 token；仅 `http`/`https`，不允许 userinfo |
+| `endpoint_url` | Provider 端点（仅位置）：`http`/`https`，**不得携带授权**——userinfo、query、fragment、`;` 路径参数与形似 token 的 path 段都会被拒绝；读取接口不返回 |
 | `endpoint_host` | 由 `endpoint_url` 派生的 `host[:port]`，仅用于展示 |
-| `credential` | **写入型 Secret**：内联凭据 |
-| `credential_ref` | 凭据 **引用名**（指向运行时 Secret 存储，非 Secret）；与 `credential` 互斥 |
+| `credential_ref` | 凭据 **引用名**（指向运行时 Secret 存储，非 Secret）。这是提供授权的 **唯一** 方式；没有内联凭据字段 |
 | `timeout_seconds` | 单次请求超时，默认 **15**，范围 1–60 |
 | `success_status_codes` | 视为受理成功的 HTTP 状态码，默认 `[200]`，仅允许 2xx |
 | `response_ip_field` | Provider 响应中携带新 IPv4 的 JSON 字段名，可空 |
 | `revision` | 每次变更（含仅更新 Secret）加一；操作在授权时记录所用 revision |
 
-Secret 规则（沿用 [ADR-0001](./adr/0001-plaintext-secrets-in-mongodb.md) 的明文存储假设）：
+授权材料规则（[ADR-0006](./adr/0006-ip-rotation-no-authorization-in-mongodb.md)，对本能力修订 ADR-0001 的明文存储假设）：
 
-- `endpoint_url` 与 `credential` 只能通过 `UpsertIPRotationConfigRequest.secrets` 写入；**读取接口只返回** `endpoint_configured`、`endpoint_host`、`credential_configured`、`credential_ref`。
-- 写入时 Secret 留空表示 **保留已存值**；提供 `credential_ref` 会清除内联 `credential`，提供新的 `credential` 会清除 `credential_ref`。
-- Secret 不进入操作历史、审计日志、运行日志、S3 archive 或导入导出文件。
+- MongoDB 中 **不保存任何具授权能力的完整 URL 或内联秘密**。持久化文档只有合规的 `endpoint_url`（纯位置）与 `credential_ref`（引用名）；Secret 在执行时从受保护存储解析。
+- 内联凭据一律拒绝：Protobuf 已移除 `credential` / `credential_configured`；存储层收到非空 `InlineCredential` 返回 `ErrIPRotationInlineSecret`（错误不回显值）。携带 userinfo、query、fragment 或 token 形 path 的端点返回 `ErrEndpointCarriesSecret`。需要把 token 放进 URL 的供应商不受支持。
+- `endpoint_url` 只能通过 `UpsertIPRotationConfigRequest.secrets` 写入；**读取接口只返回** `endpoint_configured`、`endpoint_host`、`credential_ref`。`endpoint_url` 留空表示保留已存值；`credential_ref` 随每次写入整体设置，省略即清除。
+- 端点与凭据不进入操作历史、审计日志、运行日志、S3 archive 或导入导出文件。`IPRotationConfig` 的 `fmt` / `slog` / JSON 视图不含端点；写审计日志时只用 `AuditMetadata()`（`server_id`、`provider_kind`、`enabled`、`revision`、`endpoint_host`、`credential_ref`）。
+- **遗留数据**：启动时 `ScrubLegacyIPRotationSecrets` 删除旧文档中的 `credential` 与不合规 `endpoint_url`，把配置置为停用并递增 `revision`；需重新填写合规端点和 `credential_ref` 后才能再次启用。
 - 配置并发更新以 `revision` 做 compare-and-set，失败返回 `ErrIPRotationConfigConflict`。
 
 ### 当前 IP（`ip_rotation_states`）
@@ -131,9 +132,10 @@ Provider 的 Go 契约在 `internal/iprotation/provider.go`：`Submit` 与 `Quer
 
 ### 凭据保护
 
-- `credential_ref` 是推荐方式：Secret 保存在部署环境，不进 MongoDB。`EnvCredentialResolver` 把引用名映射到环境变量，例如 `tw1-token` → `NEOLINE_IP_ROTATION_CREDENTIAL_TW1_TOKEN`；未设置或为空返回 `ErrCredentialUnavailable`，错误中不含引用名或变量名。
-- 内联 `credential` 仍按 ADR-0001 明文存储，仅在构造 Provider 时读取到内存。
-- 端点 URL 与凭据在内存中使用 `Secret` 类型：`fmt`（`%v %+v %#v %s`）、`log/slog`、JSON、文本序列化一律输出 `[redacted]`；`Binding` 只输出 `server_id` 与端点 host。凭据通过 `Authorization: Bearer <凭据>` 发送，含空白或控制字符的凭据在构造时被拒绝。
+- `credential_ref` 是 **唯一** 的授权来源：Secret 保存在部署环境，不进 MongoDB。`EnvCredentialResolver` 把引用名映射到环境变量，例如 `tw1-token` → `NEOLINE_IP_ROTATION_CREDENTIAL_TW1_TOKEN`；未设置或为空返回 `ErrCredentialUnavailable`，错误中不含引用名或变量名。
+- 不存在内联凭据：`Factory` 不读取文档中的任何秘密；未设置 `credential_ref` 时请求不带 `Authorization` 头；引用无法解析时返回 `ErrCredentialUnavailable` 且不发送请求，不会回退到别的 Server 的凭据。
+- 存储端点必须合规：`Factory` 对已存端点再次执行 `ValidateStoredEndpoint`，含 userinfo / query / fragment / token 形 path 的遗留端点返回 `ErrEndpointCarriesSecret`，不会被使用。
+- 端点 URL 与凭据在内存中使用 `Secret` 类型：`fmt`（`%v %+v %#v %s`）、`log/slog`、JSON、文本序列化一律输出 `[redacted]`；`Binding` 与 `Provider` 只输出 `server_id` 与端点 host（含 `%+v` / `%#v`）。凭据通过 `Authorization: Bearer <凭据>` 发送，含空白或控制字符的凭据在构造时被拒绝。
 - 结果的 `Summary` 全部是固定文案（只可能带 HTTP 状态码），**从不** 拼接供应商响应、URL、`error.Error()`；写入前仍会再经过 `iprotation.RedactSummary`。供应商在响应体中回显端点或凭据也不会进入历史。
 - Provider 使用独立的 `http.Transport`，未接入 OpenTelemetry HTTP 插桩，因此 URL 不会进入追踪 span；日志只记录 `server_id`、`operation_id`、端点 host、结果与状态码。
 

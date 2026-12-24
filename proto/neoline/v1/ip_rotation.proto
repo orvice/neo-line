@@ -84,8 +84,9 @@ enum IPRotationPreflightIssue {
 }
 
 // IPRotationConfig is the redacted view of one Server's rotation settings.
-// Secrets are write-only: reads expose only *_configured flags, the endpoint
-// host and the credential reference name.
+// The endpoint URL is write-only: reads expose only endpoint_configured, the
+// endpoint host and the credential reference name. Inline credentials do not
+// exist: a credential can only be supplied as a credential_ref.
 message IPRotationConfig {
   string server_id = 1;
   bool enabled = 2;
@@ -94,11 +95,12 @@ message IPRotationConfig {
   bool endpoint_configured = 4;
   // Host (and port) of the endpoint, for display only.
   string endpoint_host = 5;
-  // True when an inline credential is stored. Never returned.
-  bool credential_configured = 6;
-  // Name of a credential held outside this document (runtime secret store).
-  // It is a reference, not a secret, and is mutually exclusive with an inline
-  // credential.
+  // Removed: inline credentials are rejected and never stored.
+  reserved 6;
+  reserved "credential_configured";
+  // Name of a credential held outside MongoDB (runtime secret store). It is a
+  // reference, not a secret. This is the only way to give a Server a
+  // credential; the secret itself is resolved at execution time.
   string credential_ref = 7;
   // Per-request timeout. Default 15, valid range 1-60.
   uint32 timeout_seconds = 8;
@@ -115,13 +117,19 @@ message IPRotationConfig {
 }
 
 // IPRotationConfigSecrets carries the write-only part of a config. An empty
-// field keeps the stored value.
+// endpoint_url keeps the stored value.
 message IPRotationConfigSecrets {
-  // Provider endpoint URL (http or https, no embedded userinfo). Required when
-  // the Server has no stored endpoint yet.
+  // Provider endpoint URL (http or https). It must not carry authorization:
+  // userinfo, query, fragment and token-like path segments are rejected, so a
+  // stored endpoint alone cannot trigger the provider. Authorization goes
+  // through config.credential_ref. Required when the Server has no stored
+  // endpoint yet.
   string endpoint_url = 1;
-  // Inline credential. Cannot be combined with config.credential_ref.
-  string credential = 2;
+  // Removed: inline credentials are rejected and never stored. A client that
+  // still sends field 2 has it dropped as an unknown field; use
+  // config.credential_ref instead.
+  reserved 2;
+  reserved "credential";
 }
 
 // IPRotationCurrentIP is the IPv4 currently believed to be public for a Server.
@@ -187,7 +195,7 @@ message GetIPRotationConfigResponse {
 }
 
 message UpsertIPRotationConfigRequest {
-  // config.server_id must match; revision, *_configured and endpoint_host are
+  // config.server_id must match; revision, endpoint_configured and endpoint_host are
   // output-only and ignored.
   IPRotationConfig config = 1;
   IPRotationConfigSecrets secrets = 2;

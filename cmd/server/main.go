@@ -140,6 +140,11 @@ func main() {
 				if err := mongoStore.EnsureIPRotationIndexes(ctx); err != nil {
 					return fmt.Errorf("ensure ip rotation indexes: %w", err)
 				}
+				if n, err := mongoStore.ScrubLegacyIPRotationSecrets(ctx); err != nil {
+					return fmt.Errorf("scrub legacy ip rotation secrets: %w", err)
+				} else if n > 0 {
+					log.Printf("ip rotation: removed legacy inline secrets from %d config(s); they are disabled until re-configured with credential_ref", n)
+				}
 				if err := bootstrapAdmin(ctx, mongoStore); err != nil {
 					return fmt.Errorf("bootstrap admin user: %w", err)
 				}

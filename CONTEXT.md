@@ -77,11 +77,11 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 
 ## IPRotationConfig
 
-**IPRotationConfig** 是一台 Server 的公网 IPv4 轮换配置（Provider 类型、端点、凭据或凭据引用、超时、成功状态码）。每台 Server 一份，以 `server_id` 关联，存于 `ip_rotation_configs`，不写入通用 `Server` 文档。
+**IPRotationConfig** 是一台 Server 的公网 IPv4 轮换配置（Provider 类型、端点、凭据引用、超时、成功状态码）。每台 Server 一份，以 `server_id` 关联，存于 `ip_rotation_configs`，不写入通用 `Server` 文档。
 
 要点：
 
-- 端点 URL 与内联凭据为 **写入型 Secret**：读取只返回 `endpoint_configured`、`endpoint_host`、`credential_configured` 与 `credential_ref`。
+- 不保存授权材料（ADR-0006）：没有内联凭据，授权只能经 `credential_ref` 从运行时 Secret 存储解析；`endpoint_url` 只是不带 userinfo / query / fragment / token 的位置，且读取只返回 `endpoint_configured`、`endpoint_host` 与 `credential_ref`。
 - `revision` 每次变更加一；操作在授权时记录所用 revision。
 - 首版只有手动触发，没有自动触发开关。
 - 执行只接受已存配置绑定（`httppost.Binding`）：调用方不能提供 URL、Host 或 Header；两台 Server 各用各自的绑定与凭据。
@@ -119,3 +119,4 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 - [ADR-0003：独立 Server 分发 Token](./docs/adr/0003-server-certificate-distribution-token.md)
 - [ADR-0004：独立 Certificate Reconciler](./docs/adr/0004-certificate-reconciler.md)
 - [ADR-0005：IP 轮换的单槽位互斥与不明结果](./docs/adr/0005-ip-rotation-single-slot-and-unknown-outcome.md)
+- [ADR-0006：IP 轮换配置不在 MongoDB 中保存授权材料](./docs/adr/0006-ip-rotation-no-authorization-in-mongodb.md)

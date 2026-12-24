@@ -21,7 +21,7 @@ neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控�
 - [证书管理 — 首版范围外](./certificate-management-out-of-scope.md) — 明确不在首版内的能力边界
 - [Server IP 轮换 — 数据模型与契约](./server-ip-rotation.md) — 手动更换公网 IPv4 的状态机、存储约束、Protobuf 契约与脱敏规则
 - [领域术语（CONTEXT.md）](../CONTEXT.md) — ManagedCertificate、CertificateVersion 等 glossary
-- [架构决策记录（ADR）](./adr/) — 明文 Secret、双版本模型、Server token、reconciler、IP 轮换槽位与不明结果
+- [架构决策记录（ADR）](./adr/) — 明文 Secret、双版本模型、Server token、reconciler、IP 轮换槽位与不明结果、IP 轮换不在 MongoDB 保存授权材料
 
 ## 当前应用基础
 

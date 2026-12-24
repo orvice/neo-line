@@ -245,3 +245,26 @@ func (fakeProvider) Submit(context.Context, SubmitRequest) (Result, error) { ret
 func (fakeProvider) Query(context.Context, QueryRequest) (Result, error)   { return Result{}, nil }
 
 var _ Provider = fakeProvider{}
+
+func TestValidateStoredEndpoint(t *testing.T) {
+	for _, ok := range []string{"https://x.test/", "https://x.test:8443/api/ip/rotate", "https://x.test/v1/servers/tw1/rotate-public-ip", "http://127.0.0.1:9100/vn"} {
+		if host, err := ValidateStoredEndpoint(ok); err != nil || host == "" {
+			t.Errorf("%s: host=%q err=%v", ok, host, err)
+		}
+	}
+	for _, bad := range []string{
+		"https://x.test/rotate?token=abc", "https://x.test/rotate?", "https://x.test/rotate#frag",
+		"https://x.test/rotate;sid=abc", "https://x.test/hook/tok_9f8e7d6c5b4a3e2d1c0b",
+		"https://x.test/3f2b1c9e-7a64-4d2b-9c1e-5a8d0b6e4f12", "https://x.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	} {
+		_, err := ValidateStoredEndpoint(bad)
+		if !errors.Is(err, ErrEndpointCarriesSecret) {
+			t.Errorf("%s: err=%v", bad, err)
+		} else if strings.Contains(err.Error(), "abc") || strings.Contains(err.Error(), "tok_") {
+			t.Errorf("error echoes input: %v", err)
+		}
+	}
+	if _, err := ValidateStoredEndpoint("https://u:p@x.test/"); !errors.Is(err, ErrInvalidEndpointURL) {
+		t.Errorf("userinfo: %v", err)
+	}
+}

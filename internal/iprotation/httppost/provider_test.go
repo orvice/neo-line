@@ -59,6 +59,11 @@ func (s *sim) policy() Policy {
 	return Policy{AllowPrivateDestinations: true, RootCAs: pool}
 }
 
+// plainEndpoint is what a stored config holds: a location with no authorization.
+func (s *sim) plainEndpoint() string { return s.URL + "/rotate" }
+
+// endpoint carries a token in path and query. Only BindingConfig-level tests use
+// it, to prove the Provider scrubs such a value even if one ever reached it.
 func (s *sim) endpoint() string { return s.URL + "/" + testTokenPath + "?key=querysecret99" }
 
 func bindingFor(t *testing.T, serverID string, s *sim, mutate func(*BindingConfig)) (Binding, Policy) {

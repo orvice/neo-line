@@ -22,6 +22,14 @@ var (
 	ErrInvalidCredentialRef   = errors.New("credential_ref must be 1-64 characters of [A-Za-z0-9_.-]")
 	ErrCredentialConflict     = errors.New("credential and credential_ref are mutually exclusive")
 	ErrInvalidProviderKind    = errors.New("unsupported provider_kind")
+	// ErrInlineSecretRejected is returned when a config write carries an inline
+	// credential. Inline secrets are never stored; use credential_ref.
+	ErrInlineSecretRejected = errors.New("inline credentials are not accepted: use credential_ref")
+	// ErrEndpointCarriesSecret is returned for an endpoint URL that could carry
+	// authorization (userinfo, query, fragment or a token-like path segment).
+	// Authorization must go through credential_ref so that a stored endpoint
+	// alone cannot trigger the provider.
+	ErrEndpointCarriesSecret = errors.New("endpoint_url must not carry authorization (userinfo, query, fragment or token-like path); use credential_ref")
 )
 
 var (
@@ -93,4 +101,55 @@ func ValidateCredentialRef(ref string) error {
 		return ErrInvalidCredentialRef
 	}
 	return nil
+}
+
+// ValidateStoredEndpoint is ParseEndpointURL plus the rule for what may be
+// persisted: the endpoint must hold no authorization capability. Userinfo,
+// query, fragment, path parameters and token-like path segments are refused,
+// so the stored value is a plain location and a leaked document, export, log or
+// query result cannot be replayed against the provider. It returns the
+// display-safe host[:port].
+//
+// The path check is a heuristic (a segment of 16+ characters mixing letters and
+// digits, or any opaque segment of 32+ characters, is treated as a token); the
+// actual guarantee comes from the operator keeping authorization in the
+// credential_ref, which is documented in docs/server-ip-rotation.md.
+func ValidateStoredEndpoint(raw string) (host string, err error) {
+	host, err = ParseEndpointURL(raw)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", ErrInvalidEndpointURL
+	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(raw, "?#") {
+		return "", ErrEndpointCarriesSecret
+	}
+	path := u.EscapedPath()
+	if strings.Contains(path, ";") {
+		return "", ErrEndpointCarriesSecret
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if looksLikeTokenSegment(seg) {
+			return "", ErrEndpointCarriesSecret
+		}
+	}
+	return host, nil
+}
+
+func looksLikeTokenSegment(seg string) bool {
+	if len(seg) < 16 {
+		return false
+	}
+	var letters, digits bool
+	for _, r := range seg {
+		switch {
+		case r >= '0' && r <= '9':
+			digits = true
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z'):
+			letters = true
+		}
+	}
+	return (letters && digits) || len(seg) >= 32
 }

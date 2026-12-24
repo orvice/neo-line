@@ -116,6 +116,16 @@ func NewProvider(b Binding, policy Policy) (*Provider, error) {
 // Binding returns the Provider's binding (secrets stay redacted).
 func (p *Provider) Binding() Binding { return p.binding }
 
+// String prints only the Server and endpoint host.
+func (p *Provider) String() string { return "httppost.Provider{" + p.binding.String() + "}" }
+
+// Format makes every fmt verb (including %+v and %#v) print String(), so the
+// resolved credential and endpoint inside the binding are never reflected.
+func (p *Provider) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, p.String()) }
+
+// LogValue implements slog.LogValuer.
+func (p *Provider) LogValue() slog.Value { return p.binding.LogValue() }
+
 type submitBody struct {
 	OperationID    string `json:"operation_id"`
 	ServerID       string `json:"server_id"`

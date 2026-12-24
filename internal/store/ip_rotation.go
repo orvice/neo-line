@@ -3,6 +3,10 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,22 +52,32 @@ var (
 	// ErrIPRotationTransition is returned for a status change the lifecycle
 	// does not allow, or when another writer already moved the operation.
 	ErrIPRotationTransition = errors.New("invalid ip rotation operation transition")
+	// ErrIPRotationInlineSecret is returned when a write carries an inline
+	// credential. Only credential_ref may be stored.
+	ErrIPRotationInlineSecret = errors.New("inline credentials are not accepted: use credential_ref")
 	// ErrIPRotationInvalidRequest wraps request fields that fail validation.
 	ErrIPRotationInvalidRequest = errors.New("invalid ip rotation request")
 )
 
-// IPRotationConfig is one Server's rotation settings. EndpointURL and
-// Credential are secrets: they are persisted (see ADR-0001) but never leave the
-// store layer in API responses, audit logs or operation history. An empty
-// EndpointURL or Credential on upsert keeps the stored value.
+// IPRotationConfig is one Server's rotation settings.
+//
+// No authorization capability is ever persisted (ADR-0006): the document holds
+// only a credential reference name (CredentialRef) resolved from the runtime
+// secret store at execution time, and an EndpointURL that has been validated to
+// carry no userinfo, query, fragment or token-like path. EndpointURL is still
+// write-only toward clients: API responses, audit logs and operation history
+// expose only EndpointHost. An empty EndpointURL on upsert keeps the stored one.
 type IPRotationConfig struct {
 	ServerID     string `bson:"server_id" json:"server_id"`
 	Enabled      bool   `bson:"enabled" json:"enabled"`
 	ProviderKind string `bson:"provider_kind" json:"provider_kind"`
 	EndpointURL  string `bson:"endpoint_url,omitempty" json:"-"`
 	// EndpointHost is the display-only host[:port] derived from EndpointURL.
-	EndpointHost       string    `bson:"endpoint_host,omitempty" json:"endpoint_host,omitempty"`
-	Credential         string    `bson:"credential,omitempty" json:"-"`
+	EndpointHost string `bson:"endpoint_host,omitempty" json:"endpoint_host,omitempty"`
+	// InlineCredential is an input-only trap, never persisted (bson:"-") and
+	// never serialised: any non-empty value makes the write fail with
+	// ErrIPRotationInlineSecret, so a caller cannot store a secret by accident.
+	InlineCredential   string    `bson:"-" json:"-"`
 	CredentialRef      string    `bson:"credential_ref,omitempty" json:"credential_ref,omitempty"`
 	TimeoutSeconds     uint32    `bson:"timeout_seconds" json:"timeout_seconds"`
 	SuccessStatusCodes []uint32  `bson:"success_status_codes" json:"success_status_codes"`
@@ -76,8 +90,48 @@ type IPRotationConfig struct {
 // EndpointConfigured reports whether an endpoint URL is stored.
 func (c IPRotationConfig) EndpointConfigured() bool { return c.EndpointURL != "" }
 
-// CredentialConfigured reports whether an inline credential is stored.
-func (c IPRotationConfig) CredentialConfigured() bool { return c.Credential != "" }
+// CredentialConfigured reports whether a credential reference is set.
+func (c IPRotationConfig) CredentialConfigured() bool { return c.CredentialRef != "" }
+
+// AuditMetadata is the only view of a config that may go into audit logs and
+// other free-form records: identifiers, the display host and the credential
+// reference name, never the endpoint URL.
+func (c IPRotationConfig) AuditMetadata() map[string]string {
+	m := map[string]string{
+		"server_id":     c.ServerID,
+		"provider_kind": c.ProviderKind,
+		"enabled":       strconv.FormatBool(c.Enabled),
+		"revision":      strconv.FormatUint(c.Revision, 10),
+	}
+	if c.EndpointHost != "" {
+		m["endpoint_host"] = c.EndpointHost
+	}
+	if c.CredentialRef != "" {
+		m["credential_ref"] = c.CredentialRef
+	}
+	return m
+}
+
+// String prints the audit-safe view only, so a stray %v / %+v / log line never
+// reflects EndpointURL.
+func (c IPRotationConfig) String() string {
+	return fmt.Sprintf("IPRotationConfig{server_id=%s enabled=%t endpoint_host=%s credential_ref=%s revision=%d}",
+		c.ServerID, c.Enabled, c.EndpointHost, c.CredentialRef, c.Revision)
+}
+
+// Format makes every fmt verb (including %+v and %#v) print String().
+func (c IPRotationConfig) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, c.String()) }
+
+// LogValue implements slog.LogValuer with the audit-safe fields.
+func (c IPRotationConfig) LogValue() slog.Value {
+	attrs := make([]slog.Attr, 0, 6)
+	for _, k := range []string{"server_id", "provider_kind", "enabled", "revision", "endpoint_host", "credential_ref"} {
+		if v, ok := c.AuditMetadata()[k]; ok {
+			attrs = append(attrs, slog.String(k, v))
+		}
+	}
+	return slog.GroupValue(attrs...)
+}
 
 // IPRotationCurrentIP is the recorded public IPv4 of a Server.
 type IPRotationCurrentIP struct {
@@ -221,8 +275,8 @@ func (s *MongoStore) EnsureIPRotationIndexes(ctx context.Context) error {
 	return nil
 }
 
-func invalidIPRotation(err error) error {
-	return errors.Join(ErrIPRotationInvalidRequest, err)
+func invalidIPRotation(errs ...error) error {
+	return errors.Join(append([]error{ErrIPRotationInvalidRequest}, errs...)...)
 }
 
 func (s *MongoStore) serverExists(ctx context.Context, serverID string) (bool, error) {
@@ -261,30 +315,37 @@ func normalizeIPRotationConfig(cfg, existing IPRotationConfig) (IPRotationConfig
 	if err := iprotation.ValidateResponseIPField(cfg.ResponseIPField); err != nil {
 		return IPRotationConfig{}, invalidIPRotation(err)
 	}
+	if cfg.InlineCredential != "" {
+		return IPRotationConfig{}, invalidIPRotation(ErrIPRotationInlineSecret, iprotation.ErrInlineSecretRejected)
+	}
 	cfg.CredentialRef = strings.TrimSpace(cfg.CredentialRef)
 	if err := iprotation.ValidateCredentialRef(cfg.CredentialRef); err != nil {
 		return IPRotationConfig{}, invalidIPRotation(err)
 	}
-	if cfg.CredentialRef != "" && cfg.Credential != "" {
-		return IPRotationConfig{}, invalidIPRotation(iprotation.ErrCredentialConflict)
-	}
 
-	// Write-only secrets: empty keeps the stored value, except that choosing a
-	// credential reference drops the inline credential and vice versa.
-	if cfg.EndpointURL == "" {
-		cfg.EndpointURL = existing.EndpointURL
+	// An empty endpoint keeps the stored one. A stored endpoint that no longer
+	// satisfies the storage rule (written before ADR-0006) is never kept: it is
+	// dropped, which is only allowed while the config stays disabled.
+	legacyDropped := false
+	if cfg.EndpointURL == "" && existing.EndpointURL != "" {
+		if _, err := iprotation.ValidateStoredEndpoint(existing.EndpointURL); err == nil {
+			cfg.EndpointURL = existing.EndpointURL
+		} else {
+			legacyDropped = true
+		}
 	}
 	if cfg.EndpointURL == "" {
-		return IPRotationConfig{}, invalidIPRotation(ErrIPRotationEndpointRequired)
+		if !legacyDropped || cfg.Enabled {
+			return IPRotationConfig{}, invalidIPRotation(ErrIPRotationEndpointRequired)
+		}
+		cfg.EndpointHost = ""
+		return cfg, nil
 	}
-	host, err := iprotation.ParseEndpointURL(cfg.EndpointURL)
+	host, err := iprotation.ValidateStoredEndpoint(cfg.EndpointURL)
 	if err != nil {
 		return IPRotationConfig{}, invalidIPRotation(err)
 	}
 	cfg.EndpointHost = host
-	if cfg.Credential == "" && cfg.CredentialRef == "" {
-		cfg.Credential = existing.Credential
-	}
 	return cfg, nil
 }
 
@@ -621,4 +682,59 @@ func (s *MongoStore) CompleteIPRotationOperation(ctx context.Context, c IPRotati
 		return IPRotationOperation{}, ErrIPRotationTransition
 	}
 	return updated, err
+}
+
+// ScrubLegacyIPRotationSecrets removes authorization material that configs
+// written before ADR-0006 may still hold: the inline `credential` field and any
+// endpoint_url that carries userinfo, a query, a fragment or a token-like path.
+// A scrubbed config is disabled and its revision is bumped, so rotation stays
+// off until an administrator re-enters a clean endpoint and a credential_ref,
+// and operations authorized under the old revision cannot execute. Documents
+// that are already clean are left untouched. It returns the number of configs
+// scrubbed and is safe to run on every start.
+func (s *MongoStore) ScrubLegacyIPRotationSecrets(ctx context.Context) (int, error) {
+	cur, err := s.ipRotationConfigs().Find(ctx, bson.M{"$or": bson.A{
+		bson.M{"credential": bson.M{"$exists": true}},
+		bson.M{"endpoint_url": bson.M{"$exists": true}},
+	}})
+	if err != nil {
+		return 0, err
+	}
+	var docs []struct {
+		ServerID    string  `bson:"server_id"`
+		Revision    uint64  `bson:"revision"`
+		EndpointURL string  `bson:"endpoint_url"`
+		Credential  *string `bson:"credential"`
+	}
+	if err := cur.All(ctx, &docs); err != nil {
+		return 0, err
+	}
+	scrubbed := 0
+	for _, d := range docs {
+		unset := bson.M{}
+		if d.Credential != nil {
+			unset["credential"] = ""
+		}
+		if d.EndpointURL != "" {
+			if _, err := iprotation.ValidateStoredEndpoint(d.EndpointURL); err != nil {
+				unset["endpoint_url"] = ""
+				unset["endpoint_host"] = ""
+			}
+		}
+		if len(unset) == 0 {
+			continue
+		}
+		res, err := s.ipRotationConfigs().UpdateOne(ctx,
+			bson.M{"server_id": d.ServerID, "revision": d.Revision},
+			bson.M{
+				"$unset": unset,
+				"$set":   bson.M{"enabled": false, "updated_at": time.Now().UTC()},
+				"$inc":   bson.M{"revision": 1},
+			})
+		if err != nil {
+			return scrubbed, err
+		}
+		scrubbed += int(res.ModifiedCount)
+	}
+	return scrubbed, nil
 }

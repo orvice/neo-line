@@ -382,8 +382,9 @@ func (IPRotationPreflightIssue) EnumDescriptor() ([]byte, []int) {
 }
 
 // IPRotationConfig is the redacted view of one Server's rotation settings.
-// Secrets are write-only: reads expose only *_configured flags, the endpoint
-// host and the credential reference name.
+// The endpoint URL is write-only: reads expose only endpoint_configured, the
+// endpoint host and the credential reference name. Inline credentials do not
+// exist: a credential can only be supplied as a credential_ref.
 type IPRotationConfig struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	ServerId     string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
@@ -393,11 +394,9 @@ type IPRotationConfig struct {
 	EndpointConfigured bool `protobuf:"varint,4,opt,name=endpoint_configured,json=endpointConfigured,proto3" json:"endpoint_configured,omitempty"`
 	// Host (and port) of the endpoint, for display only.
 	EndpointHost string `protobuf:"bytes,5,opt,name=endpoint_host,json=endpointHost,proto3" json:"endpoint_host,omitempty"`
-	// True when an inline credential is stored. Never returned.
-	CredentialConfigured bool `protobuf:"varint,6,opt,name=credential_configured,json=credentialConfigured,proto3" json:"credential_configured,omitempty"`
-	// Name of a credential held outside this document (runtime secret store).
-	// It is a reference, not a secret, and is mutually exclusive with an inline
-	// credential.
+	// Name of a credential held outside MongoDB (runtime secret store). It is a
+	// reference, not a secret. This is the only way to give a Server a
+	// credential; the secret itself is resolved at execution time.
 	CredentialRef string `protobuf:"bytes,7,opt,name=credential_ref,json=credentialRef,proto3" json:"credential_ref,omitempty"`
 	// Per-request timeout. Default 15, valid range 1-60.
 	TimeoutSeconds uint32 `protobuf:"varint,8,opt,name=timeout_seconds,json=timeoutSeconds,proto3" json:"timeout_seconds,omitempty"`
@@ -480,13 +479,6 @@ func (x *IPRotationConfig) GetEndpointHost() string {
 	return ""
 }
 
-func (x *IPRotationConfig) GetCredentialConfigured() bool {
-	if x != nil {
-		return x.CredentialConfigured
-	}
-	return false
-}
-
 func (x *IPRotationConfig) GetCredentialRef() string {
 	if x != nil {
 		return x.CredentialRef
@@ -537,14 +529,15 @@ func (x *IPRotationConfig) GetUpdatedAt() *timestamppb.Timestamp {
 }
 
 // IPRotationConfigSecrets carries the write-only part of a config. An empty
-// field keeps the stored value.
+// endpoint_url keeps the stored value.
 type IPRotationConfigSecrets struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Provider endpoint URL (http or https, no embedded userinfo). Required when
-	// the Server has no stored endpoint yet.
-	EndpointUrl string `protobuf:"bytes,1,opt,name=endpoint_url,json=endpointUrl,proto3" json:"endpoint_url,omitempty"`
-	// Inline credential. Cannot be combined with config.credential_ref.
-	Credential    string `protobuf:"bytes,2,opt,name=credential,proto3" json:"credential,omitempty"`
+	// Provider endpoint URL (http or https). It must not carry authorization:
+	// userinfo, query, fragment and token-like path segments are rejected, so a
+	// stored endpoint alone cannot trigger the provider. Authorization goes
+	// through config.credential_ref. Required when the Server has no stored
+	// endpoint yet.
+	EndpointUrl   string `protobuf:"bytes,1,opt,name=endpoint_url,json=endpointUrl,proto3" json:"endpoint_url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -582,13 +575,6 @@ func (*IPRotationConfigSecrets) Descriptor() ([]byte, []int) {
 func (x *IPRotationConfigSecrets) GetEndpointUrl() string {
 	if x != nil {
 		return x.EndpointUrl
-	}
-	return ""
-}
-
-func (x *IPRotationConfigSecrets) GetCredential() string {
-	if x != nil {
-		return x.Credential
 	}
 	return ""
 }
@@ -1032,7 +1018,7 @@ func (x *GetIPRotationConfigResponse) GetCurrentIp() *IPRotationCurrentIP {
 
 type UpsertIPRotationConfigRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// config.server_id must match; revision, *_configured and endpoint_host are
+	// config.server_id must match; revision, endpoint_configured and endpoint_host are
 	// output-only and ignored.
 	Config        *IPRotationConfig        `protobuf:"bytes,1,opt,name=config,proto3" json:"config,omitempty"`
 	Secrets       *IPRotationConfigSecrets `protobuf:"bytes,2,opt,name=secrets,proto3" json:"secrets,omitempty"`
@@ -1777,14 +1763,13 @@ var File_neoline_v1_ip_rotation_proto protoreflect.FileDescriptor
 const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\n" +
 	"\x1cneoline/v1/ip_rotation.proto\x12\n" +
-	"neoline.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xdd\x04\n" +
+	"neoline.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc5\x04\n" +
 	"\x10IPRotationConfig\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x18\n" +
 	"\aenabled\x18\x02 \x01(\bR\aenabled\x12G\n" +
 	"\rprovider_kind\x18\x03 \x01(\x0e2\".neoline.v1.IPRotationProviderKindR\fproviderKind\x12/\n" +
 	"\x13endpoint_configured\x18\x04 \x01(\bR\x12endpointConfigured\x12#\n" +
-	"\rendpoint_host\x18\x05 \x01(\tR\fendpointHost\x123\n" +
-	"\x15credential_configured\x18\x06 \x01(\bR\x14credentialConfigured\x12%\n" +
+	"\rendpoint_host\x18\x05 \x01(\tR\fendpointHost\x12%\n" +
 	"\x0ecredential_ref\x18\a \x01(\tR\rcredentialRef\x12'\n" +
 	"\x0ftimeout_seconds\x18\b \x01(\rR\x0etimeoutSeconds\x120\n" +
 	"\x14success_status_codes\x18\t \x03(\rR\x12successStatusCodes\x12*\n" +
@@ -1794,11 +1779,9 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\\\n" +
+	"updated_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAtJ\x04\b\x06\x10\aR\x15credential_configured\"N\n" +
 	"\x17IPRotationConfigSecrets\x12!\n" +
-	"\fendpoint_url\x18\x01 \x01(\tR\vendpointUrl\x12\x1e\n" +
-	"\n" +
-	"credential\x18\x02 \x01(\tR\n" +
+	"\fendpoint_url\x18\x01 \x01(\tR\vendpointUrlJ\x04\b\x02\x10\x03R\n" +
 	"credential\"\xea\x01\n" +
 	"\x13IPRotationCurrentIP\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x18\n" +

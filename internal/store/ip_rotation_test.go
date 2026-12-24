@@ -1,8 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +33,7 @@ func validNewOp() IPRotationOperation {
 }
 
 func TestNormalizeIPRotationConfig(t *testing.T) {
-	base := IPRotationConfig{ServerID: "s1", EndpointURL: "https://sim.example.test:9000/rotate?token=abc", Credential: "topsecret-1"}
+	base := IPRotationConfig{ServerID: "s1", EndpointURL: "https://sim.example.test:9000/rotate", CredentialRef: "tw1-token"}
 
 	got, err := normalizeIPRotationConfig(base, IPRotationConfig{})
 	if err != nil {
@@ -43,31 +46,98 @@ func TestNormalizeIPRotationConfig(t *testing.T) {
 		t.Errorf("EndpointHost=%q", got.EndpointHost)
 	}
 
-	t.Run("empty secrets keep stored values", func(t *testing.T) {
-		got, err := normalizeIPRotationConfig(IPRotationConfig{ServerID: "s1"}, base)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got.EndpointURL != base.EndpointURL || got.Credential != base.Credential {
-			t.Errorf("secrets not retained: %+v", got)
-		}
-	})
-	t.Run("credential_ref replaces inline credential", func(t *testing.T) {
+	t.Run("empty endpoint keeps the stored one", func(t *testing.T) {
 		got, err := normalizeIPRotationConfig(IPRotationConfig{ServerID: "s1", CredentialRef: "tw1-token"}, base)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Credential != "" || got.CredentialRef != "tw1-token" {
-			t.Errorf("ref/credential: %+v", got)
+		if got.EndpointURL != base.EndpointURL || got.EndpointHost != "sim.example.test:9000" {
+			t.Errorf("endpoint not retained: %+v", got)
 		}
 	})
-	t.Run("new inline credential replaces ref", func(t *testing.T) {
-		got, err := normalizeIPRotationConfig(IPRotationConfig{ServerID: "s1", Credential: "newsecret"}, IPRotationConfig{EndpointURL: base.EndpointURL, CredentialRef: "old"})
+	t.Run("credential_ref is stored as a name only", func(t *testing.T) {
+		got, err := normalizeIPRotationConfig(IPRotationConfig{ServerID: "s1", CredentialRef: "vn1-token"}, base)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Credential != "newsecret" || got.CredentialRef != "" {
-			t.Errorf("ref/credential: %+v", got)
+		if got.CredentialRef != "vn1-token" || got.InlineCredential != "" {
+			t.Errorf("ref: %+v", got)
+		}
+	})
+	t.Run("an update without credential_ref clears it", func(t *testing.T) {
+		got, err := normalizeIPRotationConfig(IPRotationConfig{ServerID: "s1"}, base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.CredentialRef != "" {
+			t.Errorf("credential_ref must be set explicitly on every write, got %q", got.CredentialRef)
+		}
+	})
+	t.Run("inline credentials are rejected", func(t *testing.T) {
+		for name, existing := range map[string]IPRotationConfig{"new config": {}, "existing config": base} {
+			c := base
+			c.CredentialRef = ""
+			c.InlineCredential = "inline-secret-value"
+			_, err := normalizeIPRotationConfig(c, existing)
+			if !errors.Is(err, ErrIPRotationInlineSecret) || !errors.Is(err, ErrIPRotationInvalidRequest) || !errors.Is(err, iprotation.ErrInlineSecretRejected) {
+				t.Errorf("%s: err=%v", name, err)
+			}
+			if err != nil && strings.Contains(err.Error(), "inline-secret-value") {
+				t.Errorf("%s: error echoes the secret: %v", name, err)
+			}
+		}
+		// Rejected even when a credential_ref is supplied alongside.
+		c := base
+		c.InlineCredential = "inline-secret-value"
+		if _, err := normalizeIPRotationConfig(c, IPRotationConfig{}); !errors.Is(err, ErrIPRotationInlineSecret) {
+			t.Errorf("inline + ref: err=%v", err)
+		}
+	})
+	t.Run("endpoints that carry authorization are rejected without echo", func(t *testing.T) {
+		for name, raw := range map[string]string{
+			"userinfo":    "https://user:pw-SECRET@x.test/rotate",
+			"query token": "https://x.test/rotate?token=SECRETQUERY",
+			"empty query": "https://x.test/rotate?",
+			"fragment":    "https://x.test/rotate#SECRETFRAG",
+			"token path":  "https://x.test/hook/tok_9f8e7d6c5b4a3e2d1c0b",
+			"uuid path":   "https://x.test/hooks/3f2b1c9e-7a64-4d2b-9c1e-5a8d0b6e4f12/run",
+			"opaque path": "https://x.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			"matrix":      "https://x.test/rotate;jsessionid=SECRETPARAM",
+		} {
+			_, err := normalizeIPRotationConfig(IPRotationConfig{ServerID: "s1", EndpointURL: raw}, IPRotationConfig{})
+			if !errors.Is(err, ErrIPRotationInvalidRequest) {
+				t.Errorf("%s: err=%v", name, err)
+				continue
+			}
+			for _, leak := range []string{"SECRET", "tok_9f8e", "3f2b1c9e", "aaaaaaaa"} {
+				if strings.Contains(err.Error(), leak) {
+					t.Errorf("%s: error echoes %q: %v", name, leak, err)
+				}
+			}
+		}
+	})
+	t.Run("plain endpoints are accepted", func(t *testing.T) {
+		for _, raw := range []string{"https://x.test/", "https://x.test/v1/servers/tw1/rotate-public-ip", "http://127.0.0.1:9100/vn", "https://x.test:8443/api/ip/rotate"} {
+			if _, err := normalizeIPRotationConfig(IPRotationConfig{ServerID: "s1", EndpointURL: raw}, IPRotationConfig{}); err != nil {
+				t.Errorf("%s: %v", raw, err)
+			}
+		}
+	})
+	t.Run("legacy endpoint with a token is dropped, never kept", func(t *testing.T) {
+		legacy := IPRotationConfig{ServerID: "s1", EndpointURL: "https://x.test/rotate?token=LEGACY"}
+		got, err := normalizeIPRotationConfig(IPRotationConfig{ServerID: "s1"}, legacy)
+		if err != nil {
+			t.Fatalf("disabling a legacy config must work: %v", err)
+		}
+		if got.EndpointURL != "" || got.EndpointHost != "" {
+			t.Errorf("legacy endpoint retained: %+v", got)
+		}
+		if _, err := normalizeIPRotationConfig(IPRotationConfig{ServerID: "s1", Enabled: true}, legacy); !errors.Is(err, ErrIPRotationEndpointRequired) {
+			t.Errorf("enabling with only a legacy endpoint: err=%v", err)
+		}
+		fixed, err := normalizeIPRotationConfig(IPRotationConfig{ServerID: "s1", Enabled: true, EndpointURL: "https://x.test/rotate"}, legacy)
+		if err != nil || fixed.EndpointURL != "https://x.test/rotate" {
+			t.Errorf("replacing a legacy endpoint: %+v %v", fixed, err)
 		}
 	})
 	t.Run("rejections", func(t *testing.T) {
@@ -75,9 +145,8 @@ func TestNormalizeIPRotationConfig(t *testing.T) {
 			"no server":      {EndpointURL: base.EndpointURL},
 			"no endpoint":    {ServerID: "s1"},
 			"bad endpoint":   {ServerID: "s1", EndpointURL: "ftp://x.test"},
-			"userinfo":       {ServerID: "s1", EndpointURL: "https://u:p@x.test/"},
-			"both secrets":   {ServerID: "s1", EndpointURL: base.EndpointURL, Credential: "a", CredentialRef: "b"},
 			"bad ref":        {ServerID: "s1", EndpointURL: base.EndpointURL, CredentialRef: "a b"},
+			"url as ref":     {ServerID: "s1", EndpointURL: base.EndpointURL, CredentialRef: "https://x.test/?k=v"},
 			"bad kind":       {ServerID: "s1", EndpointURL: base.EndpointURL, ProviderKind: "ssh"},
 			"timeout":        {ServerID: "s1", EndpointURL: base.EndpointURL, TimeoutSeconds: 61},
 			"status codes":   {ServerID: "s1", EndpointURL: base.EndpointURL, SuccessStatusCodes: []uint32{500}},
@@ -90,14 +159,95 @@ func TestNormalizeIPRotationConfig(t *testing.T) {
 	})
 }
 
-func TestIPRotationConfigJSONHidesSecrets(t *testing.T) {
-	b, err := json.Marshal(IPRotationConfig{ServerID: "s1", EndpointURL: "https://x.test/?token=SECRETURL", Credential: "SECRETCRED", EndpointHost: "x.test"})
+// secretConfig is a fully populated config whose every secret-looking value is
+// a recognisable marker, used by the leak tests below.
+func secretConfig() IPRotationConfig {
+	return IPRotationConfig{
+		ServerID: "tw1", Enabled: true, ProviderKind: "http_post",
+		EndpointURL: "https://provider.example.test/rotate", EndpointHost: "provider.example.test",
+		CredentialRef: "tw1-token", InlineCredential: "INLINE-SECRET-MARKER", Revision: 3,
+	}
+}
+
+func TestIPRotationConfigIsRedactedEverywhereItIsRendered(t *testing.T) {
+	cfg := secretConfig()
+	cfg.EndpointURL = "https://x.test/?token=SECRETURL" // as if a legacy value slipped in
+
+	check := func(where, out string) {
+		t.Helper()
+		for _, leak := range []string{"SECRETURL", "INLINE-SECRET-MARKER", "token=", "https://x.test"} {
+			if strings.Contains(out, leak) {
+				t.Errorf("%s leaks %q: %s", where, leak, out)
+			}
+		}
+	}
+	// JSON (API responses, exports, normal queries).
+	b, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, leak := range []string{"SECRETURL", "SECRETCRED", "token="} {
-		if strings.Contains(string(b), leak) {
-			t.Errorf("json leaks %q: %s", leak, b)
+	check("json", string(b))
+	if strings.Contains(string(b), "endpoint_url") || strings.Contains(string(b), "credential\"") {
+		t.Errorf("json exposes secret field names: %s", b)
+	}
+	// fmt verbs.
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+		check(verb, fmt.Sprintf(verb, cfg))
+		check(verb+" pointer", fmt.Sprintf(verb, &cfg))
+	}
+	// slog (text and JSON handlers).
+	var buf bytes.Buffer
+	for _, h := range []slog.Handler{slog.NewTextHandler(&buf, nil), slog.NewJSONHandler(&buf, nil)} {
+		slog.New(h).Info("config", "cfg", cfg)
+	}
+	check("slog", buf.String())
+	if !strings.Contains(buf.String(), "provider.example.test") || !strings.Contains(buf.String(), "tw1-token") {
+		t.Errorf("slog should keep the safe fields: %s", buf.String())
+	}
+	// Audit metadata.
+	meta := cfg.AuditMetadata()
+	for k, v := range meta {
+		check("audit "+k, k+"="+v)
+	}
+	if meta["credential_ref"] != "tw1-token" || meta["endpoint_host"] != "provider.example.test" {
+		t.Errorf("audit metadata: %v", meta)
+	}
+}
+
+func TestIPRotationConfigBSONHoldsNoInlineSecret(t *testing.T) {
+	raw, err := bson.Marshal(secretConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc bson.M
+	if err := bson.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"credential", "inline_credential", "InlineCredential", "token", "api_token", "password"} {
+		if _, has := doc[k]; has {
+			t.Errorf("persisted document has secret field %q", k)
+		}
+	}
+	if strings.Contains(string(raw), "INLINE-SECRET-MARKER") {
+		t.Error("inline credential reached the persisted document")
+	}
+	if doc["credential_ref"] != "tw1-token" || doc["endpoint_url"] != "https://provider.example.test/rotate" {
+		t.Errorf("expected reference and plain endpoint only: %v", doc)
+	}
+}
+
+func TestIPRotationOperationRecordsCarryNoEndpointOrCredential(t *testing.T) {
+	op, err := prepareIPRotationOperation(validNewOp(), time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := bson.Marshal(op)
+	js, _ := json.Marshal(op)
+	for _, out := range []string{string(raw), string(js), fmt.Sprintf("%+v", op)} {
+		for _, bad := range []string{"endpoint_url", "credential", "https://", "token="} {
+			if strings.Contains(out, bad) {
+				t.Errorf("operation record contains %q", bad)
+			}
 		}
 	}
 }

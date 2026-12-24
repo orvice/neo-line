@@ -67,11 +67,10 @@ func TestEnumMappingsAreExhaustive(t *testing.T) {
 func TestReadMessagesCarryNoSecretFields(t *testing.T) {
 	forbidden := []string{"endpoint_url", "credential", "secret", "password", "token", "header", "body", "request_hash", "raw", "response_body"}
 	allowedExact := map[string]bool{
-		"credential_configured": true, // boolean flag
-		"credential_ref":        true, // reference name, not a secret
-		"idempotency_key":       true, // client-chosen identifier
-		"page_token":            true, // pagination cursor
-		"next_page_token":       true,
+		"credential_ref":  true, // reference name, not a secret
+		"idempotency_key": true, // client-chosen identifier
+		"page_token":      true, // pagination cursor
+		"next_page_token": true,
 	}
 	for _, m := range []proto.Message{
 		&neolinev1.IPRotationConfig{},
@@ -99,12 +98,26 @@ func TestReadMessagesCarryNoSecretFields(t *testing.T) {
 		}
 	}
 
-	// And the write-only carrier exists and is only used by the upsert request.
+	// The write-only carrier exists and is only used by the upsert request. It
+	// has an endpoint URL but, since ADR-0006, no way to submit an inline
+	// credential: the only credential input is config.credential_ref.
 	secrets := (&neolinev1.IPRotationConfigSecrets{}).ProtoReflect().Descriptor()
-	for _, want := range []string{"endpoint_url", "credential"} {
-		if secrets.Fields().ByName(protoreflect.Name(want)) == nil {
-			t.Errorf("IPRotationConfigSecrets.%s missing", want)
+	if secrets.Fields().ByName(protoreflect.Name("endpoint_url")) == nil {
+		t.Error("IPRotationConfigSecrets.endpoint_url missing")
+	}
+	for i := 0; i < secrets.Fields().Len(); i++ {
+		if n := string(secrets.Fields().Get(i).Name()); n != "endpoint_url" {
+			t.Errorf("IPRotationConfigSecrets.%s: inline secrets must not be accepted by the API", n)
 		}
+	}
+	cfgFields := (&neolinev1.IPRotationConfig{}).ProtoReflect().Descriptor().Fields()
+	for _, gone := range []string{"credential", "credential_configured"} {
+		if cfgFields.ByName(protoreflect.Name(gone)) != nil {
+			t.Errorf("IPRotationConfig.%s must not exist", gone)
+		}
+	}
+	if cfgFields.ByName("credential_ref") == nil {
+		t.Error("IPRotationConfig.credential_ref missing")
 	}
 	msgs := neolinev1.File_neoline_v1_ip_rotation_proto.Messages()
 	for i := 0; i < msgs.Len(); i++ {

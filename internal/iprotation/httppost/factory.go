@@ -18,6 +18,10 @@ var (
 	ErrConfigIncomplete = errors.New("ip rotation config has no endpoint")
 	// ErrUnsupportedProviderKind: the config names another provider kind.
 	ErrUnsupportedProviderKind = errors.New("config does not use the http_post provider")
+	// ErrEndpointCarriesSecret: the stored endpoint holds authorization
+	// (userinfo, query, fragment, token-like path), e.g. a config written
+	// before ADR-0006. It is refused rather than used.
+	ErrEndpointCarriesSecret = iprotation.ErrEndpointCarriesSecret
 	// ErrConfigRevisionChanged: the config changed after the operation was
 	// authorized; the authorization snapshot no longer matches.
 	ErrConfigRevisionChanged = errors.New("ip rotation config changed after authorization")
@@ -67,7 +71,13 @@ func (f *Factory) ProviderFor(ctx context.Context, serverID string, wantRevision
 	if wantRevision != 0 && cfg.Revision != wantRevision {
 		return nil, ErrConfigRevisionChanged
 	}
-	credential := NewSecret(cfg.Credential)
+	// Only the stored location is used; it must not carry authorization.
+	if _, err := iprotation.ValidateStoredEndpoint(cfg.EndpointURL); err != nil {
+		return nil, err // fixed messages only; never the URL
+	}
+	// The only credential source is the protected reference; nothing inline is
+	// ever read from the document.
+	var credential Secret
 	if cfg.CredentialRef != "" {
 		if f.Credentials == nil {
 			return nil, ErrCredentialUnavailable
