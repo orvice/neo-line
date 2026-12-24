@@ -26,6 +26,9 @@ func TestEnumMappingsAreExhaustive(t *testing.T) {
 	check("trigger", neolinev1.IPRotationTrigger(0).Descriptor(), len(triggerToProto))
 	check("provider kind", neolinev1.IPRotationProviderKind(0).Descriptor(), len(providerKindToProto))
 	check("error code", neolinev1.IPRotationErrorCode(0).Descriptor(), len(errorCodeToProto))
+	check("verification kind", neolinev1.IPRotationVerificationKind(0).Descriptor(), len(verificationKindToProto))
+	check("verification state", neolinev1.IPRotationVerificationState(0).Descriptor(), len(verificationStateToProto))
+	check("execution state", neolinev1.IPRotationExecutionState(0).Descriptor(), len(executionStateToProto))
 
 	for s, p := range statusToProto {
 		if StatusFromProto(p) != s || !s.Valid() {
@@ -50,6 +53,21 @@ func TestEnumMappingsAreExhaustive(t *testing.T) {
 	for s, p := range errorCodeToProto {
 		if ErrorCodeFromProto(p) != s || !s.Valid() {
 			t.Errorf("error code %s does not round-trip", s)
+		}
+	}
+	for s, p := range verificationKindToProto {
+		if VerificationKindFromProto(p) != s || !s.Valid() {
+			t.Errorf("verification kind %s does not round-trip", s)
+		}
+	}
+	for s, p := range verificationStateToProto {
+		if VerificationStateFromProto(p) != s || !s.Valid() {
+			t.Errorf("verification state %s does not round-trip", s)
+		}
+	}
+	for s, p := range executionStateToProto {
+		if ExecutionStateFromProto(p) != s || !s.Valid() {
+			t.Errorf("execution state %s does not round-trip", s)
 		}
 	}
 	if StatusFromProto(0) != "" || Status("bogus").Proto() != 0 {
@@ -100,17 +118,32 @@ func TestReadMessagesCarryNoSecretFields(t *testing.T) {
 
 	// The write-only carrier exists and is only used by the upsert request. It
 	// has an endpoint URL but, since ADR-0006, no way to submit an inline
-	// credential: the only credential input is config.credential_ref.
+	// credential: the only credential input is config.credential_ref. The
+	// verification URL is write-only for the same reason.
 	secrets := (&neolinev1.IPRotationConfigSecrets{}).ProtoReflect().Descriptor()
 	if secrets.Fields().ByName(protoreflect.Name("endpoint_url")) == nil {
 		t.Error("IPRotationConfigSecrets.endpoint_url missing")
 	}
+	allowedSecretFields := map[string]bool{
+		"endpoint_url":           true,
+		"verify_https_url":       true,
+		"clear_verify_https_url": true,
+	}
 	for i := 0; i < secrets.Fields().Len(); i++ {
-		if n := string(secrets.Fields().Get(i).Name()); n != "endpoint_url" {
+		if n := string(secrets.Fields().Get(i).Name()); !allowedSecretFields[n] {
 			t.Errorf("IPRotationConfigSecrets.%s: inline secrets must not be accepted by the API", n)
 		}
 	}
+	// The verification URL must never be readable, only its host.
 	cfgFields := (&neolinev1.IPRotationConfig{}).ProtoReflect().Descriptor().Fields()
+	if cfgFields.ByName("verify_https_url") != nil {
+		t.Error("IPRotationConfig.verify_https_url must not be readable")
+	}
+	for _, want := range []string{"verify_https_configured", "verify_https_host", "ddns_hostname"} {
+		if cfgFields.ByName(protoreflect.Name(want)) == nil {
+			t.Errorf("IPRotationConfig.%s missing", want)
+		}
+	}
 	for _, gone := range []string{"credential", "credential_configured"} {
 		if cfgFields.ByName(protoreflect.Name(gone)) != nil {
 			t.Errorf("IPRotationConfig.%s must not exist", gone)
@@ -143,6 +176,7 @@ func TestServiceSurface(t *testing.T) {
 	for _, want := range []string{
 		"GetIPRotationConfig", "UpsertIPRotationConfig", "DeleteIPRotationConfig", "SetIPRotationCurrentIP",
 		"PreflightIPRotation", "SubmitIPRotation", "GetIPRotationOperation", "ListIPRotationOperations",
+		"ResolveIPRotationOperation",
 	} {
 		if !got[want] {
 			t.Errorf("rpc %s missing", want)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/orvice/neo-line/internal/iprotation/executor"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/sshjob"
 	"github.com/orvice/neo-line/internal/store"
@@ -31,8 +32,8 @@ const (
 // /api/mcp. Requests authenticate with a token presented via the Authorization
 // bearer header or the X-MCP-Token header. Valid tokens are those stored in the
 // mcp_tokens collection, plus the optional static MCP_AUTH_TOKEN env value.
-func Register(r *gin.Engine, st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager) {
-	server := NewServer(st, ssh, jobs)
+func Register(r *gin.Engine, st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipRotation *executor.Service) {
+	server := NewServer(st, ssh, jobs, ipRotation)
 	// None of the tools use sampling, roots, elicitation or server-initiated
 	// notifications, so run stateless with plain JSON responses. This avoids a
 	// silent standalone SSE stream (GET) that proxies idle-time out, and avoids

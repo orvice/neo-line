@@ -11,7 +11,8 @@ type Status string
 const (
 	// StatusAccepted: validated and recorded, provider has not answered finally.
 	StatusAccepted Status = "accepted"
-	// StatusChanged: the provider confirmed a different public IPv4.
+	// StatusChanged: success. The provider confirmed a different public IPv4
+	// and every configured verification passed.
 	StatusChanged Status = "changed"
 	// StatusUnchanged: the provider confirmed the address did not change.
 	StatusUnchanged Status = "unchanged"
@@ -19,6 +20,11 @@ const (
 	StatusOutcomeUnknown Status = "outcome_unknown"
 	// StatusRecoveryFailed: resolving an unknown outcome failed.
 	StatusRecoveryFailed Status = "recovery_failed"
+	// StatusFailed: a definite failure; the address is known and unchanged.
+	StatusFailed Status = "failed"
+	// StatusServiceUnrecovered: the address changed but a required
+	// verification did not pass before the deadline.
+	StatusServiceUnrecovered Status = "service_unrecovered"
 )
 
 // InFlightStatuses are the states that hold a Server's single rotation slot.
@@ -43,15 +49,20 @@ func (s Status) IsTerminal() bool {
 // Valid reports whether s is a known status.
 func (s Status) Valid() bool {
 	switch s {
-	case StatusAccepted, StatusChanged, StatusUnchanged, StatusOutcomeUnknown, StatusRecoveryFailed:
+	case StatusAccepted, StatusChanged, StatusUnchanged, StatusOutcomeUnknown, StatusRecoveryFailed,
+		StatusFailed, StatusServiceUnrecovered:
 		return true
 	}
 	return false
 }
 
 var transitions = map[Status][]Status{
-	StatusAccepted:       {StatusChanged, StatusUnchanged, StatusOutcomeUnknown},
-	StatusOutcomeUnknown: {StatusChanged, StatusUnchanged, StatusRecoveryFailed},
+	StatusAccepted: {
+		StatusChanged, StatusUnchanged, StatusFailed, StatusServiceUnrecovered, StatusOutcomeUnknown,
+	},
+	StatusOutcomeUnknown: {
+		StatusChanged, StatusUnchanged, StatusFailed, StatusServiceUnrecovered, StatusRecoveryFailed,
+	},
 }
 
 // CanTransition reports whether an operation may move from one status to
@@ -100,6 +111,27 @@ const (
 	ErrCodeIPNotChanged            ErrorCode = "ip_not_changed"
 	ErrCodeResultUnverifiable      ErrorCode = "result_unverifiable"
 	ErrCodeRecoveryExhausted       ErrorCode = "recovery_exhausted"
+	// ErrCodeExecutionNotDispatched: the process died after recording the
+	// intent but before the POST, so nothing was sent.
+	ErrCodeExecutionNotDispatched ErrorCode = "execution_not_dispatched"
+	// ErrCodeDDNSNotConverged: the address changed but DDNS did not converge.
+	ErrCodeDDNSNotConverged ErrorCode = "ddns_not_converged"
+	// ErrCodeServiceUnhealthy: the address changed but the business HTTPS check
+	// failed.
+	ErrCodeServiceUnhealthy ErrorCode = "service_unhealthy"
+	// ErrCodeConfigChanged: the config revision changed after confirmation.
+	ErrCodeConfigChanged ErrorCode = "config_changed"
+	// ErrCodeConfirmationExpired: the confirmation expired before submission.
+	ErrCodeConfirmationExpired ErrorCode = "confirmation_expired"
+	// ErrCodeConfirmationMismatch: the confirmation does not match the Server,
+	// address or revision.
+	ErrCodeConfirmationMismatch ErrorCode = "confirmation_mismatch"
+	// ErrCodeCurrentIPChanged: the recorded current IPv4 changed after
+	// confirmation.
+	ErrCodeCurrentIPChanged ErrorCode = "current_ip_changed"
+	// ErrCodeCredentialUnavailable: the credential reference could not be
+	// resolved, so the request was never sent.
+	ErrCodeCredentialUnavailable ErrorCode = "credential_unavailable"
 )
 
 // Valid reports whether c is a known code. The empty code is valid and means
@@ -107,7 +139,10 @@ const (
 func (c ErrorCode) Valid() bool {
 	switch c {
 	case "", ErrCodeProviderRejected, ErrCodeProviderTimeout, ErrCodeProviderUnreachable,
-		ErrCodeInvalidProviderResponse, ErrCodeIPNotChanged, ErrCodeResultUnverifiable, ErrCodeRecoveryExhausted:
+		ErrCodeInvalidProviderResponse, ErrCodeIPNotChanged, ErrCodeResultUnverifiable,
+		ErrCodeRecoveryExhausted, ErrCodeExecutionNotDispatched, ErrCodeDDNSNotConverged,
+		ErrCodeServiceUnhealthy, ErrCodeConfigChanged, ErrCodeConfirmationExpired,
+		ErrCodeConfirmationMismatch, ErrCodeCurrentIPChanged, ErrCodeCredentialUnavailable:
 		return true
 	}
 	return false

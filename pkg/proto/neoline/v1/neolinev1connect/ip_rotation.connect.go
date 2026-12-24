@@ -57,6 +57,9 @@ const (
 	// IPRotationServiceListIPRotationOperationsProcedure is the fully-qualified name of the
 	// IPRotationService's ListIPRotationOperations RPC.
 	IPRotationServiceListIPRotationOperationsProcedure = "/neoline.v1.IPRotationService/ListIPRotationOperations"
+	// IPRotationServiceResolveIPRotationOperationProcedure is the fully-qualified name of the
+	// IPRotationService's ResolveIPRotationOperation RPC.
+	IPRotationServiceResolveIPRotationOperationProcedure = "/neoline.v1.IPRotationService/ResolveIPRotationOperation"
 )
 
 // IPRotationServiceClient is a client for the neoline.v1.IPRotationService service.
@@ -69,6 +72,7 @@ type IPRotationServiceClient interface {
 	SubmitIPRotation(context.Context, *connect.Request[v1.SubmitIPRotationRequest]) (*connect.Response[v1.SubmitIPRotationResponse], error)
 	GetIPRotationOperation(context.Context, *connect.Request[v1.GetIPRotationOperationRequest]) (*connect.Response[v1.GetIPRotationOperationResponse], error)
 	ListIPRotationOperations(context.Context, *connect.Request[v1.ListIPRotationOperationsRequest]) (*connect.Response[v1.ListIPRotationOperationsResponse], error)
+	ResolveIPRotationOperation(context.Context, *connect.Request[v1.ResolveIPRotationOperationRequest]) (*connect.Response[v1.ResolveIPRotationOperationResponse], error)
 }
 
 // NewIPRotationServiceClient constructs a client for the neoline.v1.IPRotationService service. By
@@ -130,19 +134,26 @@ func NewIPRotationServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			connect.WithSchema(iPRotationServiceMethods.ByName("ListIPRotationOperations")),
 			connect.WithClientOptions(opts...),
 		),
+		resolveIPRotationOperation: connect.NewClient[v1.ResolveIPRotationOperationRequest, v1.ResolveIPRotationOperationResponse](
+			httpClient,
+			baseURL+IPRotationServiceResolveIPRotationOperationProcedure,
+			connect.WithSchema(iPRotationServiceMethods.ByName("ResolveIPRotationOperation")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // iPRotationServiceClient implements IPRotationServiceClient.
 type iPRotationServiceClient struct {
-	getIPRotationConfig      *connect.Client[v1.GetIPRotationConfigRequest, v1.GetIPRotationConfigResponse]
-	upsertIPRotationConfig   *connect.Client[v1.UpsertIPRotationConfigRequest, v1.UpsertIPRotationConfigResponse]
-	deleteIPRotationConfig   *connect.Client[v1.DeleteIPRotationConfigRequest, v1.DeleteIPRotationConfigResponse]
-	setIPRotationCurrentIP   *connect.Client[v1.SetIPRotationCurrentIPRequest, v1.SetIPRotationCurrentIPResponse]
-	preflightIPRotation      *connect.Client[v1.PreflightIPRotationRequest, v1.PreflightIPRotationResponse]
-	submitIPRotation         *connect.Client[v1.SubmitIPRotationRequest, v1.SubmitIPRotationResponse]
-	getIPRotationOperation   *connect.Client[v1.GetIPRotationOperationRequest, v1.GetIPRotationOperationResponse]
-	listIPRotationOperations *connect.Client[v1.ListIPRotationOperationsRequest, v1.ListIPRotationOperationsResponse]
+	getIPRotationConfig        *connect.Client[v1.GetIPRotationConfigRequest, v1.GetIPRotationConfigResponse]
+	upsertIPRotationConfig     *connect.Client[v1.UpsertIPRotationConfigRequest, v1.UpsertIPRotationConfigResponse]
+	deleteIPRotationConfig     *connect.Client[v1.DeleteIPRotationConfigRequest, v1.DeleteIPRotationConfigResponse]
+	setIPRotationCurrentIP     *connect.Client[v1.SetIPRotationCurrentIPRequest, v1.SetIPRotationCurrentIPResponse]
+	preflightIPRotation        *connect.Client[v1.PreflightIPRotationRequest, v1.PreflightIPRotationResponse]
+	submitIPRotation           *connect.Client[v1.SubmitIPRotationRequest, v1.SubmitIPRotationResponse]
+	getIPRotationOperation     *connect.Client[v1.GetIPRotationOperationRequest, v1.GetIPRotationOperationResponse]
+	listIPRotationOperations   *connect.Client[v1.ListIPRotationOperationsRequest, v1.ListIPRotationOperationsResponse]
+	resolveIPRotationOperation *connect.Client[v1.ResolveIPRotationOperationRequest, v1.ResolveIPRotationOperationResponse]
 }
 
 // GetIPRotationConfig calls neoline.v1.IPRotationService.GetIPRotationConfig.
@@ -185,6 +196,11 @@ func (c *iPRotationServiceClient) ListIPRotationOperations(ctx context.Context, 
 	return c.listIPRotationOperations.CallUnary(ctx, req)
 }
 
+// ResolveIPRotationOperation calls neoline.v1.IPRotationService.ResolveIPRotationOperation.
+func (c *iPRotationServiceClient) ResolveIPRotationOperation(ctx context.Context, req *connect.Request[v1.ResolveIPRotationOperationRequest]) (*connect.Response[v1.ResolveIPRotationOperationResponse], error) {
+	return c.resolveIPRotationOperation.CallUnary(ctx, req)
+}
+
 // IPRotationServiceHandler is an implementation of the neoline.v1.IPRotationService service.
 type IPRotationServiceHandler interface {
 	GetIPRotationConfig(context.Context, *connect.Request[v1.GetIPRotationConfigRequest]) (*connect.Response[v1.GetIPRotationConfigResponse], error)
@@ -195,6 +211,7 @@ type IPRotationServiceHandler interface {
 	SubmitIPRotation(context.Context, *connect.Request[v1.SubmitIPRotationRequest]) (*connect.Response[v1.SubmitIPRotationResponse], error)
 	GetIPRotationOperation(context.Context, *connect.Request[v1.GetIPRotationOperationRequest]) (*connect.Response[v1.GetIPRotationOperationResponse], error)
 	ListIPRotationOperations(context.Context, *connect.Request[v1.ListIPRotationOperationsRequest]) (*connect.Response[v1.ListIPRotationOperationsResponse], error)
+	ResolveIPRotationOperation(context.Context, *connect.Request[v1.ResolveIPRotationOperationRequest]) (*connect.Response[v1.ResolveIPRotationOperationResponse], error)
 }
 
 // NewIPRotationServiceHandler builds an HTTP handler from the service implementation. It returns
@@ -252,6 +269,12 @@ func NewIPRotationServiceHandler(svc IPRotationServiceHandler, opts ...connect.H
 		connect.WithSchema(iPRotationServiceMethods.ByName("ListIPRotationOperations")),
 		connect.WithHandlerOptions(opts...),
 	)
+	iPRotationServiceResolveIPRotationOperationHandler := connect.NewUnaryHandler(
+		IPRotationServiceResolveIPRotationOperationProcedure,
+		svc.ResolveIPRotationOperation,
+		connect.WithSchema(iPRotationServiceMethods.ByName("ResolveIPRotationOperation")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/neoline.v1.IPRotationService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case IPRotationServiceGetIPRotationConfigProcedure:
@@ -270,6 +293,8 @@ func NewIPRotationServiceHandler(svc IPRotationServiceHandler, opts ...connect.H
 			iPRotationServiceGetIPRotationOperationHandler.ServeHTTP(w, r)
 		case IPRotationServiceListIPRotationOperationsProcedure:
 			iPRotationServiceListIPRotationOperationsHandler.ServeHTTP(w, r)
+		case IPRotationServiceResolveIPRotationOperationProcedure:
+			iPRotationServiceResolveIPRotationOperationHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -309,4 +334,8 @@ func (UnimplementedIPRotationServiceHandler) GetIPRotationOperation(context.Cont
 
 func (UnimplementedIPRotationServiceHandler) ListIPRotationOperations(context.Context, *connect.Request[v1.ListIPRotationOperationsRequest]) (*connect.Response[v1.ListIPRotationOperationsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("neoline.v1.IPRotationService.ListIPRotationOperations is not implemented"))
+}
+
+func (UnimplementedIPRotationServiceHandler) ResolveIPRotationOperation(context.Context, *connect.Request[v1.ResolveIPRotationOperationRequest]) (*connect.Response[v1.ResolveIPRotationOperationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("neoline.v1.IPRotationService.ResolveIPRotationOperation is not implemented"))
 }

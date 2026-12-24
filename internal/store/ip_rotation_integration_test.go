@@ -338,11 +338,14 @@ func TestIPRotationConstraintsIntegration(t *testing.T) {
 	ctx := context.Background()
 	coll := s.ipRotationOperations()
 	mk := func(id, server, key, status string) IPRotationOperation {
-		return IPRotationOperation{ID: id, ServerID: server, IdempotencyKey: key, Status: status, RequestHash: "h", CreatedAt: time.Now()}
+		return IPRotationOperation{
+			ID: id, ServerID: server, IdempotencyKey: key, Status: status,
+			SlotKey: "server:" + server, RequestHash: "h", CreatedAt: time.Now(),
+		}
 	}
 
 	// The in-flight index is partial: any number of terminal rows may coexist
-	// with one in-flight row, per server.
+	// with one in-flight row, per slot.
 	for i, st := range []string{"changed", "unchanged", "recovery_failed", "accepted"} {
 		if _, err := coll.InsertOne(ctx, mk(fmt.Sprintf("a%d", i), "s1", fmt.Sprintf("k%d", i), st)); err != nil {
 			t.Fatalf("insert %s: %v", st, err)
@@ -363,6 +366,21 @@ func TestIPRotationConstraintsIntegration(t *testing.T) {
 		t.Errorf("duplicate (server, key) allowed: %v", err)
 	}
 
+	// Two logical entries of one physical machine share a rotation group, so
+	// only one of them may hold an in-flight operation at a time.
+	shared := func(id, server, key, status string) IPRotationOperation {
+		return IPRotationOperation{
+			ID: id, ServerID: server, IdempotencyKey: key, Status: status,
+			SlotKey: "group:tw1-machine", RequestHash: "h", CreatedAt: time.Now(),
+		}
+	}
+	if _, err := coll.InsertOne(ctx, shared("g0", "tw1", "gkey0001", "accepted")); err != nil {
+		t.Fatalf("first group member: %v", err)
+	}
+	if _, err := coll.InsertOne(ctx, shared("g1", "vn1", "gkey0002", "accepted")); !mongo.IsDuplicateKeyError(err) {
+		t.Errorf("second member of the same rotation group was allowed: %v", err)
+	}
+
 	// Per-server config and state are unique.
 	if _, err := s.ipRotationConfigs().InsertOne(ctx, IPRotationConfig{ServerID: "s1"}); err != nil {
 		t.Fatal(err)
@@ -375,6 +393,25 @@ func TestIPRotationConstraintsIntegration(t *testing.T) {
 	}
 	if _, err := s.ipRotationStates().InsertOne(ctx, IPRotationCurrentIP{ServerID: "s1"}); !mongo.IsDuplicateKeyError(err) {
 		t.Errorf("duplicate state allowed: %v", err)
+	}
+
+	// Confirmations are single-use and unique by id.
+	c, err := s.CreateIPRotationConfirmation(ctx, IPRotationConfirmation{
+		ServerID: "s1", ExpectedIP: "203.0.113.10", ConfigRevision: 1,
+		SlotKey: "server:s1", ConfirmedBy: "admin@example.test", Source: "api",
+		ExpiresAt: time.Now().Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateIPRotationConfirmation(ctx, IPRotationConfirmation{ID: c.ID}); !mongo.IsDuplicateKeyError(err) {
+		t.Errorf("duplicate confirmation id allowed: %v", err)
+	}
+	if _, err := s.ConsumeIPRotationConfirmation(ctx, c.ID, "s1", "203.0.113.10", 1, "admin@example.test", time.Now()); err != nil {
+		t.Fatalf("consume: %v", err)
+	}
+	if _, err := s.ConsumeIPRotationConfirmation(ctx, c.ID, "s1", "203.0.113.10", 1, "admin@example.test", time.Now()); !errors.Is(err, ErrIPRotationConfirmationInvalid) {
+		t.Errorf("confirmation reused: %v", err)
 	}
 }
 

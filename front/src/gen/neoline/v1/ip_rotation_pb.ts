@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file neoline/v1/ip_rotation.proto.
  */
 export const file_neoline_v1_ip_rotation: GenFile = /*@__PURE__*/
-  fileDesc("ChxuZW9saW5lL3YxL2lwX3JvdGF0aW9uLnByb3RvEgpuZW9saW5lLnYxIp4DChBJUFJvdGF0aW9uQ29uZmlnEhEKCXNlcnZlcl9pZBgBIAEoCRIPCgdlbmFibGVkGAIgASgIEjkKDXByb3ZpZGVyX2tpbmQYAyABKA4yIi5uZW9saW5lLnYxLklQUm90YXRpb25Qcm92aWRlcktpbmQSGwoTZW5kcG9pbnRfY29uZmlndXJlZBgEIAEoCBIVCg1lbmRwb2ludF9ob3N0GAUgASgJEhYKDmNyZWRlbnRpYWxfcmVmGAcgASgJEhcKD3RpbWVvdXRfc2Vjb25kcxgIIAEoDRIcChRzdWNjZXNzX3N0YXR1c19jb2RlcxgJIAMoDRIZChFyZXNwb25zZV9pcF9maWVsZBgKIAEoCRIQCghyZXZpc2lvbhgLIAEoBBIuCgpjcmVhdGVkX2F0GAwgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GA0gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEoECAYQB1IVY3JlZGVudGlhbF9jb25maWd1cmVkIkEKF0lQUm90YXRpb25Db25maWdTZWNyZXRzEhQKDGVuZHBvaW50X3VybBgBIAEoCUoECAIQA1IKY3JlZGVudGlhbCKzAQoTSVBSb3RhdGlvbkN1cnJlbnRJUBIRCglzZXJ2ZXJfaWQYASABKAkSDwoHYWRkcmVzcxgCIAEoCRIsCgVzdGF0ZRgDIAEoDjIdLm5lb2xpbmUudjEuSVBSb3RhdGlvbklQU3RhdGUSLwoLb2JzZXJ2ZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhkKEWxhc3Rfb3BlcmF0aW9uX2lkGAUgASgJIrgCChdJUFJvdGF0aW9uQXV0aG9yaXphdGlvbhINCgVhY3RvchgBIAEoCRIxCg1hdXRob3JpemVkX2F0GAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgd0cmlnZ2VyGAMgASgOMh0ubmVvbGluZS52MS5JUFJvdGF0aW9uVHJpZ2dlchIOCgZyZWFzb24YBCABKAkSOQoNcHJvdmlkZXJfa2luZBgFIAEoDjIiLm5lb2xpbmUudjEuSVBSb3RhdGlvblByb3ZpZGVyS2luZBIXCg9jb25maWdfcmV2aXNpb24YBiABKAQSFQoNZW5kcG9pbnRfaG9zdBgHIAEoCRITCgtzZXJ2ZXJfaG9zdBgIIAEoCRIbChNleHBlY3RlZF9jdXJyZW50X2lwGAkgASgJIt0DChNJUFJvdGF0aW9uT3BlcmF0aW9uEgoKAmlkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCRIXCg9pZGVtcG90ZW5jeV9rZXkYAyABKAkSNQoGc3RhdHVzGAQgASgOMiUubmVvbGluZS52MS5JUFJvdGF0aW9uT3BlcmF0aW9uU3RhdHVzEjoKDWF1dGhvcml6YXRpb24YBSABKAsyIy5uZW9saW5lLnYxLklQUm90YXRpb25BdXRob3JpemF0aW9uEhMKC3ByZXZpb3VzX2lwGAYgASgJEhEKCXJlc3VsdF9pcBgHIAEoCRIcChRwcm92aWRlcl9odHRwX3N0YXR1cxgIIAEoDRIzCgplcnJvcl9jb2RlGAkgASgOMh8ubmVvbGluZS52MS5JUFJvdGF0aW9uRXJyb3JDb2RlEg8KB3N1bW1hcnkYCiABKAkSLgoKY3JlYXRlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdXBkYXRlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLwoLZmluaXNoZWRfYXQYDSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIi8KGkdldElQUm90YXRpb25Db25maWdSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCSKAAQobR2V0SVBSb3RhdGlvbkNvbmZpZ1Jlc3BvbnNlEiwKBmNvbmZpZxgBIAEoCzIcLm5lb2xpbmUudjEuSVBSb3RhdGlvbkNvbmZpZxIzCgpjdXJyZW50X2lwGAIgASgLMh8ubmVvbGluZS52MS5JUFJvdGF0aW9uQ3VycmVudElQIoMBCh1VcHNlcnRJUFJvdGF0aW9uQ29uZmlnUmVxdWVzdBIsCgZjb25maWcYASABKAsyHC5uZW9saW5lLnYxLklQUm90YXRpb25Db25maWcSNAoHc2VjcmV0cxgCIAEoCzIjLm5lb2xpbmUudjEuSVBSb3RhdGlvbkNvbmZpZ1NlY3JldHMiTgoeVXBzZXJ0SVBSb3RhdGlvbkNvbmZpZ1Jlc3BvbnNlEiwKBmNvbmZpZxgBIAEoCzIcLm5lb2xpbmUudjEuSVBSb3RhdGlvbkNvbmZpZyIyCh1EZWxldGVJUFJvdGF0aW9uQ29uZmlnUmVxdWVzdBIRCglzZXJ2ZXJfaWQYASABKAkiIAoeRGVsZXRlSVBSb3RhdGlvbkNvbmZpZ1Jlc3BvbnNlIkMKHVNldElQUm90YXRpb25DdXJyZW50SVBSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCRIPCgdhZGRyZXNzGAIgASgJIlUKHlNldElQUm90YXRpb25DdXJyZW50SVBSZXNwb25zZRIzCgpjdXJyZW50X2lwGAEgASgLMh8ubmVvbGluZS52MS5JUFJvdGF0aW9uQ3VycmVudElQIi8KGlByZWZsaWdodElQUm90YXRpb25SZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCSKYAgobUHJlZmxpZ2h0SVBSb3RhdGlvblJlc3BvbnNlEhAKCGVsaWdpYmxlGAEgASgIEjQKBmlzc3VlcxgCIAMoDjIkLm5lb2xpbmUudjEuSVBSb3RhdGlvblByZWZsaWdodElzc3VlEjMKCmN1cnJlbnRfaXAYAyABKAsyHy5uZW9saW5lLnYxLklQUm90YXRpb25DdXJyZW50SVASLAoGY29uZmlnGAQgASgLMhwubmVvbGluZS52MS5JUFJvdGF0aW9uQ29uZmlnEh4KFmluX2ZsaWdodF9vcGVyYXRpb25faWQYBSABKAkSLgoKY2hlY2tlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAicgoXU3VibWl0SVBSb3RhdGlvblJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgJEhcKD2lkZW1wb3RlbmN5X2tleRgCIAEoCRIbChNleHBlY3RlZF9jdXJyZW50X2lwGAMgASgJEg4KBnJlYXNvbhgEIAEoCSJgChhTdWJtaXRJUFJvdGF0aW9uUmVzcG9uc2USMgoJb3BlcmF0aW9uGAEgASgLMh8ubmVvbGluZS52MS5JUFJvdGF0aW9uT3BlcmF0aW9uEhAKCHJlcGxheWVkGAIgASgIIkgKHUdldElQUm90YXRpb25PcGVyYXRpb25SZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCRIUCgxvcGVyYXRpb25faWQYAiABKAkiVAoeR2V0SVBSb3RhdGlvbk9wZXJhdGlvblJlc3BvbnNlEjIKCW9wZXJhdGlvbhgBIAEoCzIfLm5lb2xpbmUudjEuSVBSb3RhdGlvbk9wZXJhdGlvbiJbCh9MaXN0SVBSb3RhdGlvbk9wZXJhdGlvbnNSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCRIRCglwYWdlX3NpemUYAiABKA0SEgoKcGFnZV90b2tlbhgDIAEoCSJwCiBMaXN0SVBSb3RhdGlvbk9wZXJhdGlvbnNSZXNwb25zZRIzCgpvcGVyYXRpb25zGAEgAygLMh8ubmVvbGluZS52MS5JUFJvdGF0aW9uT3BlcmF0aW9uEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSpsChZJUFJvdGF0aW9uUHJvdmlkZXJLaW5kEikKJUlQX1JPVEFUSU9OX1BST1ZJREVSX0tJTkRfVU5TUEVDSUZJRUQQABInCiNJUF9ST1RBVElPTl9QUk9WSURFUl9LSU5EX0hUVFBfUE9TVBABKlgKEUlQUm90YXRpb25UcmlnZ2VyEiMKH0lQX1JPVEFUSU9OX1RSSUdHRVJfVU5TUEVDSUZJRUQQABIeChpJUF9ST1RBVElPTl9UUklHR0VSX01BTlVBTBABKqIBChFJUFJvdGF0aW9uSVBTdGF0ZRIkCiBJUF9ST1RBVElPTl9JUF9TVEFURV9VTlNQRUNJRklFRBAAEh4KGklQX1JPVEFUSU9OX0lQX1NUQVRFX1VOU0VUEAESIgoeSVBfUk9UQVRJT05fSVBfU1RBVEVfQ09ORklSTUVEEAISIwofSVBfUk9UQVRJT05fSVBfU1RBVEVfVU5WRVJJRklFRBADKq4CChlJUFJvdGF0aW9uT3BlcmF0aW9uU3RhdHVzEiwKKElQX1JPVEFUSU9OX09QRVJBVElPTl9TVEFUVVNfVU5TUEVDSUZJRUQQABIpCiVJUF9ST1RBVElPTl9PUEVSQVRJT05fU1RBVFVTX0FDQ0VQVEVEEAESKAokSVBfUk9UQVRJT05fT1BFUkFUSU9OX1NUQVRVU19DSEFOR0VEEAISKgomSVBfUk9UQVRJT05fT1BFUkFUSU9OX1NUQVRVU19VTkNIQU5HRUQQAxIwCixJUF9ST1RBVElPTl9PUEVSQVRJT05fU1RBVFVTX09VVENPTUVfVU5LTk9XThAEEjAKLElQX1JPVEFUSU9OX09QRVJBVElPTl9TVEFUVVNfUkVDT1ZFUllfRkFJTEVEEAUqiQMKE0lQUm90YXRpb25FcnJvckNvZGUSJgoiSVBfUk9UQVRJT05fRVJST1JfQ09ERV9VTlNQRUNJRklFRBAAEiwKKElQX1JPVEFUSU9OX0VSUk9SX0NPREVfUFJPVklERVJfUkVKRUNURUQQARIrCidJUF9ST1RBVElPTl9FUlJPUl9DT0RFX1BST1ZJREVSX1RJTUVPVVQQAhIvCitJUF9ST1RBVElPTl9FUlJPUl9DT0RFX1BST1ZJREVSX1VOUkVBQ0hBQkxFEAMSNAowSVBfUk9UQVRJT05fRVJST1JfQ09ERV9JTlZBTElEX1BST1ZJREVSX1JFU1BPTlNFEAQSKQolSVBfUk9UQVRJT05fRVJST1JfQ09ERV9JUF9OT1RfQ0hBTkdFRBAFEi4KKklQX1JPVEFUSU9OX0VSUk9SX0NPREVfUkVTVUxUX1VOVkVSSUZJQUJMRRAGEi0KKUlQX1JPVEFUSU9OX0VSUk9SX0NPREVfUkVDT1ZFUllfRVhIQVVTVEVEEAcqqgMKGElQUm90YXRpb25QcmVmbGlnaHRJc3N1ZRIrCidJUF9ST1RBVElPTl9QUkVGTElHSFRfSVNTVUVfVU5TUEVDSUZJRUQQABIuCipJUF9ST1RBVElPTl9QUkVGTElHSFRfSVNTVUVfQ09ORklHX01JU1NJTkcQARIvCitJUF9ST1RBVElPTl9QUkVGTElHSFRfSVNTVUVfQ09ORklHX0RJU0FCTEVEEAISMQotSVBfUk9UQVRJT05fUFJFRkxJR0hUX0lTU1VFX0NPTkZJR19JTkNPTVBMRVRFEAMSLworSVBfUk9UQVRJT05fUFJFRkxJR0hUX0lTU1VFX1NFUlZFUl9ESVNBQkxFRBAEEjAKLElQX1JPVEFUSU9OX1BSRUZMSUdIVF9JU1NVRV9DVVJSRU5UX0lQX1VOU0VUEAUSNQoxSVBfUk9UQVRJT05fUFJFRkxJR0hUX0lTU1VFX0NVUlJFTlRfSVBfVU5WRVJJRklFRBAGEjMKL0lQX1JPVEFUSU9OX1BSRUZMSUdIVF9JU1NVRV9PUEVSQVRJT05fSU5fRkxJR0hUEAcyjQcKEUlQUm90YXRpb25TZXJ2aWNlEmgKE0dldElQUm90YXRpb25Db25maWcSJi5uZW9saW5lLnYxLkdldElQUm90YXRpb25Db25maWdSZXF1ZXN0GicubmVvbGluZS52MS5HZXRJUFJvdGF0aW9uQ29uZmlnUmVzcG9uc2UiABJxChZVcHNlcnRJUFJvdGF0aW9uQ29uZmlnEikubmVvbGluZS52MS5VcHNlcnRJUFJvdGF0aW9uQ29uZmlnUmVxdWVzdBoqLm5lb2xpbmUudjEuVXBzZXJ0SVBSb3RhdGlvbkNvbmZpZ1Jlc3BvbnNlIgAScQoWRGVsZXRlSVBSb3RhdGlvbkNvbmZpZxIpLm5lb2xpbmUudjEuRGVsZXRlSVBSb3RhdGlvbkNvbmZpZ1JlcXVlc3QaKi5uZW9saW5lLnYxLkRlbGV0ZUlQUm90YXRpb25Db25maWdSZXNwb25zZSIAEnEKFlNldElQUm90YXRpb25DdXJyZW50SVASKS5uZW9saW5lLnYxLlNldElQUm90YXRpb25DdXJyZW50SVBSZXF1ZXN0GioubmVvbGluZS52MS5TZXRJUFJvdGF0aW9uQ3VycmVudElQUmVzcG9uc2UiABJoChNQcmVmbGlnaHRJUFJvdGF0aW9uEiYubmVvbGluZS52MS5QcmVmbGlnaHRJUFJvdGF0aW9uUmVxdWVzdBonLm5lb2xpbmUudjEuUHJlZmxpZ2h0SVBSb3RhdGlvblJlc3BvbnNlIgASXwoQU3VibWl0SVBSb3RhdGlvbhIjLm5lb2xpbmUudjEuU3VibWl0SVBSb3RhdGlvblJlcXVlc3QaJC5uZW9saW5lLnYxLlN1Ym1pdElQUm90YXRpb25SZXNwb25zZSIAEnEKFkdldElQUm90YXRpb25PcGVyYXRpb24SKS5uZW9saW5lLnYxLkdldElQUm90YXRpb25PcGVyYXRpb25SZXF1ZXN0GioubmVvbGluZS52MS5HZXRJUFJvdGF0aW9uT3BlcmF0aW9uUmVzcG9uc2UiABJ3ChhMaXN0SVBSb3RhdGlvbk9wZXJhdGlvbnMSKy5uZW9saW5lLnYxLkxpc3RJUFJvdGF0aW9uT3BlcmF0aW9uc1JlcXVlc3QaLC5uZW9saW5lLnYxLkxpc3RJUFJvdGF0aW9uT3BlcmF0aW9uc1Jlc3BvbnNlIgBCO1o5Z2l0aHViLmNvbS9vcnZpY2UvbmVvLWxpbmUvcGtnL3Byb3RvL25lb2xpbmUvdjE7bmVvbGluZXYxYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("ChxuZW9saW5lL3YxL2lwX3JvdGF0aW9uLnByb3RvEgpuZW9saW5lLnYxItYEChBJUFJvdGF0aW9uQ29uZmlnEhEKCXNlcnZlcl9pZBgBIAEoCRIPCgdlbmFibGVkGAIgASgIEjkKDXByb3ZpZGVyX2tpbmQYAyABKA4yIi5uZW9saW5lLnYxLklQUm90YXRpb25Qcm92aWRlcktpbmQSGwoTZW5kcG9pbnRfY29uZmlndXJlZBgEIAEoCBIVCg1lbmRwb2ludF9ob3N0GAUgASgJEhYKDmNyZWRlbnRpYWxfcmVmGAcgASgJEhcKD3RpbWVvdXRfc2Vjb25kcxgIIAEoDRIcChRzdWNjZXNzX3N0YXR1c19jb2RlcxgJIAMoDRIZChFyZXNwb25zZV9pcF9maWVsZBgKIAEoCRIQCghyZXZpc2lvbhgLIAEoBBIuCgpjcmVhdGVkX2F0GAwgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GA0gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIVCg1kZG5zX2hvc3RuYW1lGA4gASgJEh8KF3ZlcmlmeV9odHRwc19jb25maWd1cmVkGA8gASgIEhkKEXZlcmlmeV9odHRwc19ob3N0GBAgASgJEiQKHHZlcmlmaWNhdGlvbl90aW1lb3V0X3NlY29uZHMYESABKA0SJQoddmVyaWZpY2F0aW9uX2ludGVydmFsX3NlY29uZHMYEiABKA0SFgoOcm90YXRpb25fZ3JvdXAYEyABKAlKBAgGEAdSFWNyZWRlbnRpYWxfY29uZmlndXJlZCJ7ChdJUFJvdGF0aW9uQ29uZmlnU2VjcmV0cxIUCgxlbmRwb2ludF91cmwYASABKAkSGAoQdmVyaWZ5X2h0dHBzX3VybBgDIAEoCRIeChZjbGVhcl92ZXJpZnlfaHR0cHNfdXJsGAQgASgISgQIAhADUgpjcmVkZW50aWFsIrMBChNJUFJvdGF0aW9uQ3VycmVudElQEhEKCXNlcnZlcl9pZBgBIAEoCRIPCgdhZGRyZXNzGAIgASgJEiwKBXN0YXRlGAMgASgOMh0ubmVvbGluZS52MS5JUFJvdGF0aW9uSVBTdGF0ZRIvCgtvYnNlcnZlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASGQoRbGFzdF9vcGVyYXRpb25faWQYBSABKAki0AMKF0lQUm90YXRpb25BdXRob3JpemF0aW9uEg0KBWFjdG9yGAEgASgJEjEKDWF1dGhvcml6ZWRfYXQYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KB3RyaWdnZXIYAyABKA4yHS5uZW9saW5lLnYxLklQUm90YXRpb25UcmlnZ2VyEg4KBnJlYXNvbhgEIAEoCRI5Cg1wcm92aWRlcl9raW5kGAUgASgOMiIubmVvbGluZS52MS5JUFJvdGF0aW9uUHJvdmlkZXJLaW5kEhcKD2NvbmZpZ19yZXZpc2lvbhgGIAEoBBIVCg1lbmRwb2ludF9ob3N0GAcgASgJEhMKC3NlcnZlcl9ob3N0GAggASgJEhsKE2V4cGVjdGVkX2N1cnJlbnRfaXAYCSABKAkSFQoNYXV0aG9yaXplZF9ieRgKIAEoCRIOCgZzb3VyY2UYCyABKAkSFwoPY29uZmlybWF0aW9uX2lkGAwgASgJEhUKDWRkbnNfaG9zdG5hbWUYDSABKAkSGQoRdmVyaWZ5X2h0dHBzX2hvc3QYDiABKAkSJAocdmVyaWZpY2F0aW9uX3RpbWVvdXRfc2Vjb25kcxgPIAEoDSLdAQoWSVBSb3RhdGlvblZlcmlmaWNhdGlvbhI0CgRraW5kGAEgASgOMiYubmVvbGluZS52MS5JUFJvdGF0aW9uVmVyaWZpY2F0aW9uS2luZBI2CgVzdGF0ZRgCIAEoDjInLm5lb2xpbmUudjEuSVBSb3RhdGlvblZlcmlmaWNhdGlvblN0YXRlEhAKCGF0dGVtcHRzGAMgASgNEjMKD2xhc3RfY2hlY2tlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGZGV0YWlsGAUgASgJIpcGChNJUFJvdGF0aW9uT3BlcmF0aW9uEgoKAmlkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCRIXCg9pZGVtcG90ZW5jeV9rZXkYAyABKAkSNQoGc3RhdHVzGAQgASgOMiUubmVvbGluZS52MS5JUFJvdGF0aW9uT3BlcmF0aW9uU3RhdHVzEjoKDWF1dGhvcml6YXRpb24YBSABKAsyIy5uZW9saW5lLnYxLklQUm90YXRpb25BdXRob3JpemF0aW9uEhMKC3ByZXZpb3VzX2lwGAYgASgJEhEKCXJlc3VsdF9pcBgHIAEoCRIcChRwcm92aWRlcl9odHRwX3N0YXR1cxgIIAEoDRIzCgplcnJvcl9jb2RlGAkgASgOMh8ubmVvbGluZS52MS5JUFJvdGF0aW9uRXJyb3JDb2RlEg8KB3N1bW1hcnkYCiABKAkSLgoKY3JlYXRlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdXBkYXRlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLwoLZmluaXNoZWRfYXQYDSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEj0KD2V4ZWN1dGlvbl9zdGF0ZRgOIAEoDjIkLm5lb2xpbmUudjEuSVBSb3RhdGlvbkV4ZWN1dGlvblN0YXRlEjkKDXZlcmlmaWNhdGlvbnMYDyADKAsyIi5uZW9saW5lLnYxLklQUm90YXRpb25WZXJpZmljYXRpb24SMQoNZGlzcGF0Y2hlZF9hdBgQIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASPAoYdmVyaWZpY2F0aW9uX2RlYWRsaW5lX2F0GBEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI4ChRuZXh0X3ZlcmlmaWNhdGlvbl9hdBgSIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLb2JzZXJ2ZWRfaXAYEyABKAkiLwoaR2V0SVBSb3RhdGlvbkNvbmZpZ1JlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgJIoABChtHZXRJUFJvdGF0aW9uQ29uZmlnUmVzcG9uc2USLAoGY29uZmlnGAEgASgLMhwubmVvbGluZS52MS5JUFJvdGF0aW9uQ29uZmlnEjMKCmN1cnJlbnRfaXAYAiABKAsyHy5uZW9saW5lLnYxLklQUm90YXRpb25DdXJyZW50SVAigwEKHVVwc2VydElQUm90YXRpb25Db25maWdSZXF1ZXN0EiwKBmNvbmZpZxgBIAEoCzIcLm5lb2xpbmUudjEuSVBSb3RhdGlvbkNvbmZpZxI0CgdzZWNyZXRzGAIgASgLMiMubmVvbGluZS52MS5JUFJvdGF0aW9uQ29uZmlnU2VjcmV0cyJOCh5VcHNlcnRJUFJvdGF0aW9uQ29uZmlnUmVzcG9uc2USLAoGY29uZmlnGAEgASgLMhwubmVvbGluZS52MS5JUFJvdGF0aW9uQ29uZmlnIjIKHURlbGV0ZUlQUm90YXRpb25Db25maWdSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCSIgCh5EZWxldGVJUFJvdGF0aW9uQ29uZmlnUmVzcG9uc2UiQwodU2V0SVBSb3RhdGlvbkN1cnJlbnRJUFJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgJEg8KB2FkZHJlc3MYAiABKAkiVQoeU2V0SVBSb3RhdGlvbkN1cnJlbnRJUFJlc3BvbnNlEjMKCmN1cnJlbnRfaXAYASABKAsyHy5uZW9saW5lLnYxLklQUm90YXRpb25DdXJyZW50SVAiLwoaUHJlZmxpZ2h0SVBSb3RhdGlvblJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgJIpoEChtQcmVmbGlnaHRJUFJvdGF0aW9uUmVzcG9uc2USEAoIZWxpZ2libGUYASABKAgSNAoGaXNzdWVzGAIgAygOMiQubmVvbGluZS52MS5JUFJvdGF0aW9uUHJlZmxpZ2h0SXNzdWUSMwoKY3VycmVudF9pcBgDIAEoCzIfLm5lb2xpbmUudjEuSVBSb3RhdGlvbkN1cnJlbnRJUBIsCgZjb25maWcYBCABKAsyHC5uZW9saW5lLnYxLklQUm90YXRpb25Db25maWcSHgoWaW5fZmxpZ2h0X29wZXJhdGlvbl9pZBgFIAEoCRIuCgpjaGVja2VkX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIXCg9jb25maXJtYXRpb25faWQYByABKAkSOwoXY29uZmlybWF0aW9uX2V4cGlyZXNfYXQYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhwKFGV4cGVjdGVkX3ByZXZpb3VzX2lwGAkgASgJEhwKFHRhcmdldF9lbmRwb2ludF9ob3N0GAogASgJEhUKDWRkbnNfaG9zdG5hbWUYCyABKAkSGQoRdmVyaWZ5X2h0dHBzX2hvc3QYDCABKAkSJAocdmVyaWZpY2F0aW9uX3RpbWVvdXRfc2Vjb25kcxgNIAEoDRIWCg5pbXBhY3Rfc3VtbWFyeRgOIAEoCSKLAQoXU3VibWl0SVBSb3RhdGlvblJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgJEhcKD2lkZW1wb3RlbmN5X2tleRgCIAEoCRIbChNleHBlY3RlZF9jdXJyZW50X2lwGAMgASgJEg4KBnJlYXNvbhgEIAEoCRIXCg9jb25maXJtYXRpb25faWQYBSABKAkiYAoYU3VibWl0SVBSb3RhdGlvblJlc3BvbnNlEjIKCW9wZXJhdGlvbhgBIAEoCzIfLm5lb2xpbmUudjEuSVBSb3RhdGlvbk9wZXJhdGlvbhIQCghyZXBsYXllZBgCIAEoCCJICh1HZXRJUFJvdGF0aW9uT3BlcmF0aW9uUmVxdWVzdBIRCglzZXJ2ZXJfaWQYASABKAkSFAoMb3BlcmF0aW9uX2lkGAIgASgJIlQKHkdldElQUm90YXRpb25PcGVyYXRpb25SZXNwb25zZRIyCglvcGVyYXRpb24YASABKAsyHy5uZW9saW5lLnYxLklQUm90YXRpb25PcGVyYXRpb24iWwofTGlzdElQUm90YXRpb25PcGVyYXRpb25zUmVxdWVzdBIRCglzZXJ2ZXJfaWQYASABKAkSEQoJcGFnZV9zaXplGAIgASgNEhIKCnBhZ2VfdG9rZW4YAyABKAkicAogTGlzdElQUm90YXRpb25PcGVyYXRpb25zUmVzcG9uc2USMwoKb3BlcmF0aW9ucxgBIAMoCzIfLm5lb2xpbmUudjEuSVBSb3RhdGlvbk9wZXJhdGlvbhIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkifgohUmVzb2x2ZUlQUm90YXRpb25PcGVyYXRpb25SZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCRIUCgxvcGVyYXRpb25faWQYAiABKAkSEwoLb2JzZXJ2ZWRfaXAYAyABKAkSGwoTY29uZmlybV9vYnNlcnZlZF9pcBgEIAEoCCJqCiJSZXNvbHZlSVBSb3RhdGlvbk9wZXJhdGlvblJlc3BvbnNlEjIKCW9wZXJhdGlvbhgBIAEoCzIfLm5lb2xpbmUudjEuSVBSb3RhdGlvbk9wZXJhdGlvbhIQCghyZXNvbHZlZBgCIAEoCCpsChZJUFJvdGF0aW9uUHJvdmlkZXJLaW5kEikKJUlQX1JPVEFUSU9OX1BST1ZJREVSX0tJTkRfVU5TUEVDSUZJRUQQABInCiNJUF9ST1RBVElPTl9QUk9WSURFUl9LSU5EX0hUVFBfUE9TVBABKlgKEUlQUm90YXRpb25UcmlnZ2VyEiMKH0lQX1JPVEFUSU9OX1RSSUdHRVJfVU5TUEVDSUZJRUQQABIeChpJUF9ST1RBVElPTl9UUklHR0VSX01BTlVBTBABKqIBChFJUFJvdGF0aW9uSVBTdGF0ZRIkCiBJUF9ST1RBVElPTl9JUF9TVEFURV9VTlNQRUNJRklFRBAAEh4KGklQX1JPVEFUSU9OX0lQX1NUQVRFX1VOU0VUEAESIgoeSVBfUk9UQVRJT05fSVBfU1RBVEVfQ09ORklSTUVEEAISIwofSVBfUk9UQVRJT05fSVBfU1RBVEVfVU5WRVJJRklFRBADKo0DChlJUFJvdGF0aW9uT3BlcmF0aW9uU3RhdHVzEiwKKElQX1JPVEFUSU9OX09QRVJBVElPTl9TVEFUVVNfVU5TUEVDSUZJRUQQABIpCiVJUF9ST1RBVElPTl9PUEVSQVRJT05fU1RBVFVTX0FDQ0VQVEVEEAESKAokSVBfUk9UQVRJT05fT1BFUkFUSU9OX1NUQVRVU19DSEFOR0VEEAISKgomSVBfUk9UQVRJT05fT1BFUkFUSU9OX1NUQVRVU19VTkNIQU5HRUQQAxIwCixJUF9ST1RBVElPTl9PUEVSQVRJT05fU1RBVFVTX09VVENPTUVfVU5LTk9XThAEEjAKLElQX1JPVEFUSU9OX09QRVJBVElPTl9TVEFUVVNfUkVDT1ZFUllfRkFJTEVEEAUSJwojSVBfUk9UQVRJT05fT1BFUkFUSU9OX1NUQVRVU19GQUlMRUQQBhI0CjBJUF9ST1RBVElPTl9PUEVSQVRJT05fU1RBVFVTX1NFUlZJQ0VfVU5SRUNPVkVSRUQQByqLBgoTSVBSb3RhdGlvbkVycm9yQ29kZRImCiJJUF9ST1RBVElPTl9FUlJPUl9DT0RFX1VOU1BFQ0lGSUVEEAASLAooSVBfUk9UQVRJT05fRVJST1JfQ09ERV9QUk9WSURFUl9SRUpFQ1RFRBABEisKJ0lQX1JPVEFUSU9OX0VSUk9SX0NPREVfUFJPVklERVJfVElNRU9VVBACEi8KK0lQX1JPVEFUSU9OX0VSUk9SX0NPREVfUFJPVklERVJfVU5SRUFDSEFCTEUQAxI0CjBJUF9ST1RBVElPTl9FUlJPUl9DT0RFX0lOVkFMSURfUFJPVklERVJfUkVTUE9OU0UQBBIpCiVJUF9ST1RBVElPTl9FUlJPUl9DT0RFX0lQX05PVF9DSEFOR0VEEAUSLgoqSVBfUk9UQVRJT05fRVJST1JfQ09ERV9SRVNVTFRfVU5WRVJJRklBQkxFEAYSLQopSVBfUk9UQVRJT05fRVJST1JfQ09ERV9SRUNPVkVSWV9FWEhBVVNURUQQBxIzCi9JUF9ST1RBVElPTl9FUlJPUl9DT0RFX0VYRUNVVElPTl9OT1RfRElTUEFUQ0hFRBAIEi0KKUlQX1JPVEFUSU9OX0VSUk9SX0NPREVfREROU19OT1RfQ09OVkVSR0VEEAkSLAooSVBfUk9UQVRJT05fRVJST1JfQ09ERV9TRVJWSUNFX1VOSEVBTFRIWRAKEikKJUlQX1JPVEFUSU9OX0VSUk9SX0NPREVfQ09ORklHX0NIQU5HRUQQCxIvCitJUF9ST1RBVElPTl9FUlJPUl9DT0RFX0NPTkZJUk1BVElPTl9FWFBJUkVEEAwSMAosSVBfUk9UQVRJT05fRVJST1JfQ09ERV9DT05GSVJNQVRJT05fTUlTTUFUQ0gQDRItCilJUF9ST1RBVElPTl9FUlJPUl9DT0RFX0NVUlJFTlRfSVBfQ0hBTkdFRBAOEjEKLUlQX1JPVEFUSU9OX0VSUk9SX0NPREVfQ1JFREVOVElBTF9VTkFWQUlMQUJMRRAPKpwCChpJUFJvdGF0aW9uVmVyaWZpY2F0aW9uS2luZBItCilJUF9ST1RBVElPTl9WRVJJRklDQVRJT05fS0lORF9VTlNQRUNJRklFRBAAEjMKL0lQX1JPVEFUSU9OX1ZFUklGSUNBVElPTl9LSU5EX1BST1ZJREVSX0FDQ0VQVEVEEAESMwovSVBfUk9UQVRJT05fVkVSSUZJQ0FUSU9OX0tJTkRfUFVCTElDX0lQX0NIQU5HRUQQAhIwCixJUF9ST1RBVElPTl9WRVJJRklDQVRJT05fS0lORF9ERE5TX0NPTlZFUkdFRBADEjMKL0lQX1JPVEFUSU9OX1ZFUklGSUNBVElPTl9LSU5EX1NFUlZJQ0VfUkVDT1ZFUkVEEAQqrAIKG0lQUm90YXRpb25WZXJpZmljYXRpb25TdGF0ZRIuCipJUF9ST1RBVElPTl9WRVJJRklDQVRJT05fU1RBVEVfVU5TUEVDSUZJRUQQABIqCiZJUF9ST1RBVElPTl9WRVJJRklDQVRJT05fU1RBVEVfUEVORElORxABEikKJUlQX1JPVEFUSU9OX1ZFUklGSUNBVElPTl9TVEFURV9QQVNTRUQQAhIpCiVJUF9ST1RBVElPTl9WRVJJRklDQVRJT05fU1RBVEVfRkFJTEVEEAMSKgomSVBfUk9UQVRJT05fVkVSSUZJQ0FUSU9OX1NUQVRFX1NLSVBQRUQQBBIvCitJUF9ST1RBVElPTl9WRVJJRklDQVRJT05fU1RBVEVfSU5DT05DTFVTSVZFEAUq4gMKGElQUm90YXRpb25QcmVmbGlnaHRJc3N1ZRIrCidJUF9ST1RBVElPTl9QUkVGTElHSFRfSVNTVUVfVU5TUEVDSUZJRUQQABIuCipJUF9ST1RBVElPTl9QUkVGTElHSFRfSVNTVUVfQ09ORklHX01JU1NJTkcQARIvCitJUF9ST1RBVElPTl9QUkVGTElHSFRfSVNTVUVfQ09ORklHX0RJU0FCTEVEEAISMQotSVBfUk9UQVRJT05fUFJFRkxJR0hUX0lTU1VFX0NPTkZJR19JTkNPTVBMRVRFEAMSLworSVBfUk9UQVRJT05fUFJFRkxJR0hUX0lTU1VFX1NFUlZFUl9ESVNBQkxFRBAEEjAKLElQX1JPVEFUSU9OX1BSRUZMSUdIVF9JU1NVRV9DVVJSRU5UX0lQX1VOU0VUEAUSNQoxSVBfUk9UQVRJT05fUFJFRkxJR0hUX0lTU1VFX0NVUlJFTlRfSVBfVU5WRVJJRklFRBAGEjMKL0lQX1JPVEFUSU9OX1BSRUZMSUdIVF9JU1NVRV9PUEVSQVRJT05fSU5fRkxJR0hUEAcSNgoySVBfUk9UQVRJT05fUFJFRkxJR0hUX0lTU1VFX0NSRURFTlRJQUxfVU5BVkFJTEFCTEUQCCr7AQoYSVBSb3RhdGlvbkV4ZWN1dGlvblN0YXRlEisKJ0lQX1JPVEFUSU9OX0VYRUNVVElPTl9TVEFURV9VTlNQRUNJRklFRBAAEjAKLElQX1JPVEFUSU9OX0VYRUNVVElPTl9TVEFURV9QRU5ESU5HX0RJU1BBVENIEAESKwonSVBfUk9UQVRJT05fRVhFQ1VUSU9OX1NUQVRFX0RJU1BBVENISU5HEAISKQolSVBfUk9UQVRJT05fRVhFQ1VUSU9OX1NUQVRFX1ZFUklGWUlORxADEigKJElQX1JPVEFUSU9OX0VYRUNVVElPTl9TVEFURV9GSU5JU0hFRBAEMowIChFJUFJvdGF0aW9uU2VydmljZRJoChNHZXRJUFJvdGF0aW9uQ29uZmlnEiYubmVvbGluZS52MS5HZXRJUFJvdGF0aW9uQ29uZmlnUmVxdWVzdBonLm5lb2xpbmUudjEuR2V0SVBSb3RhdGlvbkNvbmZpZ1Jlc3BvbnNlIgAScQoWVXBzZXJ0SVBSb3RhdGlvbkNvbmZpZxIpLm5lb2xpbmUudjEuVXBzZXJ0SVBSb3RhdGlvbkNvbmZpZ1JlcXVlc3QaKi5uZW9saW5lLnYxLlVwc2VydElQUm90YXRpb25Db25maWdSZXNwb25zZSIAEnEKFkRlbGV0ZUlQUm90YXRpb25Db25maWcSKS5uZW9saW5lLnYxLkRlbGV0ZUlQUm90YXRpb25Db25maWdSZXF1ZXN0GioubmVvbGluZS52MS5EZWxldGVJUFJvdGF0aW9uQ29uZmlnUmVzcG9uc2UiABJxChZTZXRJUFJvdGF0aW9uQ3VycmVudElQEikubmVvbGluZS52MS5TZXRJUFJvdGF0aW9uQ3VycmVudElQUmVxdWVzdBoqLm5lb2xpbmUudjEuU2V0SVBSb3RhdGlvbkN1cnJlbnRJUFJlc3BvbnNlIgASaAoTUHJlZmxpZ2h0SVBSb3RhdGlvbhImLm5lb2xpbmUudjEuUHJlZmxpZ2h0SVBSb3RhdGlvblJlcXVlc3QaJy5uZW9saW5lLnYxLlByZWZsaWdodElQUm90YXRpb25SZXNwb25zZSIAEl8KEFN1Ym1pdElQUm90YXRpb24SIy5uZW9saW5lLnYxLlN1Ym1pdElQUm90YXRpb25SZXF1ZXN0GiQubmVvbGluZS52MS5TdWJtaXRJUFJvdGF0aW9uUmVzcG9uc2UiABJxChZHZXRJUFJvdGF0aW9uT3BlcmF0aW9uEikubmVvbGluZS52MS5HZXRJUFJvdGF0aW9uT3BlcmF0aW9uUmVxdWVzdBoqLm5lb2xpbmUudjEuR2V0SVBSb3RhdGlvbk9wZXJhdGlvblJlc3BvbnNlIgASdwoYTGlzdElQUm90YXRpb25PcGVyYXRpb25zEisubmVvbGluZS52MS5MaXN0SVBSb3RhdGlvbk9wZXJhdGlvbnNSZXF1ZXN0GiwubmVvbGluZS52MS5MaXN0SVBSb3RhdGlvbk9wZXJhdGlvbnNSZXNwb25zZSIAEn0KGlJlc29sdmVJUFJvdGF0aW9uT3BlcmF0aW9uEi0ubmVvbGluZS52MS5SZXNvbHZlSVBSb3RhdGlvbk9wZXJhdGlvblJlcXVlc3QaLi5uZW9saW5lLnYxLlJlc29sdmVJUFJvdGF0aW9uT3BlcmF0aW9uUmVzcG9uc2UiAEI7WjlnaXRodWIuY29tL29ydmljZS9uZW8tbGluZS9wa2cvcHJvdG8vbmVvbGluZS92MTtuZW9saW5ldjFiBnByb3RvMw", [file_google_protobuf_timestamp]);
 
 /**
  * IPRotationConfig is the redacted view of one Server's rotation settings.
@@ -100,6 +100,53 @@ export type IPRotationConfig = Message<"neoline.v1.IPRotationConfig"> & {
    * @generated from field: google.protobuf.Timestamp updated_at = 13;
    */
   updatedAt?: Timestamp | undefined;
+
+  /**
+   * Optional DDNS hostname that must resolve to the new address after a
+   * rotation. Empty means DDNS convergence is not verified for this Server.
+   *
+   * @generated from field: string ddns_hostname = 14;
+   */
+  ddnsHostname: string;
+
+  /**
+   * True when a business HTTPS URL is stored for post-rotation verification.
+   * The URL itself is never returned.
+   *
+   * @generated from field: bool verify_https_configured = 15;
+   */
+  verifyHttpsConfigured: boolean;
+
+  /**
+   * Host[:port] of the verification URL, for display only.
+   *
+   * @generated from field: string verify_https_host = 16;
+   */
+  verifyHttpsHost: string;
+
+  /**
+   * How long post-rotation verification may keep retrying before the
+   * operation is reported as service-unrecovered. Default 300, range 30-3600.
+   *
+   * @generated from field: uint32 verification_timeout_seconds = 17;
+   */
+  verificationTimeoutSeconds: number;
+
+  /**
+   * Seconds between verification attempts. Default 10, range 5-300.
+   *
+   * @generated from field: uint32 verification_interval_seconds = 18;
+   */
+  verificationIntervalSeconds: number;
+
+  /**
+   * Rotation group ties logical entries of the same physical machine together.
+   * Operations are serialised per group, so two entries cannot each rotate the
+   * same machine. Empty means the Server is its own group.
+   *
+   * @generated from field: string rotation_group = 19;
+   */
+  rotationGroup: string;
 };
 
 /**
@@ -126,6 +173,22 @@ export type IPRotationConfigSecrets = Message<"neoline.v1.IPRotationConfigSecret
    * @generated from field: string endpoint_url = 1;
    */
   endpointUrl: string;
+
+  /**
+   * Business HTTPS URL checked after a rotation (https only). It must not carry
+   * userinfo, query, fragment or token-like path segments. An empty value keeps
+   * the stored one; sending the explicit clear flag removes it.
+   *
+   * @generated from field: string verify_https_url = 3;
+   */
+  verifyHttpsUrl: string;
+
+  /**
+   * Removes the stored verification URL.
+   *
+   * @generated from field: bool clear_verify_https_url = 4;
+   */
+  clearVerifyHttpsUrl: boolean;
 };
 
 /**
@@ -186,7 +249,8 @@ export const IPRotationCurrentIPSchema: GenMessage<IPRotationCurrentIP> = /*@__P
  */
 export type IPRotationAuthorization = Message<"neoline.v1.IPRotationAuthorization"> & {
   /**
-   * Admin identity (email) that submitted the request.
+   * Admin identity (email) that submitted the request. For a submit through
+   * MCP this names the MCP token, and authorized_by names the human.
    *
    * @generated from field: string actor = 1;
    */
@@ -238,6 +302,51 @@ export type IPRotationAuthorization = Message<"neoline.v1.IPRotationAuthorizatio
    * @generated from field: string expected_current_ip = 9;
    */
   expectedCurrentIp: string;
+
+  /**
+   * Human admin identity whose preflight confirmation authorized this
+   * operation. Equal to actor for a submit from an admin session; for MCP it
+   * is the human who confirmed, because an MCP token cannot authorize itself.
+   *
+   * @generated from field: string authorized_by = 10;
+   */
+  authorizedBy: string;
+
+  /**
+   * "api" or "mcp".
+   *
+   * @generated from field: string source = 11;
+   */
+  source: string;
+
+  /**
+   * Identifier of the preflight confirmation that was consumed.
+   *
+   * @generated from field: string confirmation_id = 12;
+   */
+  confirmationId: string;
+
+  /**
+   * DDNS hostname that had to converge, as configured at authorization time.
+   *
+   * @generated from field: string ddns_hostname = 13;
+   */
+  ddnsHostname: string;
+
+  /**
+   * Business HTTPS host that had to recover, as configured at authorization
+   * time. Empty when the Server has no service verification.
+   *
+   * @generated from field: string verify_https_host = 14;
+   */
+  verifyHttpsHost: string;
+
+  /**
+   * Verification window that applied to this operation.
+   *
+   * @generated from field: uint32 verification_timeout_seconds = 15;
+   */
+  verificationTimeoutSeconds: number;
 };
 
 /**
@@ -246,6 +355,47 @@ export type IPRotationAuthorization = Message<"neoline.v1.IPRotationAuthorizatio
  */
 export const IPRotationAuthorizationSchema: GenMessage<IPRotationAuthorization> = /*@__PURE__*/
   messageDesc(file_neoline_v1_ip_rotation, 3);
+
+/**
+ * IPRotationVerification is one independently recorded check of a rotation.
+ *
+ * @generated from message neoline.v1.IPRotationVerification
+ */
+export type IPRotationVerification = Message<"neoline.v1.IPRotationVerification"> & {
+  /**
+   * @generated from field: neoline.v1.IPRotationVerificationKind kind = 1;
+   */
+  kind: IPRotationVerificationKind;
+
+  /**
+   * @generated from field: neoline.v1.IPRotationVerificationState state = 2;
+   */
+  state: IPRotationVerificationState;
+
+  /**
+   * @generated from field: uint32 attempts = 3;
+   */
+  attempts: number;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp last_checked_at = 4;
+   */
+  lastCheckedAt?: Timestamp | undefined;
+
+  /**
+   * Short redacted detail, capped at 256 characters.
+   *
+   * @generated from field: string detail = 5;
+   */
+  detail: string;
+};
+
+/**
+ * Describes the message neoline.v1.IPRotationVerification.
+ * Use `create(IPRotationVerificationSchema)` to create a new message.
+ */
+export const IPRotationVerificationSchema: GenMessage<IPRotationVerification> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_ip_rotation, 4);
 
 /**
  * IPRotationOperation is the redacted history record of one rotation attempt.
@@ -286,7 +436,8 @@ export type IPRotationOperation = Message<"neoline.v1.IPRotationOperation"> & {
   previousIp: string;
 
   /**
-   * Set only when status is CHANGED.
+   * The new public IPv4 once it is established (from the provider or from an
+   * observation). Set only when the address is known to have changed.
    *
    * @generated from field: string result_ip = 7;
    */
@@ -325,6 +476,40 @@ export type IPRotationOperation = Message<"neoline.v1.IPRotationOperation"> & {
    * @generated from field: google.protobuf.Timestamp finished_at = 13;
    */
   finishedAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: neoline.v1.IPRotationExecutionState execution_state = 14;
+   */
+  executionState: IPRotationExecutionState;
+
+  /**
+   * One entry per verification kind, in kind order.
+   *
+   * @generated from field: repeated neoline.v1.IPRotationVerification verifications = 15;
+   */
+  verifications: IPRotationVerification[];
+
+  /**
+   * @generated from field: google.protobuf.Timestamp dispatched_at = 16;
+   */
+  dispatchedAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp verification_deadline_at = 17;
+   */
+  verificationDeadlineAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp next_verification_at = 18;
+   */
+  nextVerificationAt?: Timestamp | undefined;
+
+  /**
+   * The most recent independently observed public IPv4; empty until observed.
+   *
+   * @generated from field: string observed_ip = 19;
+   */
+  observedIp: string;
 };
 
 /**
@@ -332,7 +517,7 @@ export type IPRotationOperation = Message<"neoline.v1.IPRotationOperation"> & {
  * Use `create(IPRotationOperationSchema)` to create a new message.
  */
 export const IPRotationOperationSchema: GenMessage<IPRotationOperation> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 4);
+  messageDesc(file_neoline_v1_ip_rotation, 5);
 
 /**
  * @generated from message neoline.v1.GetIPRotationConfigRequest
@@ -349,7 +534,7 @@ export type GetIPRotationConfigRequest = Message<"neoline.v1.GetIPRotationConfig
  * Use `create(GetIPRotationConfigRequestSchema)` to create a new message.
  */
 export const GetIPRotationConfigRequestSchema: GenMessage<GetIPRotationConfigRequest> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 5);
+  messageDesc(file_neoline_v1_ip_rotation, 6);
 
 /**
  * @generated from message neoline.v1.GetIPRotationConfigResponse
@@ -373,7 +558,7 @@ export type GetIPRotationConfigResponse = Message<"neoline.v1.GetIPRotationConfi
  * Use `create(GetIPRotationConfigResponseSchema)` to create a new message.
  */
 export const GetIPRotationConfigResponseSchema: GenMessage<GetIPRotationConfigResponse> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 6);
+  messageDesc(file_neoline_v1_ip_rotation, 7);
 
 /**
  * @generated from message neoline.v1.UpsertIPRotationConfigRequest
@@ -398,7 +583,7 @@ export type UpsertIPRotationConfigRequest = Message<"neoline.v1.UpsertIPRotation
  * Use `create(UpsertIPRotationConfigRequestSchema)` to create a new message.
  */
 export const UpsertIPRotationConfigRequestSchema: GenMessage<UpsertIPRotationConfigRequest> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 7);
+  messageDesc(file_neoline_v1_ip_rotation, 8);
 
 /**
  * @generated from message neoline.v1.UpsertIPRotationConfigResponse
@@ -415,7 +600,7 @@ export type UpsertIPRotationConfigResponse = Message<"neoline.v1.UpsertIPRotatio
  * Use `create(UpsertIPRotationConfigResponseSchema)` to create a new message.
  */
 export const UpsertIPRotationConfigResponseSchema: GenMessage<UpsertIPRotationConfigResponse> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 8);
+  messageDesc(file_neoline_v1_ip_rotation, 9);
 
 /**
  * @generated from message neoline.v1.DeleteIPRotationConfigRequest
@@ -432,7 +617,7 @@ export type DeleteIPRotationConfigRequest = Message<"neoline.v1.DeleteIPRotation
  * Use `create(DeleteIPRotationConfigRequestSchema)` to create a new message.
  */
 export const DeleteIPRotationConfigRequestSchema: GenMessage<DeleteIPRotationConfigRequest> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 9);
+  messageDesc(file_neoline_v1_ip_rotation, 10);
 
 /**
  * @generated from message neoline.v1.DeleteIPRotationConfigResponse
@@ -445,7 +630,7 @@ export type DeleteIPRotationConfigResponse = Message<"neoline.v1.DeleteIPRotatio
  * Use `create(DeleteIPRotationConfigResponseSchema)` to create a new message.
  */
 export const DeleteIPRotationConfigResponseSchema: GenMessage<DeleteIPRotationConfigResponse> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 10);
+  messageDesc(file_neoline_v1_ip_rotation, 11);
 
 /**
  * SetIPRotationCurrentIPRequest records an admin-verified address and marks
@@ -470,7 +655,7 @@ export type SetIPRotationCurrentIPRequest = Message<"neoline.v1.SetIPRotationCur
  * Use `create(SetIPRotationCurrentIPRequestSchema)` to create a new message.
  */
 export const SetIPRotationCurrentIPRequestSchema: GenMessage<SetIPRotationCurrentIPRequest> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 11);
+  messageDesc(file_neoline_v1_ip_rotation, 12);
 
 /**
  * @generated from message neoline.v1.SetIPRotationCurrentIPResponse
@@ -487,11 +672,12 @@ export type SetIPRotationCurrentIPResponse = Message<"neoline.v1.SetIPRotationCu
  * Use `create(SetIPRotationCurrentIPResponseSchema)` to create a new message.
  */
 export const SetIPRotationCurrentIPResponseSchema: GenMessage<SetIPRotationCurrentIPResponse> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 12);
+  messageDesc(file_neoline_v1_ip_rotation, 13);
 
 /**
  * PreflightIPRotationRequest checks eligibility from stored state only. It
- * never contacts the provider and never creates an operation.
+ * never contacts the provider and never creates an operation. A successful
+ * preflight returns a confirmation token that a submit must present.
  *
  * @generated from message neoline.v1.PreflightIPRotationRequest
  */
@@ -507,7 +693,7 @@ export type PreflightIPRotationRequest = Message<"neoline.v1.PreflightIPRotation
  * Use `create(PreflightIPRotationRequestSchema)` to create a new message.
  */
 export const PreflightIPRotationRequestSchema: GenMessage<PreflightIPRotationRequest> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 13);
+  messageDesc(file_neoline_v1_ip_rotation, 14);
 
 /**
  * @generated from message neoline.v1.PreflightIPRotationResponse
@@ -544,6 +730,61 @@ export type PreflightIPRotationResponse = Message<"neoline.v1.PreflightIPRotatio
    * @generated from field: google.protobuf.Timestamp checked_at = 6;
    */
   checkedAt?: Timestamp | undefined;
+
+  /**
+   * Short-lived, single-use token binding the Server, the current IPv4, the
+   * config revision and the admin who confirmed. Empty when not eligible.
+   *
+   * @generated from field: string confirmation_id = 7;
+   */
+  confirmationId: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp confirmation_expires_at = 8;
+   */
+  confirmationExpiresAt?: Timestamp | undefined;
+
+  /**
+   * What the operation will do, for display before confirming.
+   *
+   * @generated from field: string expected_previous_ip = 9;
+   */
+  expectedPreviousIp: string;
+
+  /**
+   * The provider endpoint host the POST will go to.
+   *
+   * @generated from field: string target_endpoint_host = 10;
+   */
+  targetEndpointHost: string;
+
+  /**
+   * The DDNS hostname that must converge; empty when not verified.
+   *
+   * @generated from field: string ddns_hostname = 11;
+   */
+  ddnsHostname: string;
+
+  /**
+   * The business HTTPS host that must recover; empty when not verified.
+   *
+   * @generated from field: string verify_https_host = 12;
+   */
+  verifyHttpsHost: string;
+
+  /**
+   * How long the impact window may last, in seconds.
+   *
+   * @generated from field: uint32 verification_timeout_seconds = 13;
+   */
+  verificationTimeoutSeconds: number;
+
+  /**
+   * Human-readable, redacted impact statement.
+   *
+   * @generated from field: string impact_summary = 14;
+   */
+  impactSummary: string;
 };
 
 /**
@@ -551,7 +792,7 @@ export type PreflightIPRotationResponse = Message<"neoline.v1.PreflightIPRotatio
  * Use `create(PreflightIPRotationResponseSchema)` to create a new message.
  */
 export const PreflightIPRotationResponseSchema: GenMessage<PreflightIPRotationResponse> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 14);
+  messageDesc(file_neoline_v1_ip_rotation, 15);
 
 /**
  * @generated from message neoline.v1.SubmitIPRotationRequest
@@ -584,6 +825,15 @@ export type SubmitIPRotationRequest = Message<"neoline.v1.SubmitIPRotationReques
    * @generated from field: string reason = 4;
    */
   reason: string;
+
+  /**
+   * The confirmation_id returned by a preflight. Required: a submit that does
+   * not present a live confirmation for this Server, address and config
+   * revision is refused before anything is recorded.
+   *
+   * @generated from field: string confirmation_id = 5;
+   */
+  confirmationId: string;
 };
 
 /**
@@ -591,7 +841,7 @@ export type SubmitIPRotationRequest = Message<"neoline.v1.SubmitIPRotationReques
  * Use `create(SubmitIPRotationRequestSchema)` to create a new message.
  */
 export const SubmitIPRotationRequestSchema: GenMessage<SubmitIPRotationRequest> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 15);
+  messageDesc(file_neoline_v1_ip_rotation, 16);
 
 /**
  * @generated from message neoline.v1.SubmitIPRotationResponse
@@ -615,7 +865,7 @@ export type SubmitIPRotationResponse = Message<"neoline.v1.SubmitIPRotationRespo
  * Use `create(SubmitIPRotationResponseSchema)` to create a new message.
  */
 export const SubmitIPRotationResponseSchema: GenMessage<SubmitIPRotationResponse> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 16);
+  messageDesc(file_neoline_v1_ip_rotation, 17);
 
 /**
  * @generated from message neoline.v1.GetIPRotationOperationRequest
@@ -637,7 +887,7 @@ export type GetIPRotationOperationRequest = Message<"neoline.v1.GetIPRotationOpe
  * Use `create(GetIPRotationOperationRequestSchema)` to create a new message.
  */
 export const GetIPRotationOperationRequestSchema: GenMessage<GetIPRotationOperationRequest> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 17);
+  messageDesc(file_neoline_v1_ip_rotation, 18);
 
 /**
  * @generated from message neoline.v1.GetIPRotationOperationResponse
@@ -654,7 +904,7 @@ export type GetIPRotationOperationResponse = Message<"neoline.v1.GetIPRotationOp
  * Use `create(GetIPRotationOperationResponseSchema)` to create a new message.
  */
 export const GetIPRotationOperationResponseSchema: GenMessage<GetIPRotationOperationResponse> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 18);
+  messageDesc(file_neoline_v1_ip_rotation, 19);
 
 /**
  * @generated from message neoline.v1.ListIPRotationOperationsRequest
@@ -681,7 +931,7 @@ export type ListIPRotationOperationsRequest = Message<"neoline.v1.ListIPRotation
  * Use `create(ListIPRotationOperationsRequestSchema)` to create a new message.
  */
 export const ListIPRotationOperationsRequestSchema: GenMessage<ListIPRotationOperationsRequest> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 19);
+  messageDesc(file_neoline_v1_ip_rotation, 20);
 
 /**
  * @generated from message neoline.v1.ListIPRotationOperationsResponse
@@ -705,7 +955,74 @@ export type ListIPRotationOperationsResponse = Message<"neoline.v1.ListIPRotatio
  * Use `create(ListIPRotationOperationsResponseSchema)` to create a new message.
  */
 export const ListIPRotationOperationsResponseSchema: GenMessage<ListIPRotationOperationsResponse> = /*@__PURE__*/
-  messageDesc(file_neoline_v1_ip_rotation, 20);
+  messageDesc(file_neoline_v1_ip_rotation, 21);
+
+/**
+ * ResolveIPRotationOperationRequest is the manual check-in for an operation
+ * whose outcome is unknown or whose service did not recover. It performs
+ * read-only observation only: it never sends another POST.
+ *
+ * @generated from message neoline.v1.ResolveIPRotationOperationRequest
+ */
+export type ResolveIPRotationOperationRequest = Message<"neoline.v1.ResolveIPRotationOperationRequest"> & {
+  /**
+   * @generated from field: string server_id = 1;
+   */
+  serverId: string;
+
+  /**
+   * @generated from field: string operation_id = 2;
+   */
+  operationId: string;
+
+  /**
+   * The IPv4 the admin observed, if they have one. Empty means "observe what
+   * you can and report". When present it is validated as a public IPv4.
+   *
+   * @generated from field: string observed_ip = 3;
+   */
+  observedIp: string;
+
+  /**
+   * Set by the admin to assert the current public IPv4 after checking the
+   * Server. Only used when observation is inconclusive; the operation still
+   * resolves from observation when it is conclusive.
+   *
+   * @generated from field: bool confirm_observed_ip = 4;
+   */
+  confirmObservedIp: boolean;
+};
+
+/**
+ * Describes the message neoline.v1.ResolveIPRotationOperationRequest.
+ * Use `create(ResolveIPRotationOperationRequestSchema)` to create a new message.
+ */
+export const ResolveIPRotationOperationRequestSchema: GenMessage<ResolveIPRotationOperationRequest> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_ip_rotation, 22);
+
+/**
+ * @generated from message neoline.v1.ResolveIPRotationOperationResponse
+ */
+export type ResolveIPRotationOperationResponse = Message<"neoline.v1.ResolveIPRotationOperationResponse"> & {
+  /**
+   * @generated from field: neoline.v1.IPRotationOperation operation = 1;
+   */
+  operation?: IPRotationOperation | undefined;
+
+  /**
+   * True when the resolver could reach a conclusion from observation.
+   *
+   * @generated from field: bool resolved = 2;
+   */
+  resolved: boolean;
+};
+
+/**
+ * Describes the message neoline.v1.ResolveIPRotationOperationResponse.
+ * Use `create(ResolveIPRotationOperationResponseSchema)` to create a new message.
+ */
+export const ResolveIPRotationOperationResponseSchema: GenMessage<ResolveIPRotationOperationResponse> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_ip_rotation, 23);
 
 /**
  * IPRotationProviderKind selects how a Server's public IPv4 is changed. Every
@@ -803,10 +1120,17 @@ export const IPRotationIPStateSchema: GenEnum<IPRotationIPState> = /*@__PURE__*/
  *
  * ACCEPTED and OUTCOME_UNKNOWN are in-flight: at most one operation per Server
  * may be in either state, which is what serialises rotations per Server.
- * CHANGED, UNCHANGED and RECOVERY_FAILED are terminal.
+ * CHANGED, UNCHANGED, FAILED, SERVICE_UNRECOVERED and RECOVERY_FAILED are
+ * terminal.
  *
- * 	ACCEPTED        -> CHANGED | UNCHANGED | OUTCOME_UNKNOWN
- * 	OUTCOME_UNKNOWN -> CHANGED | UNCHANGED | RECOVERY_FAILED
+ * 	ACCEPTED        -> CHANGED | UNCHANGED | FAILED | SERVICE_UNRECOVERED
+ * 	                 | OUTCOME_UNKNOWN
+ * 	OUTCOME_UNKNOWN -> CHANGED | UNCHANGED | FAILED | SERVICE_UNRECOVERED
+ * 	                 | RECOVERY_FAILED
+ *
+ * The five terminal outcomes are deliberately distinct, because "the provider
+ * answered 2xx" is not success: only CHANGED means every configured
+ * verification passed.
  *
  * @generated from enum neoline.v1.IPRotationOperationStatus
  */
@@ -824,14 +1148,15 @@ export enum IPRotationOperationStatus {
   IP_ROTATION_OPERATION_STATUS_ACCEPTED = 1,
 
   /**
-   * The provider confirmed a new public IPv4 different from the previous one.
+   * Success: the public IPv4 changed and every configured verification
+   * (address change, DDNS convergence, business HTTPS/TLS) passed.
    *
    * @generated from enum value: IP_ROTATION_OPERATION_STATUS_CHANGED = 2;
    */
   IP_ROTATION_OPERATION_STATUS_CHANGED = 2,
 
   /**
-   * The provider confirmed the address was not changed.
+   * The provider confirmed the address did not change. No harm was done.
    *
    * @generated from enum value: IP_ROTATION_OPERATION_STATUS_UNCHANGED = 3;
    */
@@ -852,6 +1177,23 @@ export enum IPRotationOperationStatus {
    * @generated from enum value: IP_ROTATION_OPERATION_STATUS_RECOVERY_FAILED = 5;
    */
   IP_ROTATION_OPERATION_STATUS_RECOVERY_FAILED = 5,
+
+  /**
+   * Definite failure: the provider rejected the request, or it was proven not
+   * to have been delivered. The address is known and unchanged.
+   *
+   * @generated from enum value: IP_ROTATION_OPERATION_STATUS_FAILED = 6;
+   */
+  IP_ROTATION_OPERATION_STATUS_FAILED = 6,
+
+  /**
+   * The public IPv4 changed but a required verification did not pass before
+   * the deadline (DDNS did not converge, or the business HTTPS/TLS check
+   * failed). The address is known; the service needs attention.
+   *
+   * @generated from enum value: IP_ROTATION_OPERATION_STATUS_SERVICE_UNRECOVERED = 7;
+   */
+  IP_ROTATION_OPERATION_STATUS_SERVICE_UNRECOVERED = 7,
 }
 
 /**
@@ -906,6 +1248,63 @@ export enum IPRotationErrorCode {
    * @generated from enum value: IP_ROTATION_ERROR_CODE_RECOVERY_EXHAUSTED = 7;
    */
   IP_ROTATION_ERROR_CODE_RECOVERY_EXHAUSTED = 7,
+
+  /**
+   * The process died after recording the execution intent but before the POST
+   * was dispatched, so nothing was sent and the address is unchanged.
+   *
+   * @generated from enum value: IP_ROTATION_ERROR_CODE_EXECUTION_NOT_DISPATCHED = 8;
+   */
+  IP_ROTATION_ERROR_CODE_EXECUTION_NOT_DISPATCHED = 8,
+
+  /**
+   * The public IPv4 changed but the configured DDNS name did not converge.
+   *
+   * @generated from enum value: IP_ROTATION_ERROR_CODE_DDNS_NOT_CONVERGED = 9;
+   */
+  IP_ROTATION_ERROR_CODE_DDNS_NOT_CONVERGED = 9,
+
+  /**
+   * The public IPv4 changed but the configured business HTTPS/TLS check failed.
+   *
+   * @generated from enum value: IP_ROTATION_ERROR_CODE_SERVICE_UNHEALTHY = 10;
+   */
+  IP_ROTATION_ERROR_CODE_SERVICE_UNHEALTHY = 10,
+
+  /**
+   * The config revision changed between confirmation and execution.
+   *
+   * @generated from enum value: IP_ROTATION_ERROR_CODE_CONFIG_CHANGED = 11;
+   */
+  IP_ROTATION_ERROR_CODE_CONFIG_CHANGED = 11,
+
+  /**
+   * The confirmation expired before submission.
+   *
+   * @generated from enum value: IP_ROTATION_ERROR_CODE_CONFIRMATION_EXPIRED = 12;
+   */
+  IP_ROTATION_ERROR_CODE_CONFIRMATION_EXPIRED = 12,
+
+  /**
+   * The confirmation does not match the Server, address or config revision.
+   *
+   * @generated from enum value: IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH = 13;
+   */
+  IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH = 13,
+
+  /**
+   * The recorded current IPv4 changed between confirmation and submission.
+   *
+   * @generated from enum value: IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED = 14;
+   */
+  IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED = 14,
+
+  /**
+   * The credential reference could not be resolved, so nothing was sent.
+   *
+   * @generated from enum value: IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE = 15;
+   */
+  IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE = 15,
 }
 
 /**
@@ -913,6 +1312,103 @@ export enum IPRotationErrorCode {
  */
 export const IPRotationErrorCodeSchema: GenEnum<IPRotationErrorCode> = /*@__PURE__*/
   enumDesc(file_neoline_v1_ip_rotation, 4);
+
+/**
+ * IPRotationVerificationKind is one independently recorded check of a rotation.
+ * Each kind settles on its own; the operation only succeeds when all required
+ * kinds passed.
+ *
+ * @generated from enum neoline.v1.IPRotationVerificationKind
+ */
+export enum IPRotationVerificationKind {
+  /**
+   * @generated from enum value: IP_ROTATION_VERIFICATION_KIND_UNSPECIFIED = 0;
+   */
+  IP_ROTATION_VERIFICATION_KIND_UNSPECIFIED = 0,
+
+  /**
+   * The provider acknowledged the request (HTTP 2xx on the configured code).
+   *
+   * @generated from enum value: IP_ROTATION_VERIFICATION_KIND_PROVIDER_ACCEPTED = 1;
+   */
+  IP_ROTATION_VERIFICATION_KIND_PROVIDER_ACCEPTED = 1,
+
+  /**
+   * The Server's public IPv4 is observed to differ from the previous address.
+   *
+   * @generated from enum value: IP_ROTATION_VERIFICATION_KIND_PUBLIC_IP_CHANGED = 2;
+   */
+  IP_ROTATION_VERIFICATION_KIND_PUBLIC_IP_CHANGED = 2,
+
+  /**
+   * The configured DDNS name resolves to the new address.
+   *
+   * @generated from enum value: IP_ROTATION_VERIFICATION_KIND_DDNS_CONVERGED = 3;
+   */
+  IP_ROTATION_VERIFICATION_KIND_DDNS_CONVERGED = 3,
+
+  /**
+   * The configured business HTTPS endpoint completes a verified TLS handshake.
+   *
+   * @generated from enum value: IP_ROTATION_VERIFICATION_KIND_SERVICE_RECOVERED = 4;
+   */
+  IP_ROTATION_VERIFICATION_KIND_SERVICE_RECOVERED = 4,
+}
+
+/**
+ * Describes the enum neoline.v1.IPRotationVerificationKind.
+ */
+export const IPRotationVerificationKindSchema: GenEnum<IPRotationVerificationKind> = /*@__PURE__*/
+  enumDesc(file_neoline_v1_ip_rotation, 5);
+
+/**
+ * IPRotationVerificationState is the state of one verification kind.
+ *
+ * @generated from enum neoline.v1.IPRotationVerificationState
+ */
+export enum IPRotationVerificationState {
+  /**
+   * @generated from enum value: IP_ROTATION_VERIFICATION_STATE_UNSPECIFIED = 0;
+   */
+  IP_ROTATION_VERIFICATION_STATE_UNSPECIFIED = 0,
+
+  /**
+   * Not yet observed (or waiting for the next retry).
+   *
+   * @generated from enum value: IP_ROTATION_VERIFICATION_STATE_PENDING = 1;
+   */
+  IP_ROTATION_VERIFICATION_STATE_PENDING = 1,
+
+  /**
+   * @generated from enum value: IP_ROTATION_VERIFICATION_STATE_PASSED = 2;
+   */
+  IP_ROTATION_VERIFICATION_STATE_PASSED = 2,
+
+  /**
+   * @generated from enum value: IP_ROTATION_VERIFICATION_STATE_FAILED = 3;
+   */
+  IP_ROTATION_VERIFICATION_STATE_FAILED = 3,
+
+  /**
+   * Not required for this Server's config.
+   *
+   * @generated from enum value: IP_ROTATION_VERIFICATION_STATE_SKIPPED = 4;
+   */
+  IP_ROTATION_VERIFICATION_STATE_SKIPPED = 4,
+
+  /**
+   * Observed but not conclusive; retried until the deadline.
+   *
+   * @generated from enum value: IP_ROTATION_VERIFICATION_STATE_INCONCLUSIVE = 5;
+   */
+  IP_ROTATION_VERIFICATION_STATE_INCONCLUSIVE = 5,
+}
+
+/**
+ * Describes the enum neoline.v1.IPRotationVerificationState.
+ */
+export const IPRotationVerificationStateSchema: GenEnum<IPRotationVerificationState> = /*@__PURE__*/
+  enumDesc(file_neoline_v1_ip_rotation, 6);
 
 /**
  * IPRotationPreflightIssue is a reason a rotation cannot be submitted now.
@@ -959,13 +1455,71 @@ export enum IPRotationPreflightIssue {
    * @generated from enum value: IP_ROTATION_PREFLIGHT_ISSUE_OPERATION_IN_FLIGHT = 7;
    */
   IP_ROTATION_PREFLIGHT_ISSUE_OPERATION_IN_FLIGHT = 7,
+
+  /**
+   * The configured credential reference cannot be resolved right now, so the
+   * request could not be authorized at execution time.
+   *
+   * @generated from enum value: IP_ROTATION_PREFLIGHT_ISSUE_CREDENTIAL_UNAVAILABLE = 8;
+   */
+  IP_ROTATION_PREFLIGHT_ISSUE_CREDENTIAL_UNAVAILABLE = 8,
 }
 
 /**
  * Describes the enum neoline.v1.IPRotationPreflightIssue.
  */
 export const IPRotationPreflightIssueSchema: GenEnum<IPRotationPreflightIssue> = /*@__PURE__*/
-  enumDesc(file_neoline_v1_ip_rotation, 5);
+  enumDesc(file_neoline_v1_ip_rotation, 7);
+
+/**
+ * IPRotationExecutionState is the executor's progress through the one POST.
+ * It is separate from the operation status because the dispatch marker is what
+ * guarantees at-most-once delivery: PENDING_DISPATCH means nothing was sent,
+ * DISPATCHING means a POST may have been sent and must never be repeated.
+ *
+ * @generated from enum neoline.v1.IPRotationExecutionState
+ */
+export enum IPRotationExecutionState {
+  /**
+   * @generated from enum value: IP_ROTATION_EXECUTION_STATE_UNSPECIFIED = 0;
+   */
+  IP_ROTATION_EXECUTION_STATE_UNSPECIFIED = 0,
+
+  /**
+   * The execution intent is durable and no POST has been sent.
+   *
+   * @generated from enum value: IP_ROTATION_EXECUTION_STATE_PENDING_DISPATCH = 1;
+   */
+  IP_ROTATION_EXECUTION_STATE_PENDING_DISPATCH = 1,
+
+  /**
+   * A POST has been started. Whether it reached the provider is unknown until
+   * the result is recorded; it is never sent again.
+   *
+   * @generated from enum value: IP_ROTATION_EXECUTION_STATE_DISPATCHING = 2;
+   */
+  IP_ROTATION_EXECUTION_STATE_DISPATCHING = 2,
+
+  /**
+   * The provider answered; post-change verification is running.
+   *
+   * @generated from enum value: IP_ROTATION_EXECUTION_STATE_VERIFYING = 3;
+   */
+  IP_ROTATION_EXECUTION_STATE_VERIFYING = 3,
+
+  /**
+   * No further work; the operation is terminal.
+   *
+   * @generated from enum value: IP_ROTATION_EXECUTION_STATE_FINISHED = 4;
+   */
+  IP_ROTATION_EXECUTION_STATE_FINISHED = 4,
+}
+
+/**
+ * Describes the enum neoline.v1.IPRotationExecutionState.
+ */
+export const IPRotationExecutionStateSchema: GenEnum<IPRotationExecutionState> = /*@__PURE__*/
+  enumDesc(file_neoline_v1_ip_rotation, 8);
 
 /**
  * IPRotationService manages manual public-IPv4 rotation for individual Servers.
@@ -1036,6 +1590,14 @@ export const IPRotationService: GenService<{
     methodKind: "unary";
     input: typeof ListIPRotationOperationsRequestSchema;
     output: typeof ListIPRotationOperationsResponseSchema;
+  },
+  /**
+   * @generated from rpc neoline.v1.IPRotationService.ResolveIPRotationOperation
+   */
+  resolveIPRotationOperation: {
+    methodKind: "unary";
+    input: typeof ResolveIPRotationOperationRequestSchema;
+    output: typeof ResolveIPRotationOperationResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_neoline_v1_ip_rotation, 0);

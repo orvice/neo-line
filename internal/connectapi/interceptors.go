@@ -47,7 +47,7 @@ func requiresAdmin(procedure string) bool {
 		return false
 	}
 	switch service {
-	case "SshService", "McpTokenService", "DataService", "CertificateAccessTokenService", "DNSProviderAccountService", "CertificateIssuerService", "ManagedCertificateService":
+	case "SshService", "McpTokenService", "DataService", "CertificateAccessTokenService", "DNSProviderAccountService", "CertificateIssuerService", "ManagedCertificateService", "IPRotationService":
 		return true
 	}
 	return strings.HasPrefix(method, "Create") ||
@@ -173,6 +173,12 @@ func auditAction(procedure string) string {
 		return "update"
 	case strings.HasPrefix(method, "Delete"), method == "Logout":
 		return "delete"
+	case method == "SubmitIPRotation", method == "ResolveIPRotationOperation":
+		return "execute"
+	case method == "PreflightIPRotation":
+		return "preflight"
+	case method == "UpsertIPRotationConfig", method == "SetIPRotationCurrentIP":
+		return "configure"
 	case method == "ExportConfig":
 		return "export"
 	case method == "ImportConfig":
@@ -211,6 +217,8 @@ func auditResourceType(procedure string) string {
 		return "certificate_access_token"
 	case "SshService":
 		return "ssh"
+	case "IPRotationService":
+		return "ip_rotation"
 	case "DataService":
 		return "config"
 	default:
@@ -228,9 +236,15 @@ func auditResourceID(msg any) string {
 	type managedCertificateID interface{ GetManagedCertificateId() string }
 	type serverID interface{ GetServerId() string }
 	type tokenID interface{ GetTokenId() string }
+	type operationID interface{ GetOperationId() string }
 
 	if m, ok := msg.(monitorID); ok && m.GetMonitorId() != "" {
 		return m.GetMonitorId()
+	}
+	// IP rotation operations are identified by their operation id when present,
+	// so the audit entry points at the attempt rather than only the Server.
+	if m, ok := msg.(operationID); ok && m.GetOperationId() != "" {
+		return m.GetOperationId()
 	}
 	if m, ok := msg.(serverID); ok && m.GetServerId() != "" {
 		return m.GetServerId()

@@ -187,23 +187,29 @@ Down > Critical > Warning > Unknown > Healthy
 
 ## Server IP 轮换
 
-**状态：** 契约与存储基础（T1）、HTTP POST Provider 与凭据保护（T2）已实现；服务处理器、恢复 worker 与界面为规划中
+**状态：** 已实现（T1–T6）：数据模型与契约、HTTP POST Provider、异步执行与恢复、Admin API、管理界面、MCP 工具与文档
 
 支持对单台 Server 手动更换公网 IPv4（首版仅 TW1、VN1，共用 HTTP POST Provider，各自独立配置）。**不** 支持自动触发，也不接 Grafana、CloudSigma 或通用工作流。
 
-当前已落地：
+用户目标：管理员在 Server 详情页发起一次 **经确认** 的换 IP，查看真实进度、结果和脱敏历史，并且能区分「服务商已受理」「公网 IP 已变化」「业务已恢复」。同一台物理服务器的多个逻辑入口不会重复触发。
 
-- `IPRotationService` Protobuf 契约（配置、预检、提交、查询），以及 Go / TypeScript 绑定
-- MongoDB collection：`ip_rotation_configs`（只存合规端点与 `credential_ref`，不含任何内联秘密）、`ip_rotation_states`（当前 IP 及可信度）、`ip_rotation_operations`（脱敏历史与授权快照）
-- 操作状态：`accepted`、`changed`、`unchanged`、`outcome_unknown`、`recovery_failed`
-- 存储约束：幂等键按 Server 唯一；每台 Server 同时最多一个进行中（`accepted` / `outcome_unknown`）的操作
-- 脱敏：读取接口不返回端点 URL；MongoDB 不保存内联凭据或带授权的 URL（[ADR-0006](./adr/0006-ip-rotation-no-authorization-in-mongodb.md)）；操作历史、审计元数据不含端点、凭据、请求体或原始响应
+已落地：
+
+- `IPRotationService` Protobuf 契约（配置、预检、提交、进度、历史、人工核查）与 Go / TypeScript 绑定；全部 RPC 仅 Admin 可调用
+- MongoDB collection：`ip_rotation_configs`（只存合规端点与 `credential_ref`）、`ip_rotation_states`（当前 IP 及可信度）、`ip_rotation_operations`（脱敏历史、授权快照与逐项验证）、`ip_rotation_confirmations`（短期、一次性确认，TTL 索引自动过期）
+- 操作状态：`accepted`、`changed`、`unchanged`、`failed`、`service_unrecovered`、`outcome_unknown`、`recovery_failed`。只有 `changed` 表示 **成功**；HTTP 2xx 仅是「服务商已受理」
+- 存储约束：幂等键按 Server 唯一；每个 **轮换槽位**（Server，或同一 `rotation_group` 的全部逻辑入口）同时最多一个进行中操作
+- 异步执行（`internal/iprotation/executor`）：发送前以 compare-and-set 持久化执行意图（`pending_dispatch → dispatching`），因此并发提交、重复点击、多副本与租约接管都不会产生第二次 POST；崩溃或超时后只做只读核查，禁止重发，未解除不确定状态前阻止新操作
+- 验证可重试、换 IP 请求不可重试：分别记录「服务商受理」「公网 IP 变化」「DDNS 收敛」「业务 HTTPS/TLS 恢复」，全部通过才报告 `changed`；地址已变但验证未通过则为 `service_unrecovered`
+- 脱敏：读取接口不返回端点 URL 或业务校验 URL；MongoDB 不保存内联凭据或带授权的 URL（[ADR-0006](./adr/0006-ip-rotation-no-authorization-in-mongodb.md)）；操作历史、审计元数据不含端点、凭据、请求体或原始响应
 - HTTP POST Provider（`internal/iprotation/httppost`）：两台 Server 共用实现、各自独立绑定；只按已存配置构造，调用方不能传入 URL
   - 默认策略：仅 `https`、TLS 1.2+ 且始终校验证书；拒绝回环、内网、链路本地、CGNAT 等目的地址（在拨号时按解析后的 IP 检查）；不跟随重定向；不使用代理
   - 超时默认 15 秒（1–60 秒）、响应最多读取 64 KiB；每次 `Submit` 只发送 **一次** POST，不重试，连接建立后的任何失败一律视为 `outcome_unknown`
-  - 凭据 **只** 能以 `credential_ref`（环境变量 `NEOLINE_IP_ROTATION_CREDENTIAL_<REF>`）引用；内联凭据被拒绝，含 userinfo / query / fragment / token 形 path 的端点被拒绝；启动时清理遗留的内联凭据与带授权的端点（配置被停用，需重新配置）；端点与凭据在日志、错误、JSON、`fmt` 输出中一律显示为 `[redacted]`
+  - 凭据 **只** 能以 `credential_ref`（环境变量 `NEOLINE_IP_ROTATION_CREDENTIAL_<REF>`）引用；内联凭据被拒绝，含 userinfo / query / fragment / token 形 path 的端点被拒绝；启动时清理遗留的内联凭据与带授权的端点；端点与凭据在日志、错误、JSON、`fmt` 输出中一律显示为 `[redacted]`
+- 管理界面：Server 详情页新增「IP Rotation」页签，展示配置状态、当前 IP、进度、逐项验证与历史；提交前展示目标端点、旧 IP 与验证要求；覆盖无权限、未配置、重复提交、确认失效、结果未知与服务未恢复
+- MCP 工具：`get_ip_rotation`、`list_ip_rotation_operations`、`preflight_ip_rotation`、`submit_ip_rotation`、`get_ip_rotation_operation`、`resolve_ip_rotation_operation`。与 Admin API 共用同一授权与验证逻辑；`preflight_ip_rotation` / `submit_ip_rotation` 必须给出确认换 IP 的 **人类管理员**（`confirmed_by`），MCP token 不能自行授权
 
-详见 [Server IP 轮换 — 数据模型与契约](./server-ip-rotation.md)。
+详见 [Server IP 轮换 — 契约、执行与运维](./server-ip-rotation.md)。
 
 ## 端口探测
 

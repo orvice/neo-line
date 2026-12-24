@@ -50,7 +50,7 @@ func (f *Factory) ProviderFor(ctx context.Context, serverID string, wantRevision
 	}
 	cfg, err := f.Configs.GetIPRotationConfig(ctx, serverID)
 	if err != nil {
-		if errors.Is(err, mongo.ErrNoDocuments) {
+		if errors.Is(err, mongo.ErrNoDocuments) || errors.Is(err, store.ErrIPRotationConfigNotFound) {
 			return nil, ErrNotConfigured
 		}
 		return nil, err

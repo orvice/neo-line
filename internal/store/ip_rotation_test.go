@@ -438,7 +438,7 @@ func TestIPRotationIndexDefinitions(t *testing.T) {
 	for name, want := range map[string]string{
 		"uniq_id":                     "id",
 		"uniq_server_idempotency_key": "server_id,idempotency_key",
-		"uniq_inflight_per_server":    "server_id",
+		"uniq_inflight_per_slot":      "slot_key",
 	} {
 		idx, ok := ops[name]
 		if !ok || !idx.unique || keysOf(idx.keys) != want {
@@ -449,9 +449,9 @@ func TestIPRotationIndexDefinitions(t *testing.T) {
 		t.Error("history index must not be unique")
 	}
 	// The partial filter must cover exactly the in-flight statuses.
-	pf, ok := ops["uniq_inflight_per_server"].partial.(bson.M)
+	pf, ok := ops["uniq_inflight_per_slot"].partial.(bson.M)
 	if !ok {
-		t.Fatalf("partial filter %T", ops["uniq_inflight_per_server"].partial)
+		t.Fatalf("partial filter %T", ops["uniq_inflight_per_slot"].partial)
 	}
 	in := pf["status"].(bson.M)["$in"].([]string)
 	if strings.Join(in, ",") != "accepted,outcome_unknown" {

@@ -102,10 +102,22 @@ type Store interface {
 	GetIPRotationCurrentIP(ctx context.Context, serverID string) (IPRotationCurrentIP, error)
 	SetIPRotationCurrentIP(ctx context.Context, serverID, address string) (IPRotationCurrentIP, error)
 	FindInFlightIPRotationOperation(ctx context.Context, serverID string) (IPRotationOperation, error)
+	FindIPRotationInFlightForSlot(ctx context.Context, slotKey string) (IPRotationOperation, error)
+	FindIPRotationOperationByIdempotencyKey(ctx context.Context, serverID, key string) (IPRotationOperation, error)
 	CreateIPRotationOperation(ctx context.Context, op IPRotationOperation) (IPRotationOperation, bool, error)
 	GetIPRotationOperation(ctx context.Context, serverID, id string) (IPRotationOperation, error)
 	ListIPRotationOperations(ctx context.Context, serverID string, limit int64, pageToken string) ([]IPRotationOperation, string, error)
 	CompleteIPRotationOperation(ctx context.Context, c IPRotationCompletion) (IPRotationOperation, error)
+	ClaimIPRotationDispatch(ctx context.Context, opID string, now time.Time, lease time.Duration) (IPRotationOperation, error)
+	MarkIPRotationVerifying(ctx context.Context, opID string, httpStatus uint32, resultIP string, deadline, next time.Time, verifications []IPRotationVerification, now time.Time) (IPRotationOperation, error)
+	RecordIPRotationVerifications(ctx context.Context, opID string, verifications []IPRotationVerification, observedIP string, next *time.Time, now time.Time) (IPRotationOperation, error)
+	ListIPRotationDispatchCandidates(ctx context.Context, now time.Time, limit int64) ([]IPRotationDispatchCandidate, error)
+	ListIPRotationVerificationCandidates(ctx context.Context, now time.Time, limit int64) ([]IPRotationDispatchCandidate, error)
+	ListIPRotationUnresolvedOperations(ctx context.Context, now time.Time, lease time.Duration, limit int64) ([]IPRotationOperation, error)
+	CreateIPRotationConfirmation(ctx context.Context, c IPRotationConfirmation) (IPRotationConfirmation, error)
+	GetIPRotationConfirmation(ctx context.Context, id string) (IPRotationConfirmation, error)
+	ConsumeIPRotationConfirmation(ctx context.Context, id, serverID, expectedIP string, revision uint64, confirmedBy string, now time.Time) (IPRotationConfirmation, error)
+	ReleaseIPRotationConfirmation(ctx context.Context, id string) error
 
 	ListCheckResults(ctx context.Context, serverID, monitorID string, limit int64, pageToken string, start, end *time.Time) ([]CheckResult, string, error)
 	// SaveCheckResult persists a probe result and returns the monitor's prior

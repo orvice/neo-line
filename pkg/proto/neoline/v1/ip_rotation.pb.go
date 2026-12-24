@@ -181,19 +181,27 @@ func (IPRotationIPState) EnumDescriptor() ([]byte, []int) {
 //
 // ACCEPTED and OUTCOME_UNKNOWN are in-flight: at most one operation per Server
 // may be in either state, which is what serialises rotations per Server.
-// CHANGED, UNCHANGED and RECOVERY_FAILED are terminal.
+// CHANGED, UNCHANGED, FAILED, SERVICE_UNRECOVERED and RECOVERY_FAILED are
+// terminal.
 //
-//	ACCEPTED        -> CHANGED | UNCHANGED | OUTCOME_UNKNOWN
-//	OUTCOME_UNKNOWN -> CHANGED | UNCHANGED | RECOVERY_FAILED
+//	ACCEPTED        -> CHANGED | UNCHANGED | FAILED | SERVICE_UNRECOVERED
+//	                 | OUTCOME_UNKNOWN
+//	OUTCOME_UNKNOWN -> CHANGED | UNCHANGED | FAILED | SERVICE_UNRECOVERED
+//	                 | RECOVERY_FAILED
+//
+// The five terminal outcomes are deliberately distinct, because "the provider
+// answered 2xx" is not success: only CHANGED means every configured
+// verification passed.
 type IPRotationOperationStatus int32
 
 const (
 	IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_UNSPECIFIED IPRotationOperationStatus = 0
 	// Request validated and recorded; the provider has not given a final answer.
 	IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_ACCEPTED IPRotationOperationStatus = 1
-	// The provider confirmed a new public IPv4 different from the previous one.
+	// Success: the public IPv4 changed and every configured verification
+	// (address change, DDNS convergence, business HTTPS/TLS) passed.
 	IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_CHANGED IPRotationOperationStatus = 2
-	// The provider confirmed the address was not changed.
+	// The provider confirmed the address did not change. No harm was done.
 	IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_UNCHANGED IPRotationOperationStatus = 3
 	// The request may or may not have taken effect (timeout, lost response).
 	// Blocks further rotations of the Server until resolved.
@@ -201,6 +209,13 @@ const (
 	// Resolving an unknown outcome failed. The Server's IP state becomes
 	// UNVERIFIED and needs manual confirmation.
 	IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_RECOVERY_FAILED IPRotationOperationStatus = 5
+	// Definite failure: the provider rejected the request, or it was proven not
+	// to have been delivered. The address is known and unchanged.
+	IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_FAILED IPRotationOperationStatus = 6
+	// The public IPv4 changed but a required verification did not pass before
+	// the deadline (DDNS did not converge, or the business HTTPS/TLS check
+	// failed). The address is known; the service needs attention.
+	IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_SERVICE_UNRECOVERED IPRotationOperationStatus = 7
 )
 
 // Enum value maps for IPRotationOperationStatus.
@@ -212,14 +227,18 @@ var (
 		3: "IP_ROTATION_OPERATION_STATUS_UNCHANGED",
 		4: "IP_ROTATION_OPERATION_STATUS_OUTCOME_UNKNOWN",
 		5: "IP_ROTATION_OPERATION_STATUS_RECOVERY_FAILED",
+		6: "IP_ROTATION_OPERATION_STATUS_FAILED",
+		7: "IP_ROTATION_OPERATION_STATUS_SERVICE_UNRECOVERED",
 	}
 	IPRotationOperationStatus_value = map[string]int32{
-		"IP_ROTATION_OPERATION_STATUS_UNSPECIFIED":     0,
-		"IP_ROTATION_OPERATION_STATUS_ACCEPTED":        1,
-		"IP_ROTATION_OPERATION_STATUS_CHANGED":         2,
-		"IP_ROTATION_OPERATION_STATUS_UNCHANGED":       3,
-		"IP_ROTATION_OPERATION_STATUS_OUTCOME_UNKNOWN": 4,
-		"IP_ROTATION_OPERATION_STATUS_RECOVERY_FAILED": 5,
+		"IP_ROTATION_OPERATION_STATUS_UNSPECIFIED":         0,
+		"IP_ROTATION_OPERATION_STATUS_ACCEPTED":            1,
+		"IP_ROTATION_OPERATION_STATUS_CHANGED":             2,
+		"IP_ROTATION_OPERATION_STATUS_UNCHANGED":           3,
+		"IP_ROTATION_OPERATION_STATUS_OUTCOME_UNKNOWN":     4,
+		"IP_ROTATION_OPERATION_STATUS_RECOVERY_FAILED":     5,
+		"IP_ROTATION_OPERATION_STATUS_FAILED":              6,
+		"IP_ROTATION_OPERATION_STATUS_SERVICE_UNRECOVERED": 7,
 	}
 )
 
@@ -263,19 +282,44 @@ const (
 	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_IP_NOT_CHANGED            IPRotationErrorCode = 5
 	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_RESULT_UNVERIFIABLE       IPRotationErrorCode = 6
 	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_RECOVERY_EXHAUSTED        IPRotationErrorCode = 7
+	// The process died after recording the execution intent but before the POST
+	// was dispatched, so nothing was sent and the address is unchanged.
+	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_EXECUTION_NOT_DISPATCHED IPRotationErrorCode = 8
+	// The public IPv4 changed but the configured DDNS name did not converge.
+	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_DDNS_NOT_CONVERGED IPRotationErrorCode = 9
+	// The public IPv4 changed but the configured business HTTPS/TLS check failed.
+	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_SERVICE_UNHEALTHY IPRotationErrorCode = 10
+	// The config revision changed between confirmation and execution.
+	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CONFIG_CHANGED IPRotationErrorCode = 11
+	// The confirmation expired before submission.
+	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CONFIRMATION_EXPIRED IPRotationErrorCode = 12
+	// The confirmation does not match the Server, address or config revision.
+	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH IPRotationErrorCode = 13
+	// The recorded current IPv4 changed between confirmation and submission.
+	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED IPRotationErrorCode = 14
+	// The credential reference could not be resolved, so nothing was sent.
+	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE IPRotationErrorCode = 15
 )
 
 // Enum value maps for IPRotationErrorCode.
 var (
 	IPRotationErrorCode_name = map[int32]string{
-		0: "IP_ROTATION_ERROR_CODE_UNSPECIFIED",
-		1: "IP_ROTATION_ERROR_CODE_PROVIDER_REJECTED",
-		2: "IP_ROTATION_ERROR_CODE_PROVIDER_TIMEOUT",
-		3: "IP_ROTATION_ERROR_CODE_PROVIDER_UNREACHABLE",
-		4: "IP_ROTATION_ERROR_CODE_INVALID_PROVIDER_RESPONSE",
-		5: "IP_ROTATION_ERROR_CODE_IP_NOT_CHANGED",
-		6: "IP_ROTATION_ERROR_CODE_RESULT_UNVERIFIABLE",
-		7: "IP_ROTATION_ERROR_CODE_RECOVERY_EXHAUSTED",
+		0:  "IP_ROTATION_ERROR_CODE_UNSPECIFIED",
+		1:  "IP_ROTATION_ERROR_CODE_PROVIDER_REJECTED",
+		2:  "IP_ROTATION_ERROR_CODE_PROVIDER_TIMEOUT",
+		3:  "IP_ROTATION_ERROR_CODE_PROVIDER_UNREACHABLE",
+		4:  "IP_ROTATION_ERROR_CODE_INVALID_PROVIDER_RESPONSE",
+		5:  "IP_ROTATION_ERROR_CODE_IP_NOT_CHANGED",
+		6:  "IP_ROTATION_ERROR_CODE_RESULT_UNVERIFIABLE",
+		7:  "IP_ROTATION_ERROR_CODE_RECOVERY_EXHAUSTED",
+		8:  "IP_ROTATION_ERROR_CODE_EXECUTION_NOT_DISPATCHED",
+		9:  "IP_ROTATION_ERROR_CODE_DDNS_NOT_CONVERGED",
+		10: "IP_ROTATION_ERROR_CODE_SERVICE_UNHEALTHY",
+		11: "IP_ROTATION_ERROR_CODE_CONFIG_CHANGED",
+		12: "IP_ROTATION_ERROR_CODE_CONFIRMATION_EXPIRED",
+		13: "IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH",
+		14: "IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED",
+		15: "IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE",
 	}
 	IPRotationErrorCode_value = map[string]int32{
 		"IP_ROTATION_ERROR_CODE_UNSPECIFIED":               0,
@@ -286,6 +330,14 @@ var (
 		"IP_ROTATION_ERROR_CODE_IP_NOT_CHANGED":            5,
 		"IP_ROTATION_ERROR_CODE_RESULT_UNVERIFIABLE":       6,
 		"IP_ROTATION_ERROR_CODE_RECOVERY_EXHAUSTED":        7,
+		"IP_ROTATION_ERROR_CODE_EXECUTION_NOT_DISPATCHED":  8,
+		"IP_ROTATION_ERROR_CODE_DDNS_NOT_CONVERGED":        9,
+		"IP_ROTATION_ERROR_CODE_SERVICE_UNHEALTHY":         10,
+		"IP_ROTATION_ERROR_CODE_CONFIG_CHANGED":            11,
+		"IP_ROTATION_ERROR_CODE_CONFIRMATION_EXPIRED":      12,
+		"IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH":     13,
+		"IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED":        14,
+		"IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE":    15,
 	}
 )
 
@@ -316,6 +368,130 @@ func (IPRotationErrorCode) EnumDescriptor() ([]byte, []int) {
 	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{4}
 }
 
+// IPRotationVerificationKind is one independently recorded check of a rotation.
+// Each kind settles on its own; the operation only succeeds when all required
+// kinds passed.
+type IPRotationVerificationKind int32
+
+const (
+	IPRotationVerificationKind_IP_ROTATION_VERIFICATION_KIND_UNSPECIFIED IPRotationVerificationKind = 0
+	// The provider acknowledged the request (HTTP 2xx on the configured code).
+	IPRotationVerificationKind_IP_ROTATION_VERIFICATION_KIND_PROVIDER_ACCEPTED IPRotationVerificationKind = 1
+	// The Server's public IPv4 is observed to differ from the previous address.
+	IPRotationVerificationKind_IP_ROTATION_VERIFICATION_KIND_PUBLIC_IP_CHANGED IPRotationVerificationKind = 2
+	// The configured DDNS name resolves to the new address.
+	IPRotationVerificationKind_IP_ROTATION_VERIFICATION_KIND_DDNS_CONVERGED IPRotationVerificationKind = 3
+	// The configured business HTTPS endpoint completes a verified TLS handshake.
+	IPRotationVerificationKind_IP_ROTATION_VERIFICATION_KIND_SERVICE_RECOVERED IPRotationVerificationKind = 4
+)
+
+// Enum value maps for IPRotationVerificationKind.
+var (
+	IPRotationVerificationKind_name = map[int32]string{
+		0: "IP_ROTATION_VERIFICATION_KIND_UNSPECIFIED",
+		1: "IP_ROTATION_VERIFICATION_KIND_PROVIDER_ACCEPTED",
+		2: "IP_ROTATION_VERIFICATION_KIND_PUBLIC_IP_CHANGED",
+		3: "IP_ROTATION_VERIFICATION_KIND_DDNS_CONVERGED",
+		4: "IP_ROTATION_VERIFICATION_KIND_SERVICE_RECOVERED",
+	}
+	IPRotationVerificationKind_value = map[string]int32{
+		"IP_ROTATION_VERIFICATION_KIND_UNSPECIFIED":       0,
+		"IP_ROTATION_VERIFICATION_KIND_PROVIDER_ACCEPTED": 1,
+		"IP_ROTATION_VERIFICATION_KIND_PUBLIC_IP_CHANGED": 2,
+		"IP_ROTATION_VERIFICATION_KIND_DDNS_CONVERGED":    3,
+		"IP_ROTATION_VERIFICATION_KIND_SERVICE_RECOVERED": 4,
+	}
+)
+
+func (x IPRotationVerificationKind) Enum() *IPRotationVerificationKind {
+	p := new(IPRotationVerificationKind)
+	*p = x
+	return p
+}
+
+func (x IPRotationVerificationKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (IPRotationVerificationKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_neoline_v1_ip_rotation_proto_enumTypes[5].Descriptor()
+}
+
+func (IPRotationVerificationKind) Type() protoreflect.EnumType {
+	return &file_neoline_v1_ip_rotation_proto_enumTypes[5]
+}
+
+func (x IPRotationVerificationKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use IPRotationVerificationKind.Descriptor instead.
+func (IPRotationVerificationKind) EnumDescriptor() ([]byte, []int) {
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{5}
+}
+
+// IPRotationVerificationState is the state of one verification kind.
+type IPRotationVerificationState int32
+
+const (
+	IPRotationVerificationState_IP_ROTATION_VERIFICATION_STATE_UNSPECIFIED IPRotationVerificationState = 0
+	// Not yet observed (or waiting for the next retry).
+	IPRotationVerificationState_IP_ROTATION_VERIFICATION_STATE_PENDING IPRotationVerificationState = 1
+	IPRotationVerificationState_IP_ROTATION_VERIFICATION_STATE_PASSED  IPRotationVerificationState = 2
+	IPRotationVerificationState_IP_ROTATION_VERIFICATION_STATE_FAILED  IPRotationVerificationState = 3
+	// Not required for this Server's config.
+	IPRotationVerificationState_IP_ROTATION_VERIFICATION_STATE_SKIPPED IPRotationVerificationState = 4
+	// Observed but not conclusive; retried until the deadline.
+	IPRotationVerificationState_IP_ROTATION_VERIFICATION_STATE_INCONCLUSIVE IPRotationVerificationState = 5
+)
+
+// Enum value maps for IPRotationVerificationState.
+var (
+	IPRotationVerificationState_name = map[int32]string{
+		0: "IP_ROTATION_VERIFICATION_STATE_UNSPECIFIED",
+		1: "IP_ROTATION_VERIFICATION_STATE_PENDING",
+		2: "IP_ROTATION_VERIFICATION_STATE_PASSED",
+		3: "IP_ROTATION_VERIFICATION_STATE_FAILED",
+		4: "IP_ROTATION_VERIFICATION_STATE_SKIPPED",
+		5: "IP_ROTATION_VERIFICATION_STATE_INCONCLUSIVE",
+	}
+	IPRotationVerificationState_value = map[string]int32{
+		"IP_ROTATION_VERIFICATION_STATE_UNSPECIFIED":  0,
+		"IP_ROTATION_VERIFICATION_STATE_PENDING":      1,
+		"IP_ROTATION_VERIFICATION_STATE_PASSED":       2,
+		"IP_ROTATION_VERIFICATION_STATE_FAILED":       3,
+		"IP_ROTATION_VERIFICATION_STATE_SKIPPED":      4,
+		"IP_ROTATION_VERIFICATION_STATE_INCONCLUSIVE": 5,
+	}
+)
+
+func (x IPRotationVerificationState) Enum() *IPRotationVerificationState {
+	p := new(IPRotationVerificationState)
+	*p = x
+	return p
+}
+
+func (x IPRotationVerificationState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (IPRotationVerificationState) Descriptor() protoreflect.EnumDescriptor {
+	return file_neoline_v1_ip_rotation_proto_enumTypes[6].Descriptor()
+}
+
+func (IPRotationVerificationState) Type() protoreflect.EnumType {
+	return &file_neoline_v1_ip_rotation_proto_enumTypes[6]
+}
+
+func (x IPRotationVerificationState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use IPRotationVerificationState.Descriptor instead.
+func (IPRotationVerificationState) EnumDescriptor() ([]byte, []int) {
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{6}
+}
+
 // IPRotationPreflightIssue is a reason a rotation cannot be submitted now.
 type IPRotationPreflightIssue int32
 
@@ -328,6 +504,9 @@ const (
 	IPRotationPreflightIssue_IP_ROTATION_PREFLIGHT_ISSUE_CURRENT_IP_UNSET      IPRotationPreflightIssue = 5
 	IPRotationPreflightIssue_IP_ROTATION_PREFLIGHT_ISSUE_CURRENT_IP_UNVERIFIED IPRotationPreflightIssue = 6
 	IPRotationPreflightIssue_IP_ROTATION_PREFLIGHT_ISSUE_OPERATION_IN_FLIGHT   IPRotationPreflightIssue = 7
+	// The configured credential reference cannot be resolved right now, so the
+	// request could not be authorized at execution time.
+	IPRotationPreflightIssue_IP_ROTATION_PREFLIGHT_ISSUE_CREDENTIAL_UNAVAILABLE IPRotationPreflightIssue = 8
 )
 
 // Enum value maps for IPRotationPreflightIssue.
@@ -341,16 +520,18 @@ var (
 		5: "IP_ROTATION_PREFLIGHT_ISSUE_CURRENT_IP_UNSET",
 		6: "IP_ROTATION_PREFLIGHT_ISSUE_CURRENT_IP_UNVERIFIED",
 		7: "IP_ROTATION_PREFLIGHT_ISSUE_OPERATION_IN_FLIGHT",
+		8: "IP_ROTATION_PREFLIGHT_ISSUE_CREDENTIAL_UNAVAILABLE",
 	}
 	IPRotationPreflightIssue_value = map[string]int32{
-		"IP_ROTATION_PREFLIGHT_ISSUE_UNSPECIFIED":           0,
-		"IP_ROTATION_PREFLIGHT_ISSUE_CONFIG_MISSING":        1,
-		"IP_ROTATION_PREFLIGHT_ISSUE_CONFIG_DISABLED":       2,
-		"IP_ROTATION_PREFLIGHT_ISSUE_CONFIG_INCOMPLETE":     3,
-		"IP_ROTATION_PREFLIGHT_ISSUE_SERVER_DISABLED":       4,
-		"IP_ROTATION_PREFLIGHT_ISSUE_CURRENT_IP_UNSET":      5,
-		"IP_ROTATION_PREFLIGHT_ISSUE_CURRENT_IP_UNVERIFIED": 6,
-		"IP_ROTATION_PREFLIGHT_ISSUE_OPERATION_IN_FLIGHT":   7,
+		"IP_ROTATION_PREFLIGHT_ISSUE_UNSPECIFIED":            0,
+		"IP_ROTATION_PREFLIGHT_ISSUE_CONFIG_MISSING":         1,
+		"IP_ROTATION_PREFLIGHT_ISSUE_CONFIG_DISABLED":        2,
+		"IP_ROTATION_PREFLIGHT_ISSUE_CONFIG_INCOMPLETE":      3,
+		"IP_ROTATION_PREFLIGHT_ISSUE_SERVER_DISABLED":        4,
+		"IP_ROTATION_PREFLIGHT_ISSUE_CURRENT_IP_UNSET":       5,
+		"IP_ROTATION_PREFLIGHT_ISSUE_CURRENT_IP_UNVERIFIED":  6,
+		"IP_ROTATION_PREFLIGHT_ISSUE_OPERATION_IN_FLIGHT":    7,
+		"IP_ROTATION_PREFLIGHT_ISSUE_CREDENTIAL_UNAVAILABLE": 8,
 	}
 )
 
@@ -365,11 +546,11 @@ func (x IPRotationPreflightIssue) String() string {
 }
 
 func (IPRotationPreflightIssue) Descriptor() protoreflect.EnumDescriptor {
-	return file_neoline_v1_ip_rotation_proto_enumTypes[5].Descriptor()
+	return file_neoline_v1_ip_rotation_proto_enumTypes[7].Descriptor()
 }
 
 func (IPRotationPreflightIssue) Type() protoreflect.EnumType {
-	return &file_neoline_v1_ip_rotation_proto_enumTypes[5]
+	return &file_neoline_v1_ip_rotation_proto_enumTypes[7]
 }
 
 func (x IPRotationPreflightIssue) Number() protoreflect.EnumNumber {
@@ -378,7 +559,71 @@ func (x IPRotationPreflightIssue) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use IPRotationPreflightIssue.Descriptor instead.
 func (IPRotationPreflightIssue) EnumDescriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{5}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{7}
+}
+
+// IPRotationExecutionState is the executor's progress through the one POST.
+// It is separate from the operation status because the dispatch marker is what
+// guarantees at-most-once delivery: PENDING_DISPATCH means nothing was sent,
+// DISPATCHING means a POST may have been sent and must never be repeated.
+type IPRotationExecutionState int32
+
+const (
+	IPRotationExecutionState_IP_ROTATION_EXECUTION_STATE_UNSPECIFIED IPRotationExecutionState = 0
+	// The execution intent is durable and no POST has been sent.
+	IPRotationExecutionState_IP_ROTATION_EXECUTION_STATE_PENDING_DISPATCH IPRotationExecutionState = 1
+	// A POST has been started. Whether it reached the provider is unknown until
+	// the result is recorded; it is never sent again.
+	IPRotationExecutionState_IP_ROTATION_EXECUTION_STATE_DISPATCHING IPRotationExecutionState = 2
+	// The provider answered; post-change verification is running.
+	IPRotationExecutionState_IP_ROTATION_EXECUTION_STATE_VERIFYING IPRotationExecutionState = 3
+	// No further work; the operation is terminal.
+	IPRotationExecutionState_IP_ROTATION_EXECUTION_STATE_FINISHED IPRotationExecutionState = 4
+)
+
+// Enum value maps for IPRotationExecutionState.
+var (
+	IPRotationExecutionState_name = map[int32]string{
+		0: "IP_ROTATION_EXECUTION_STATE_UNSPECIFIED",
+		1: "IP_ROTATION_EXECUTION_STATE_PENDING_DISPATCH",
+		2: "IP_ROTATION_EXECUTION_STATE_DISPATCHING",
+		3: "IP_ROTATION_EXECUTION_STATE_VERIFYING",
+		4: "IP_ROTATION_EXECUTION_STATE_FINISHED",
+	}
+	IPRotationExecutionState_value = map[string]int32{
+		"IP_ROTATION_EXECUTION_STATE_UNSPECIFIED":      0,
+		"IP_ROTATION_EXECUTION_STATE_PENDING_DISPATCH": 1,
+		"IP_ROTATION_EXECUTION_STATE_DISPATCHING":      2,
+		"IP_ROTATION_EXECUTION_STATE_VERIFYING":        3,
+		"IP_ROTATION_EXECUTION_STATE_FINISHED":         4,
+	}
+)
+
+func (x IPRotationExecutionState) Enum() *IPRotationExecutionState {
+	p := new(IPRotationExecutionState)
+	*p = x
+	return p
+}
+
+func (x IPRotationExecutionState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (IPRotationExecutionState) Descriptor() protoreflect.EnumDescriptor {
+	return file_neoline_v1_ip_rotation_proto_enumTypes[8].Descriptor()
+}
+
+func (IPRotationExecutionState) Type() protoreflect.EnumType {
+	return &file_neoline_v1_ip_rotation_proto_enumTypes[8]
+}
+
+func (x IPRotationExecutionState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use IPRotationExecutionState.Descriptor instead.
+func (IPRotationExecutionState) EnumDescriptor() ([]byte, []int) {
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{8}
 }
 
 // IPRotationConfig is the redacted view of one Server's rotation settings.
@@ -407,9 +652,26 @@ type IPRotationConfig struct {
 	ResponseIpField string `protobuf:"bytes,10,opt,name=response_ip_field,json=responseIpField,proto3" json:"response_ip_field,omitempty"`
 	// Increments on every change, including secret-only changes. Operations
 	// record the revision they were authorized under.
-	Revision      uint64                 `protobuf:"varint,11,opt,name=revision,proto3" json:"revision,omitempty"`
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	Revision  uint64                 `protobuf:"varint,11,opt,name=revision,proto3" json:"revision,omitempty"`
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	// Optional DDNS hostname that must resolve to the new address after a
+	// rotation. Empty means DDNS convergence is not verified for this Server.
+	DdnsHostname string `protobuf:"bytes,14,opt,name=ddns_hostname,json=ddnsHostname,proto3" json:"ddns_hostname,omitempty"`
+	// True when a business HTTPS URL is stored for post-rotation verification.
+	// The URL itself is never returned.
+	VerifyHttpsConfigured bool `protobuf:"varint,15,opt,name=verify_https_configured,json=verifyHttpsConfigured,proto3" json:"verify_https_configured,omitempty"`
+	// Host[:port] of the verification URL, for display only.
+	VerifyHttpsHost string `protobuf:"bytes,16,opt,name=verify_https_host,json=verifyHttpsHost,proto3" json:"verify_https_host,omitempty"`
+	// How long post-rotation verification may keep retrying before the
+	// operation is reported as service-unrecovered. Default 300, range 30-3600.
+	VerificationTimeoutSeconds uint32 `protobuf:"varint,17,opt,name=verification_timeout_seconds,json=verificationTimeoutSeconds,proto3" json:"verification_timeout_seconds,omitempty"`
+	// Seconds between verification attempts. Default 10, range 5-300.
+	VerificationIntervalSeconds uint32 `protobuf:"varint,18,opt,name=verification_interval_seconds,json=verificationIntervalSeconds,proto3" json:"verification_interval_seconds,omitempty"`
+	// Rotation group ties logical entries of the same physical machine together.
+	// Operations are serialised per group, so two entries cannot each rotate the
+	// same machine. Empty means the Server is its own group.
+	RotationGroup string `protobuf:"bytes,19,opt,name=rotation_group,json=rotationGroup,proto3" json:"rotation_group,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -528,6 +790,48 @@ func (x *IPRotationConfig) GetUpdatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *IPRotationConfig) GetDdnsHostname() string {
+	if x != nil {
+		return x.DdnsHostname
+	}
+	return ""
+}
+
+func (x *IPRotationConfig) GetVerifyHttpsConfigured() bool {
+	if x != nil {
+		return x.VerifyHttpsConfigured
+	}
+	return false
+}
+
+func (x *IPRotationConfig) GetVerifyHttpsHost() string {
+	if x != nil {
+		return x.VerifyHttpsHost
+	}
+	return ""
+}
+
+func (x *IPRotationConfig) GetVerificationTimeoutSeconds() uint32 {
+	if x != nil {
+		return x.VerificationTimeoutSeconds
+	}
+	return 0
+}
+
+func (x *IPRotationConfig) GetVerificationIntervalSeconds() uint32 {
+	if x != nil {
+		return x.VerificationIntervalSeconds
+	}
+	return 0
+}
+
+func (x *IPRotationConfig) GetRotationGroup() string {
+	if x != nil {
+		return x.RotationGroup
+	}
+	return ""
+}
+
 // IPRotationConfigSecrets carries the write-only part of a config. An empty
 // endpoint_url keeps the stored value.
 type IPRotationConfigSecrets struct {
@@ -537,9 +841,15 @@ type IPRotationConfigSecrets struct {
 	// stored endpoint alone cannot trigger the provider. Authorization goes
 	// through config.credential_ref. Required when the Server has no stored
 	// endpoint yet.
-	EndpointUrl   string `protobuf:"bytes,1,opt,name=endpoint_url,json=endpointUrl,proto3" json:"endpoint_url,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	EndpointUrl string `protobuf:"bytes,1,opt,name=endpoint_url,json=endpointUrl,proto3" json:"endpoint_url,omitempty"`
+	// Business HTTPS URL checked after a rotation (https only). It must not carry
+	// userinfo, query, fragment or token-like path segments. An empty value keeps
+	// the stored one; sending the explicit clear flag removes it.
+	VerifyHttpsUrl string `protobuf:"bytes,3,opt,name=verify_https_url,json=verifyHttpsUrl,proto3" json:"verify_https_url,omitempty"`
+	// Removes the stored verification URL.
+	ClearVerifyHttpsUrl bool `protobuf:"varint,4,opt,name=clear_verify_https_url,json=clearVerifyHttpsUrl,proto3" json:"clear_verify_https_url,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *IPRotationConfigSecrets) Reset() {
@@ -577,6 +887,20 @@ func (x *IPRotationConfigSecrets) GetEndpointUrl() string {
 		return x.EndpointUrl
 	}
 	return ""
+}
+
+func (x *IPRotationConfigSecrets) GetVerifyHttpsUrl() string {
+	if x != nil {
+		return x.VerifyHttpsUrl
+	}
+	return ""
+}
+
+func (x *IPRotationConfigSecrets) GetClearVerifyHttpsUrl() bool {
+	if x != nil {
+		return x.ClearVerifyHttpsUrl
+	}
+	return false
 }
 
 // IPRotationCurrentIP is the IPv4 currently believed to be public for a Server.
@@ -662,7 +986,8 @@ func (x *IPRotationCurrentIP) GetLastOperationId() string {
 // accepted, so later config changes cannot rewrite history.
 type IPRotationAuthorization struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Admin identity (email) that submitted the request.
+	// Admin identity (email) that submitted the request. For a submit through
+	// MCP this names the MCP token, and authorized_by names the human.
 	Actor        string                 `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
 	AuthorizedAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=authorized_at,json=authorizedAt,proto3" json:"authorized_at,omitempty"`
 	Trigger      IPRotationTrigger      `protobuf:"varint,3,opt,name=trigger,proto3,enum=neoline.v1.IPRotationTrigger" json:"trigger,omitempty"`
@@ -676,8 +1001,23 @@ type IPRotationAuthorization struct {
 	// The IPv4 the caller asserted was current. The request is rejected when it
 	// does not match the recorded current IP.
 	ExpectedCurrentIp string `protobuf:"bytes,9,opt,name=expected_current_ip,json=expectedCurrentIp,proto3" json:"expected_current_ip,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Human admin identity whose preflight confirmation authorized this
+	// operation. Equal to actor for a submit from an admin session; for MCP it
+	// is the human who confirmed, because an MCP token cannot authorize itself.
+	AuthorizedBy string `protobuf:"bytes,10,opt,name=authorized_by,json=authorizedBy,proto3" json:"authorized_by,omitempty"`
+	// "api" or "mcp".
+	Source string `protobuf:"bytes,11,opt,name=source,proto3" json:"source,omitempty"`
+	// Identifier of the preflight confirmation that was consumed.
+	ConfirmationId string `protobuf:"bytes,12,opt,name=confirmation_id,json=confirmationId,proto3" json:"confirmation_id,omitempty"`
+	// DDNS hostname that had to converge, as configured at authorization time.
+	DdnsHostname string `protobuf:"bytes,13,opt,name=ddns_hostname,json=ddnsHostname,proto3" json:"ddns_hostname,omitempty"`
+	// Business HTTPS host that had to recover, as configured at authorization
+	// time. Empty when the Server has no service verification.
+	VerifyHttpsHost string `protobuf:"bytes,14,opt,name=verify_https_host,json=verifyHttpsHost,proto3" json:"verify_https_host,omitempty"`
+	// Verification window that applied to this operation.
+	VerificationTimeoutSeconds uint32 `protobuf:"varint,15,opt,name=verification_timeout_seconds,json=verificationTimeoutSeconds,proto3" json:"verification_timeout_seconds,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *IPRotationAuthorization) Reset() {
@@ -773,6 +1113,126 @@ func (x *IPRotationAuthorization) GetExpectedCurrentIp() string {
 	return ""
 }
 
+func (x *IPRotationAuthorization) GetAuthorizedBy() string {
+	if x != nil {
+		return x.AuthorizedBy
+	}
+	return ""
+}
+
+func (x *IPRotationAuthorization) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *IPRotationAuthorization) GetConfirmationId() string {
+	if x != nil {
+		return x.ConfirmationId
+	}
+	return ""
+}
+
+func (x *IPRotationAuthorization) GetDdnsHostname() string {
+	if x != nil {
+		return x.DdnsHostname
+	}
+	return ""
+}
+
+func (x *IPRotationAuthorization) GetVerifyHttpsHost() string {
+	if x != nil {
+		return x.VerifyHttpsHost
+	}
+	return ""
+}
+
+func (x *IPRotationAuthorization) GetVerificationTimeoutSeconds() uint32 {
+	if x != nil {
+		return x.VerificationTimeoutSeconds
+	}
+	return 0
+}
+
+// IPRotationVerification is one independently recorded check of a rotation.
+type IPRotationVerification struct {
+	state         protoimpl.MessageState      `protogen:"open.v1"`
+	Kind          IPRotationVerificationKind  `protobuf:"varint,1,opt,name=kind,proto3,enum=neoline.v1.IPRotationVerificationKind" json:"kind,omitempty"`
+	State         IPRotationVerificationState `protobuf:"varint,2,opt,name=state,proto3,enum=neoline.v1.IPRotationVerificationState" json:"state,omitempty"`
+	Attempts      uint32                      `protobuf:"varint,3,opt,name=attempts,proto3" json:"attempts,omitempty"`
+	LastCheckedAt *timestamppb.Timestamp      `protobuf:"bytes,4,opt,name=last_checked_at,json=lastCheckedAt,proto3" json:"last_checked_at,omitempty"`
+	// Short redacted detail, capped at 256 characters.
+	Detail        string `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IPRotationVerification) Reset() {
+	*x = IPRotationVerification{}
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IPRotationVerification) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IPRotationVerification) ProtoMessage() {}
+
+func (x *IPRotationVerification) ProtoReflect() protoreflect.Message {
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IPRotationVerification.ProtoReflect.Descriptor instead.
+func (*IPRotationVerification) Descriptor() ([]byte, []int) {
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *IPRotationVerification) GetKind() IPRotationVerificationKind {
+	if x != nil {
+		return x.Kind
+	}
+	return IPRotationVerificationKind_IP_ROTATION_VERIFICATION_KIND_UNSPECIFIED
+}
+
+func (x *IPRotationVerification) GetState() IPRotationVerificationState {
+	if x != nil {
+		return x.State
+	}
+	return IPRotationVerificationState_IP_ROTATION_VERIFICATION_STATE_UNSPECIFIED
+}
+
+func (x *IPRotationVerification) GetAttempts() uint32 {
+	if x != nil {
+		return x.Attempts
+	}
+	return 0
+}
+
+func (x *IPRotationVerification) GetLastCheckedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastCheckedAt
+	}
+	return nil
+}
+
+func (x *IPRotationVerification) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
 // IPRotationOperation is the redacted history record of one rotation attempt.
 // It never contains endpoint URLs, credentials, request bodies or raw provider
 // responses.
@@ -784,23 +1244,32 @@ type IPRotationOperation struct {
 	Status         IPRotationOperationStatus `protobuf:"varint,4,opt,name=status,proto3,enum=neoline.v1.IPRotationOperationStatus" json:"status,omitempty"`
 	Authorization  *IPRotationAuthorization  `protobuf:"bytes,5,opt,name=authorization,proto3" json:"authorization,omitempty"`
 	PreviousIp     string                    `protobuf:"bytes,6,opt,name=previous_ip,json=previousIp,proto3" json:"previous_ip,omitempty"`
-	// Set only when status is CHANGED.
+	// The new public IPv4 once it is established (from the provider or from an
+	// observation). Set only when the address is known to have changed.
 	ResultIp string `protobuf:"bytes,7,opt,name=result_ip,json=resultIp,proto3" json:"result_ip,omitempty"`
 	// HTTP status returned by the provider; 0 when no response was received.
 	ProviderHttpStatus uint32              `protobuf:"varint,8,opt,name=provider_http_status,json=providerHttpStatus,proto3" json:"provider_http_status,omitempty"`
 	ErrorCode          IPRotationErrorCode `protobuf:"varint,9,opt,name=error_code,json=errorCode,proto3,enum=neoline.v1.IPRotationErrorCode" json:"error_code,omitempty"`
 	// Short redacted description, capped at 256 characters.
-	Summary       string                 `protobuf:"bytes,10,opt,name=summary,proto3" json:"summary,omitempty"`
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	FinishedAt    *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
+	Summary        string                   `protobuf:"bytes,10,opt,name=summary,proto3" json:"summary,omitempty"`
+	CreatedAt      *timestamppb.Timestamp   `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt      *timestamppb.Timestamp   `protobuf:"bytes,12,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	FinishedAt     *timestamppb.Timestamp   `protobuf:"bytes,13,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
+	ExecutionState IPRotationExecutionState `protobuf:"varint,14,opt,name=execution_state,json=executionState,proto3,enum=neoline.v1.IPRotationExecutionState" json:"execution_state,omitempty"`
+	// One entry per verification kind, in kind order.
+	Verifications          []*IPRotationVerification `protobuf:"bytes,15,rep,name=verifications,proto3" json:"verifications,omitempty"`
+	DispatchedAt           *timestamppb.Timestamp    `protobuf:"bytes,16,opt,name=dispatched_at,json=dispatchedAt,proto3" json:"dispatched_at,omitempty"`
+	VerificationDeadlineAt *timestamppb.Timestamp    `protobuf:"bytes,17,opt,name=verification_deadline_at,json=verificationDeadlineAt,proto3" json:"verification_deadline_at,omitempty"`
+	NextVerificationAt     *timestamppb.Timestamp    `protobuf:"bytes,18,opt,name=next_verification_at,json=nextVerificationAt,proto3" json:"next_verification_at,omitempty"`
+	// The most recent independently observed public IPv4; empty until observed.
+	ObservedIp    string `protobuf:"bytes,19,opt,name=observed_ip,json=observedIp,proto3" json:"observed_ip,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *IPRotationOperation) Reset() {
 	*x = IPRotationOperation{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[4]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -812,7 +1281,7 @@ func (x *IPRotationOperation) String() string {
 func (*IPRotationOperation) ProtoMessage() {}
 
 func (x *IPRotationOperation) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[4]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -825,7 +1294,7 @@ func (x *IPRotationOperation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IPRotationOperation.ProtoReflect.Descriptor instead.
 func (*IPRotationOperation) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{4}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *IPRotationOperation) GetId() string {
@@ -919,6 +1388,48 @@ func (x *IPRotationOperation) GetFinishedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *IPRotationOperation) GetExecutionState() IPRotationExecutionState {
+	if x != nil {
+		return x.ExecutionState
+	}
+	return IPRotationExecutionState_IP_ROTATION_EXECUTION_STATE_UNSPECIFIED
+}
+
+func (x *IPRotationOperation) GetVerifications() []*IPRotationVerification {
+	if x != nil {
+		return x.Verifications
+	}
+	return nil
+}
+
+func (x *IPRotationOperation) GetDispatchedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.DispatchedAt
+	}
+	return nil
+}
+
+func (x *IPRotationOperation) GetVerificationDeadlineAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.VerificationDeadlineAt
+	}
+	return nil
+}
+
+func (x *IPRotationOperation) GetNextVerificationAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.NextVerificationAt
+	}
+	return nil
+}
+
+func (x *IPRotationOperation) GetObservedIp() string {
+	if x != nil {
+		return x.ObservedIp
+	}
+	return ""
+}
+
 type GetIPRotationConfigRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ServerId      string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
@@ -928,7 +1439,7 @@ type GetIPRotationConfigRequest struct {
 
 func (x *GetIPRotationConfigRequest) Reset() {
 	*x = GetIPRotationConfigRequest{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[5]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -940,7 +1451,7 @@ func (x *GetIPRotationConfigRequest) String() string {
 func (*GetIPRotationConfigRequest) ProtoMessage() {}
 
 func (x *GetIPRotationConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[5]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -953,7 +1464,7 @@ func (x *GetIPRotationConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetIPRotationConfigRequest.ProtoReflect.Descriptor instead.
 func (*GetIPRotationConfigRequest) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{5}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GetIPRotationConfigRequest) GetServerId() string {
@@ -974,7 +1485,7 @@ type GetIPRotationConfigResponse struct {
 
 func (x *GetIPRotationConfigResponse) Reset() {
 	*x = GetIPRotationConfigResponse{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[6]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -986,7 +1497,7 @@ func (x *GetIPRotationConfigResponse) String() string {
 func (*GetIPRotationConfigResponse) ProtoMessage() {}
 
 func (x *GetIPRotationConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[6]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -999,7 +1510,7 @@ func (x *GetIPRotationConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetIPRotationConfigResponse.ProtoReflect.Descriptor instead.
 func (*GetIPRotationConfigResponse) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{6}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *GetIPRotationConfigResponse) GetConfig() *IPRotationConfig {
@@ -1028,7 +1539,7 @@ type UpsertIPRotationConfigRequest struct {
 
 func (x *UpsertIPRotationConfigRequest) Reset() {
 	*x = UpsertIPRotationConfigRequest{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[7]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1040,7 +1551,7 @@ func (x *UpsertIPRotationConfigRequest) String() string {
 func (*UpsertIPRotationConfigRequest) ProtoMessage() {}
 
 func (x *UpsertIPRotationConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[7]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1053,7 +1564,7 @@ func (x *UpsertIPRotationConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertIPRotationConfigRequest.ProtoReflect.Descriptor instead.
 func (*UpsertIPRotationConfigRequest) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{7}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *UpsertIPRotationConfigRequest) GetConfig() *IPRotationConfig {
@@ -1079,7 +1590,7 @@ type UpsertIPRotationConfigResponse struct {
 
 func (x *UpsertIPRotationConfigResponse) Reset() {
 	*x = UpsertIPRotationConfigResponse{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[8]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1091,7 +1602,7 @@ func (x *UpsertIPRotationConfigResponse) String() string {
 func (*UpsertIPRotationConfigResponse) ProtoMessage() {}
 
 func (x *UpsertIPRotationConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[8]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1104,7 +1615,7 @@ func (x *UpsertIPRotationConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertIPRotationConfigResponse.ProtoReflect.Descriptor instead.
 func (*UpsertIPRotationConfigResponse) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{8}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *UpsertIPRotationConfigResponse) GetConfig() *IPRotationConfig {
@@ -1123,7 +1634,7 @@ type DeleteIPRotationConfigRequest struct {
 
 func (x *DeleteIPRotationConfigRequest) Reset() {
 	*x = DeleteIPRotationConfigRequest{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[9]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1135,7 +1646,7 @@ func (x *DeleteIPRotationConfigRequest) String() string {
 func (*DeleteIPRotationConfigRequest) ProtoMessage() {}
 
 func (x *DeleteIPRotationConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[9]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1148,7 +1659,7 @@ func (x *DeleteIPRotationConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteIPRotationConfigRequest.ProtoReflect.Descriptor instead.
 func (*DeleteIPRotationConfigRequest) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{9}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *DeleteIPRotationConfigRequest) GetServerId() string {
@@ -1166,7 +1677,7 @@ type DeleteIPRotationConfigResponse struct {
 
 func (x *DeleteIPRotationConfigResponse) Reset() {
 	*x = DeleteIPRotationConfigResponse{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[10]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1178,7 +1689,7 @@ func (x *DeleteIPRotationConfigResponse) String() string {
 func (*DeleteIPRotationConfigResponse) ProtoMessage() {}
 
 func (x *DeleteIPRotationConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[10]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1191,7 +1702,7 @@ func (x *DeleteIPRotationConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteIPRotationConfigResponse.ProtoReflect.Descriptor instead.
 func (*DeleteIPRotationConfigResponse) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{10}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{11}
 }
 
 // SetIPRotationCurrentIPRequest records an admin-verified address and marks
@@ -1206,7 +1717,7 @@ type SetIPRotationCurrentIPRequest struct {
 
 func (x *SetIPRotationCurrentIPRequest) Reset() {
 	*x = SetIPRotationCurrentIPRequest{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[11]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1218,7 +1729,7 @@ func (x *SetIPRotationCurrentIPRequest) String() string {
 func (*SetIPRotationCurrentIPRequest) ProtoMessage() {}
 
 func (x *SetIPRotationCurrentIPRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[11]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1231,7 +1742,7 @@ func (x *SetIPRotationCurrentIPRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetIPRotationCurrentIPRequest.ProtoReflect.Descriptor instead.
 func (*SetIPRotationCurrentIPRequest) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{11}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SetIPRotationCurrentIPRequest) GetServerId() string {
@@ -1257,7 +1768,7 @@ type SetIPRotationCurrentIPResponse struct {
 
 func (x *SetIPRotationCurrentIPResponse) Reset() {
 	*x = SetIPRotationCurrentIPResponse{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[12]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1269,7 +1780,7 @@ func (x *SetIPRotationCurrentIPResponse) String() string {
 func (*SetIPRotationCurrentIPResponse) ProtoMessage() {}
 
 func (x *SetIPRotationCurrentIPResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[12]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1282,7 +1793,7 @@ func (x *SetIPRotationCurrentIPResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetIPRotationCurrentIPResponse.ProtoReflect.Descriptor instead.
 func (*SetIPRotationCurrentIPResponse) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{12}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SetIPRotationCurrentIPResponse) GetCurrentIp() *IPRotationCurrentIP {
@@ -1293,7 +1804,8 @@ func (x *SetIPRotationCurrentIPResponse) GetCurrentIp() *IPRotationCurrentIP {
 }
 
 // PreflightIPRotationRequest checks eligibility from stored state only. It
-// never contacts the provider and never creates an operation.
+// never contacts the provider and never creates an operation. A successful
+// preflight returns a confirmation token that a submit must present.
 type PreflightIPRotationRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ServerId      string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
@@ -1303,7 +1815,7 @@ type PreflightIPRotationRequest struct {
 
 func (x *PreflightIPRotationRequest) Reset() {
 	*x = PreflightIPRotationRequest{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[13]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1315,7 +1827,7 @@ func (x *PreflightIPRotationRequest) String() string {
 func (*PreflightIPRotationRequest) ProtoMessage() {}
 
 func (x *PreflightIPRotationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[13]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1328,7 +1840,7 @@ func (x *PreflightIPRotationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreflightIPRotationRequest.ProtoReflect.Descriptor instead.
 func (*PreflightIPRotationRequest) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{13}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *PreflightIPRotationRequest) GetServerId() string {
@@ -1347,13 +1859,29 @@ type PreflightIPRotationResponse struct {
 	// Set when issues contains OPERATION_IN_FLIGHT.
 	InFlightOperationId string                 `protobuf:"bytes,5,opt,name=in_flight_operation_id,json=inFlightOperationId,proto3" json:"in_flight_operation_id,omitempty"`
 	CheckedAt           *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=checked_at,json=checkedAt,proto3" json:"checked_at,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Short-lived, single-use token binding the Server, the current IPv4, the
+	// config revision and the admin who confirmed. Empty when not eligible.
+	ConfirmationId        string                 `protobuf:"bytes,7,opt,name=confirmation_id,json=confirmationId,proto3" json:"confirmation_id,omitempty"`
+	ConfirmationExpiresAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=confirmation_expires_at,json=confirmationExpiresAt,proto3" json:"confirmation_expires_at,omitempty"`
+	// What the operation will do, for display before confirming.
+	ExpectedPreviousIp string `protobuf:"bytes,9,opt,name=expected_previous_ip,json=expectedPreviousIp,proto3" json:"expected_previous_ip,omitempty"`
+	// The provider endpoint host the POST will go to.
+	TargetEndpointHost string `protobuf:"bytes,10,opt,name=target_endpoint_host,json=targetEndpointHost,proto3" json:"target_endpoint_host,omitempty"`
+	// The DDNS hostname that must converge; empty when not verified.
+	DdnsHostname string `protobuf:"bytes,11,opt,name=ddns_hostname,json=ddnsHostname,proto3" json:"ddns_hostname,omitempty"`
+	// The business HTTPS host that must recover; empty when not verified.
+	VerifyHttpsHost string `protobuf:"bytes,12,opt,name=verify_https_host,json=verifyHttpsHost,proto3" json:"verify_https_host,omitempty"`
+	// How long the impact window may last, in seconds.
+	VerificationTimeoutSeconds uint32 `protobuf:"varint,13,opt,name=verification_timeout_seconds,json=verificationTimeoutSeconds,proto3" json:"verification_timeout_seconds,omitempty"`
+	// Human-readable, redacted impact statement.
+	ImpactSummary string `protobuf:"bytes,14,opt,name=impact_summary,json=impactSummary,proto3" json:"impact_summary,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PreflightIPRotationResponse) Reset() {
 	*x = PreflightIPRotationResponse{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[14]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1365,7 +1893,7 @@ func (x *PreflightIPRotationResponse) String() string {
 func (*PreflightIPRotationResponse) ProtoMessage() {}
 
 func (x *PreflightIPRotationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[14]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1378,7 +1906,7 @@ func (x *PreflightIPRotationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreflightIPRotationResponse.ProtoReflect.Descriptor instead.
 func (*PreflightIPRotationResponse) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{14}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *PreflightIPRotationResponse) GetEligible() bool {
@@ -1423,6 +1951,62 @@ func (x *PreflightIPRotationResponse) GetCheckedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *PreflightIPRotationResponse) GetConfirmationId() string {
+	if x != nil {
+		return x.ConfirmationId
+	}
+	return ""
+}
+
+func (x *PreflightIPRotationResponse) GetConfirmationExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ConfirmationExpiresAt
+	}
+	return nil
+}
+
+func (x *PreflightIPRotationResponse) GetExpectedPreviousIp() string {
+	if x != nil {
+		return x.ExpectedPreviousIp
+	}
+	return ""
+}
+
+func (x *PreflightIPRotationResponse) GetTargetEndpointHost() string {
+	if x != nil {
+		return x.TargetEndpointHost
+	}
+	return ""
+}
+
+func (x *PreflightIPRotationResponse) GetDdnsHostname() string {
+	if x != nil {
+		return x.DdnsHostname
+	}
+	return ""
+}
+
+func (x *PreflightIPRotationResponse) GetVerifyHttpsHost() string {
+	if x != nil {
+		return x.VerifyHttpsHost
+	}
+	return ""
+}
+
+func (x *PreflightIPRotationResponse) GetVerificationTimeoutSeconds() uint32 {
+	if x != nil {
+		return x.VerificationTimeoutSeconds
+	}
+	return 0
+}
+
+func (x *PreflightIPRotationResponse) GetImpactSummary() string {
+	if x != nil {
+		return x.ImpactSummary
+	}
+	return ""
+}
+
 type SubmitIPRotationRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	ServerId string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
@@ -1433,14 +2017,18 @@ type SubmitIPRotationRequest struct {
 	// Must equal the recorded current IP (see PreflightIPRotationResponse).
 	ExpectedCurrentIp string `protobuf:"bytes,3,opt,name=expected_current_ip,json=expectedCurrentIp,proto3" json:"expected_current_ip,omitempty"`
 	// Optional free-text reason, capped at 200 characters.
-	Reason        string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The confirmation_id returned by a preflight. Required: a submit that does
+	// not present a live confirmation for this Server, address and config
+	// revision is refused before anything is recorded.
+	ConfirmationId string `protobuf:"bytes,5,opt,name=confirmation_id,json=confirmationId,proto3" json:"confirmation_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SubmitIPRotationRequest) Reset() {
 	*x = SubmitIPRotationRequest{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[15]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1452,7 +2040,7 @@ func (x *SubmitIPRotationRequest) String() string {
 func (*SubmitIPRotationRequest) ProtoMessage() {}
 
 func (x *SubmitIPRotationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[15]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1465,7 +2053,7 @@ func (x *SubmitIPRotationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitIPRotationRequest.ProtoReflect.Descriptor instead.
 func (*SubmitIPRotationRequest) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{15}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *SubmitIPRotationRequest) GetServerId() string {
@@ -1496,6 +2084,13 @@ func (x *SubmitIPRotationRequest) GetReason() string {
 	return ""
 }
 
+func (x *SubmitIPRotationRequest) GetConfirmationId() string {
+	if x != nil {
+		return x.ConfirmationId
+	}
+	return ""
+}
+
 type SubmitIPRotationResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Operation *IPRotationOperation   `protobuf:"bytes,1,opt,name=operation,proto3" json:"operation,omitempty"`
@@ -1507,7 +2102,7 @@ type SubmitIPRotationResponse struct {
 
 func (x *SubmitIPRotationResponse) Reset() {
 	*x = SubmitIPRotationResponse{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[16]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1519,7 +2114,7 @@ func (x *SubmitIPRotationResponse) String() string {
 func (*SubmitIPRotationResponse) ProtoMessage() {}
 
 func (x *SubmitIPRotationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[16]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1532,7 +2127,7 @@ func (x *SubmitIPRotationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitIPRotationResponse.ProtoReflect.Descriptor instead.
 func (*SubmitIPRotationResponse) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{16}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *SubmitIPRotationResponse) GetOperation() *IPRotationOperation {
@@ -1559,7 +2154,7 @@ type GetIPRotationOperationRequest struct {
 
 func (x *GetIPRotationOperationRequest) Reset() {
 	*x = GetIPRotationOperationRequest{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[17]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1571,7 +2166,7 @@ func (x *GetIPRotationOperationRequest) String() string {
 func (*GetIPRotationOperationRequest) ProtoMessage() {}
 
 func (x *GetIPRotationOperationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[17]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1584,7 +2179,7 @@ func (x *GetIPRotationOperationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetIPRotationOperationRequest.ProtoReflect.Descriptor instead.
 func (*GetIPRotationOperationRequest) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{17}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetIPRotationOperationRequest) GetServerId() string {
@@ -1610,7 +2205,7 @@ type GetIPRotationOperationResponse struct {
 
 func (x *GetIPRotationOperationResponse) Reset() {
 	*x = GetIPRotationOperationResponse{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[18]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1622,7 +2217,7 @@ func (x *GetIPRotationOperationResponse) String() string {
 func (*GetIPRotationOperationResponse) ProtoMessage() {}
 
 func (x *GetIPRotationOperationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[18]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1635,7 +2230,7 @@ func (x *GetIPRotationOperationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetIPRotationOperationResponse.ProtoReflect.Descriptor instead.
 func (*GetIPRotationOperationResponse) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{18}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GetIPRotationOperationResponse) GetOperation() *IPRotationOperation {
@@ -1656,7 +2251,7 @@ type ListIPRotationOperationsRequest struct {
 
 func (x *ListIPRotationOperationsRequest) Reset() {
 	*x = ListIPRotationOperationsRequest{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[19]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1668,7 +2263,7 @@ func (x *ListIPRotationOperationsRequest) String() string {
 func (*ListIPRotationOperationsRequest) ProtoMessage() {}
 
 func (x *ListIPRotationOperationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[19]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1681,7 +2276,7 @@ func (x *ListIPRotationOperationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListIPRotationOperationsRequest.ProtoReflect.Descriptor instead.
 func (*ListIPRotationOperationsRequest) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{19}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ListIPRotationOperationsRequest) GetServerId() string {
@@ -1716,7 +2311,7 @@ type ListIPRotationOperationsResponse struct {
 
 func (x *ListIPRotationOperationsResponse) Reset() {
 	*x = ListIPRotationOperationsResponse{}
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[20]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1728,7 +2323,7 @@ func (x *ListIPRotationOperationsResponse) String() string {
 func (*ListIPRotationOperationsResponse) ProtoMessage() {}
 
 func (x *ListIPRotationOperationsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[20]
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1741,7 +2336,7 @@ func (x *ListIPRotationOperationsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListIPRotationOperationsResponse.ProtoReflect.Descriptor instead.
 func (*ListIPRotationOperationsResponse) Descriptor() ([]byte, []int) {
-	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{20}
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListIPRotationOperationsResponse) GetOperations() []*IPRotationOperation {
@@ -1758,12 +2353,141 @@ func (x *ListIPRotationOperationsResponse) GetNextPageToken() string {
 	return ""
 }
 
+// ResolveIPRotationOperationRequest is the manual check-in for an operation
+// whose outcome is unknown or whose service did not recover. It performs
+// read-only observation only: it never sends another POST.
+type ResolveIPRotationOperationRequest struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	ServerId    string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	OperationId string                 `protobuf:"bytes,2,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	// The IPv4 the admin observed, if they have one. Empty means "observe what
+	// you can and report". When present it is validated as a public IPv4.
+	ObservedIp string `protobuf:"bytes,3,opt,name=observed_ip,json=observedIp,proto3" json:"observed_ip,omitempty"`
+	// Set by the admin to assert the current public IPv4 after checking the
+	// Server. Only used when observation is inconclusive; the operation still
+	// resolves from observation when it is conclusive.
+	ConfirmObservedIp bool `protobuf:"varint,4,opt,name=confirm_observed_ip,json=confirmObservedIp,proto3" json:"confirm_observed_ip,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ResolveIPRotationOperationRequest) Reset() {
+	*x = ResolveIPRotationOperationRequest{}
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveIPRotationOperationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveIPRotationOperationRequest) ProtoMessage() {}
+
+func (x *ResolveIPRotationOperationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveIPRotationOperationRequest.ProtoReflect.Descriptor instead.
+func (*ResolveIPRotationOperationRequest) Descriptor() ([]byte, []int) {
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ResolveIPRotationOperationRequest) GetServerId() string {
+	if x != nil {
+		return x.ServerId
+	}
+	return ""
+}
+
+func (x *ResolveIPRotationOperationRequest) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *ResolveIPRotationOperationRequest) GetObservedIp() string {
+	if x != nil {
+		return x.ObservedIp
+	}
+	return ""
+}
+
+func (x *ResolveIPRotationOperationRequest) GetConfirmObservedIp() bool {
+	if x != nil {
+		return x.ConfirmObservedIp
+	}
+	return false
+}
+
+type ResolveIPRotationOperationResponse struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Operation *IPRotationOperation   `protobuf:"bytes,1,opt,name=operation,proto3" json:"operation,omitempty"`
+	// True when the resolver could reach a conclusion from observation.
+	Resolved      bool `protobuf:"varint,2,opt,name=resolved,proto3" json:"resolved,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolveIPRotationOperationResponse) Reset() {
+	*x = ResolveIPRotationOperationResponse{}
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveIPRotationOperationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveIPRotationOperationResponse) ProtoMessage() {}
+
+func (x *ResolveIPRotationOperationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_neoline_v1_ip_rotation_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveIPRotationOperationResponse.ProtoReflect.Descriptor instead.
+func (*ResolveIPRotationOperationResponse) Descriptor() ([]byte, []int) {
+	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ResolveIPRotationOperationResponse) GetOperation() *IPRotationOperation {
+	if x != nil {
+		return x.Operation
+	}
+	return nil
+}
+
+func (x *ResolveIPRotationOperationResponse) GetResolved() bool {
+	if x != nil {
+		return x.Resolved
+	}
+	return false
+}
+
 var File_neoline_v1_ip_rotation_proto protoreflect.FileDescriptor
 
 const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\n" +
 	"\x1cneoline/v1/ip_rotation.proto\x12\n" +
-	"neoline.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc5\x04\n" +
+	"neoline.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xfb\x06\n" +
 	"\x10IPRotationConfig\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x18\n" +
 	"\aenabled\x18\x02 \x01(\bR\aenabled\x12G\n" +
@@ -1779,9 +2503,17 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAtJ\x04\b\x06\x10\aR\x15credential_configured\"N\n" +
+	"updated_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12#\n" +
+	"\rddns_hostname\x18\x0e \x01(\tR\fddnsHostname\x126\n" +
+	"\x17verify_https_configured\x18\x0f \x01(\bR\x15verifyHttpsConfigured\x12*\n" +
+	"\x11verify_https_host\x18\x10 \x01(\tR\x0fverifyHttpsHost\x12@\n" +
+	"\x1cverification_timeout_seconds\x18\x11 \x01(\rR\x1averificationTimeoutSeconds\x12B\n" +
+	"\x1dverification_interval_seconds\x18\x12 \x01(\rR\x1bverificationIntervalSeconds\x12%\n" +
+	"\x0erotation_group\x18\x13 \x01(\tR\rrotationGroupJ\x04\b\x06\x10\aR\x15credential_configured\"\xad\x01\n" +
 	"\x17IPRotationConfigSecrets\x12!\n" +
-	"\fendpoint_url\x18\x01 \x01(\tR\vendpointUrlJ\x04\b\x02\x10\x03R\n" +
+	"\fendpoint_url\x18\x01 \x01(\tR\vendpointUrl\x12(\n" +
+	"\x10verify_https_url\x18\x03 \x01(\tR\x0everifyHttpsUrl\x123\n" +
+	"\x16clear_verify_https_url\x18\x04 \x01(\bR\x13clearVerifyHttpsUrlJ\x04\b\x02\x10\x03R\n" +
 	"credential\"\xea\x01\n" +
 	"\x13IPRotationCurrentIP\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x18\n" +
@@ -1789,7 +2521,7 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\x05state\x18\x03 \x01(\x0e2\x1d.neoline.v1.IPRotationIPStateR\x05state\x12;\n" +
 	"\vobserved_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"observedAt\x12*\n" +
-	"\x11last_operation_id\x18\x05 \x01(\tR\x0flastOperationId\"\xa9\x03\n" +
+	"\x11last_operation_id\x18\x05 \x01(\tR\x0flastOperationId\"\xa2\x05\n" +
 	"\x17IPRotationAuthorization\x12\x14\n" +
 	"\x05actor\x18\x01 \x01(\tR\x05actor\x12?\n" +
 	"\rauthorized_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\fauthorizedAt\x127\n" +
@@ -1800,7 +2532,20 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\rendpoint_host\x18\a \x01(\tR\fendpointHost\x12\x1f\n" +
 	"\vserver_host\x18\b \x01(\tR\n" +
 	"serverHost\x12.\n" +
-	"\x13expected_current_ip\x18\t \x01(\tR\x11expectedCurrentIp\"\xf2\x04\n" +
+	"\x13expected_current_ip\x18\t \x01(\tR\x11expectedCurrentIp\x12#\n" +
+	"\rauthorized_by\x18\n" +
+	" \x01(\tR\fauthorizedBy\x12\x16\n" +
+	"\x06source\x18\v \x01(\tR\x06source\x12'\n" +
+	"\x0fconfirmation_id\x18\f \x01(\tR\x0econfirmationId\x12#\n" +
+	"\rddns_hostname\x18\r \x01(\tR\fddnsHostname\x12*\n" +
+	"\x11verify_https_host\x18\x0e \x01(\tR\x0fverifyHttpsHost\x12@\n" +
+	"\x1cverification_timeout_seconds\x18\x0f \x01(\rR\x1averificationTimeoutSeconds\"\x8b\x02\n" +
+	"\x16IPRotationVerification\x12:\n" +
+	"\x04kind\x18\x01 \x01(\x0e2&.neoline.v1.IPRotationVerificationKindR\x04kind\x12=\n" +
+	"\x05state\x18\x02 \x01(\x0e2'.neoline.v1.IPRotationVerificationStateR\x05state\x12\x1a\n" +
+	"\battempts\x18\x03 \x01(\rR\battempts\x12B\n" +
+	"\x0flast_checked_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\rlastCheckedAt\x12\x16\n" +
+	"\x06detail\x18\x05 \x01(\tR\x06detail\"\x91\b\n" +
 	"\x13IPRotationOperation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12'\n" +
@@ -1820,7 +2565,14 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\n" +
 	"updated_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12;\n" +
 	"\vfinished_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"finishedAt\"9\n" +
+	"finishedAt\x12M\n" +
+	"\x0fexecution_state\x18\x0e \x01(\x0e2$.neoline.v1.IPRotationExecutionStateR\x0eexecutionState\x12H\n" +
+	"\rverifications\x18\x0f \x03(\v2\".neoline.v1.IPRotationVerificationR\rverifications\x12?\n" +
+	"\rdispatched_at\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\fdispatchedAt\x12T\n" +
+	"\x18verification_deadline_at\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\x16verificationDeadlineAt\x12L\n" +
+	"\x14next_verification_at\x18\x12 \x01(\v2\x1a.google.protobuf.TimestampR\x12nextVerificationAt\x12\x1f\n" +
+	"\vobserved_ip\x18\x13 \x01(\tR\n" +
+	"observedIp\"9\n" +
 	"\x1aGetIPRotationConfigRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\"\x93\x01\n" +
 	"\x1bGetIPRotationConfigResponse\x124\n" +
@@ -1842,7 +2594,7 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\n" +
 	"current_ip\x18\x01 \x01(\v2\x1f.neoline.v1.IPRotationCurrentIPR\tcurrentIp\"9\n" +
 	"\x1aPreflightIPRotationRequest\x12\x1b\n" +
-	"\tserver_id\x18\x01 \x01(\tR\bserverId\"\xdd\x02\n" +
+	"\tserver_id\x18\x01 \x01(\tR\bserverId\"\xf8\x05\n" +
 	"\x1bPreflightIPRotationResponse\x12\x1a\n" +
 	"\beligible\x18\x01 \x01(\bR\beligible\x12<\n" +
 	"\x06issues\x18\x02 \x03(\x0e2$.neoline.v1.IPRotationPreflightIssueR\x06issues\x12>\n" +
@@ -1851,12 +2603,22 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\x06config\x18\x04 \x01(\v2\x1c.neoline.v1.IPRotationConfigR\x06config\x123\n" +
 	"\x16in_flight_operation_id\x18\x05 \x01(\tR\x13inFlightOperationId\x129\n" +
 	"\n" +
-	"checked_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tcheckedAt\"\xa7\x01\n" +
+	"checked_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tcheckedAt\x12'\n" +
+	"\x0fconfirmation_id\x18\a \x01(\tR\x0econfirmationId\x12R\n" +
+	"\x17confirmation_expires_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x15confirmationExpiresAt\x120\n" +
+	"\x14expected_previous_ip\x18\t \x01(\tR\x12expectedPreviousIp\x120\n" +
+	"\x14target_endpoint_host\x18\n" +
+	" \x01(\tR\x12targetEndpointHost\x12#\n" +
+	"\rddns_hostname\x18\v \x01(\tR\fddnsHostname\x12*\n" +
+	"\x11verify_https_host\x18\f \x01(\tR\x0fverifyHttpsHost\x12@\n" +
+	"\x1cverification_timeout_seconds\x18\r \x01(\rR\x1averificationTimeoutSeconds\x12%\n" +
+	"\x0eimpact_summary\x18\x0e \x01(\tR\rimpactSummary\"\xd0\x01\n" +
 	"\x17SubmitIPRotationRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12'\n" +
 	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\x12.\n" +
 	"\x13expected_current_ip\x18\x03 \x01(\tR\x11expectedCurrentIp\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason\"u\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12'\n" +
+	"\x0fconfirmation_id\x18\x05 \x01(\tR\x0econfirmationId\"u\n" +
 	"\x18SubmitIPRotationResponse\x12=\n" +
 	"\toperation\x18\x01 \x01(\v2\x1f.neoline.v1.IPRotationOperationR\toperation\x12\x1a\n" +
 	"\breplayed\x18\x02 \x01(\bR\breplayed\"_\n" +
@@ -1874,7 +2636,16 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\n" +
 	"operations\x18\x01 \x03(\v2\x1f.neoline.v1.IPRotationOperationR\n" +
 	"operations\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken*l\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xb4\x01\n" +
+	"!ResolveIPRotationOperationRequest\x12\x1b\n" +
+	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12!\n" +
+	"\foperation_id\x18\x02 \x01(\tR\voperationId\x12\x1f\n" +
+	"\vobserved_ip\x18\x03 \x01(\tR\n" +
+	"observedIp\x12.\n" +
+	"\x13confirm_observed_ip\x18\x04 \x01(\bR\x11confirmObservedIp\"\x7f\n" +
+	"\"ResolveIPRotationOperationResponse\x12=\n" +
+	"\toperation\x18\x01 \x01(\v2\x1f.neoline.v1.IPRotationOperationR\toperation\x12\x1a\n" +
+	"\bresolved\x18\x02 \x01(\bR\bresolved*l\n" +
 	"\x16IPRotationProviderKind\x12)\n" +
 	"%IP_ROTATION_PROVIDER_KIND_UNSPECIFIED\x10\x00\x12'\n" +
 	"#IP_ROTATION_PROVIDER_KIND_HTTP_POST\x10\x01*X\n" +
@@ -1885,14 +2656,16 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	" IP_ROTATION_IP_STATE_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aIP_ROTATION_IP_STATE_UNSET\x10\x01\x12\"\n" +
 	"\x1eIP_ROTATION_IP_STATE_CONFIRMED\x10\x02\x12#\n" +
-	"\x1fIP_ROTATION_IP_STATE_UNVERIFIED\x10\x03*\xae\x02\n" +
+	"\x1fIP_ROTATION_IP_STATE_UNVERIFIED\x10\x03*\x8d\x03\n" +
 	"\x19IPRotationOperationStatus\x12,\n" +
 	"(IP_ROTATION_OPERATION_STATUS_UNSPECIFIED\x10\x00\x12)\n" +
 	"%IP_ROTATION_OPERATION_STATUS_ACCEPTED\x10\x01\x12(\n" +
 	"$IP_ROTATION_OPERATION_STATUS_CHANGED\x10\x02\x12*\n" +
 	"&IP_ROTATION_OPERATION_STATUS_UNCHANGED\x10\x03\x120\n" +
 	",IP_ROTATION_OPERATION_STATUS_OUTCOME_UNKNOWN\x10\x04\x120\n" +
-	",IP_ROTATION_OPERATION_STATUS_RECOVERY_FAILED\x10\x05*\x89\x03\n" +
+	",IP_ROTATION_OPERATION_STATUS_RECOVERY_FAILED\x10\x05\x12'\n" +
+	"#IP_ROTATION_OPERATION_STATUS_FAILED\x10\x06\x124\n" +
+	"0IP_ROTATION_OPERATION_STATUS_SERVICE_UNRECOVERED\x10\a*\x8b\x06\n" +
 	"\x13IPRotationErrorCode\x12&\n" +
 	"\"IP_ROTATION_ERROR_CODE_UNSPECIFIED\x10\x00\x12,\n" +
 	"(IP_ROTATION_ERROR_CODE_PROVIDER_REJECTED\x10\x01\x12+\n" +
@@ -1901,7 +2674,29 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"0IP_ROTATION_ERROR_CODE_INVALID_PROVIDER_RESPONSE\x10\x04\x12)\n" +
 	"%IP_ROTATION_ERROR_CODE_IP_NOT_CHANGED\x10\x05\x12.\n" +
 	"*IP_ROTATION_ERROR_CODE_RESULT_UNVERIFIABLE\x10\x06\x12-\n" +
-	")IP_ROTATION_ERROR_CODE_RECOVERY_EXHAUSTED\x10\a*\xaa\x03\n" +
+	")IP_ROTATION_ERROR_CODE_RECOVERY_EXHAUSTED\x10\a\x123\n" +
+	"/IP_ROTATION_ERROR_CODE_EXECUTION_NOT_DISPATCHED\x10\b\x12-\n" +
+	")IP_ROTATION_ERROR_CODE_DDNS_NOT_CONVERGED\x10\t\x12,\n" +
+	"(IP_ROTATION_ERROR_CODE_SERVICE_UNHEALTHY\x10\n" +
+	"\x12)\n" +
+	"%IP_ROTATION_ERROR_CODE_CONFIG_CHANGED\x10\v\x12/\n" +
+	"+IP_ROTATION_ERROR_CODE_CONFIRMATION_EXPIRED\x10\f\x120\n" +
+	",IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH\x10\r\x12-\n" +
+	")IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED\x10\x0e\x121\n" +
+	"-IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE\x10\x0f*\x9c\x02\n" +
+	"\x1aIPRotationVerificationKind\x12-\n" +
+	")IP_ROTATION_VERIFICATION_KIND_UNSPECIFIED\x10\x00\x123\n" +
+	"/IP_ROTATION_VERIFICATION_KIND_PROVIDER_ACCEPTED\x10\x01\x123\n" +
+	"/IP_ROTATION_VERIFICATION_KIND_PUBLIC_IP_CHANGED\x10\x02\x120\n" +
+	",IP_ROTATION_VERIFICATION_KIND_DDNS_CONVERGED\x10\x03\x123\n" +
+	"/IP_ROTATION_VERIFICATION_KIND_SERVICE_RECOVERED\x10\x04*\xac\x02\n" +
+	"\x1bIPRotationVerificationState\x12.\n" +
+	"*IP_ROTATION_VERIFICATION_STATE_UNSPECIFIED\x10\x00\x12*\n" +
+	"&IP_ROTATION_VERIFICATION_STATE_PENDING\x10\x01\x12)\n" +
+	"%IP_ROTATION_VERIFICATION_STATE_PASSED\x10\x02\x12)\n" +
+	"%IP_ROTATION_VERIFICATION_STATE_FAILED\x10\x03\x12*\n" +
+	"&IP_ROTATION_VERIFICATION_STATE_SKIPPED\x10\x04\x12/\n" +
+	"+IP_ROTATION_VERIFICATION_STATE_INCONCLUSIVE\x10\x05*\xe2\x03\n" +
 	"\x18IPRotationPreflightIssue\x12+\n" +
 	"'IP_ROTATION_PREFLIGHT_ISSUE_UNSPECIFIED\x10\x00\x12.\n" +
 	"*IP_ROTATION_PREFLIGHT_ISSUE_CONFIG_MISSING\x10\x01\x12/\n" +
@@ -1910,7 +2705,14 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"+IP_ROTATION_PREFLIGHT_ISSUE_SERVER_DISABLED\x10\x04\x120\n" +
 	",IP_ROTATION_PREFLIGHT_ISSUE_CURRENT_IP_UNSET\x10\x05\x125\n" +
 	"1IP_ROTATION_PREFLIGHT_ISSUE_CURRENT_IP_UNVERIFIED\x10\x06\x123\n" +
-	"/IP_ROTATION_PREFLIGHT_ISSUE_OPERATION_IN_FLIGHT\x10\a2\x8d\a\n" +
+	"/IP_ROTATION_PREFLIGHT_ISSUE_OPERATION_IN_FLIGHT\x10\a\x126\n" +
+	"2IP_ROTATION_PREFLIGHT_ISSUE_CREDENTIAL_UNAVAILABLE\x10\b*\xfb\x01\n" +
+	"\x18IPRotationExecutionState\x12+\n" +
+	"'IP_ROTATION_EXECUTION_STATE_UNSPECIFIED\x10\x00\x120\n" +
+	",IP_ROTATION_EXECUTION_STATE_PENDING_DISPATCH\x10\x01\x12+\n" +
+	"'IP_ROTATION_EXECUTION_STATE_DISPATCHING\x10\x02\x12)\n" +
+	"%IP_ROTATION_EXECUTION_STATE_VERIFYING\x10\x03\x12(\n" +
+	"$IP_ROTATION_EXECUTION_STATE_FINISHED\x10\x042\x8c\b\n" +
 	"\x11IPRotationService\x12h\n" +
 	"\x13GetIPRotationConfig\x12&.neoline.v1.GetIPRotationConfigRequest\x1a'.neoline.v1.GetIPRotationConfigResponse\"\x00\x12q\n" +
 	"\x16UpsertIPRotationConfig\x12).neoline.v1.UpsertIPRotationConfigRequest\x1a*.neoline.v1.UpsertIPRotationConfigResponse\"\x00\x12q\n" +
@@ -1919,7 +2721,8 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\x13PreflightIPRotation\x12&.neoline.v1.PreflightIPRotationRequest\x1a'.neoline.v1.PreflightIPRotationResponse\"\x00\x12_\n" +
 	"\x10SubmitIPRotation\x12#.neoline.v1.SubmitIPRotationRequest\x1a$.neoline.v1.SubmitIPRotationResponse\"\x00\x12q\n" +
 	"\x16GetIPRotationOperation\x12).neoline.v1.GetIPRotationOperationRequest\x1a*.neoline.v1.GetIPRotationOperationResponse\"\x00\x12w\n" +
-	"\x18ListIPRotationOperations\x12+.neoline.v1.ListIPRotationOperationsRequest\x1a,.neoline.v1.ListIPRotationOperationsResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x18ListIPRotationOperations\x12+.neoline.v1.ListIPRotationOperationsRequest\x1a,.neoline.v1.ListIPRotationOperationsResponse\"\x00\x12}\n" +
+	"\x1aResolveIPRotationOperation\x12-.neoline.v1.ResolveIPRotationOperationRequest\x1a..neoline.v1.ResolveIPRotationOperationResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_ip_rotation_proto_rawDescOnce sync.Once
@@ -1933,87 +2736,105 @@ func file_neoline_v1_ip_rotation_proto_rawDescGZIP() []byte {
 	return file_neoline_v1_ip_rotation_proto_rawDescData
 }
 
-var file_neoline_v1_ip_rotation_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_neoline_v1_ip_rotation_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_neoline_v1_ip_rotation_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
+var file_neoline_v1_ip_rotation_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_neoline_v1_ip_rotation_proto_goTypes = []any{
-	(IPRotationProviderKind)(0),              // 0: neoline.v1.IPRotationProviderKind
-	(IPRotationTrigger)(0),                   // 1: neoline.v1.IPRotationTrigger
-	(IPRotationIPState)(0),                   // 2: neoline.v1.IPRotationIPState
-	(IPRotationOperationStatus)(0),           // 3: neoline.v1.IPRotationOperationStatus
-	(IPRotationErrorCode)(0),                 // 4: neoline.v1.IPRotationErrorCode
-	(IPRotationPreflightIssue)(0),            // 5: neoline.v1.IPRotationPreflightIssue
-	(*IPRotationConfig)(nil),                 // 6: neoline.v1.IPRotationConfig
-	(*IPRotationConfigSecrets)(nil),          // 7: neoline.v1.IPRotationConfigSecrets
-	(*IPRotationCurrentIP)(nil),              // 8: neoline.v1.IPRotationCurrentIP
-	(*IPRotationAuthorization)(nil),          // 9: neoline.v1.IPRotationAuthorization
-	(*IPRotationOperation)(nil),              // 10: neoline.v1.IPRotationOperation
-	(*GetIPRotationConfigRequest)(nil),       // 11: neoline.v1.GetIPRotationConfigRequest
-	(*GetIPRotationConfigResponse)(nil),      // 12: neoline.v1.GetIPRotationConfigResponse
-	(*UpsertIPRotationConfigRequest)(nil),    // 13: neoline.v1.UpsertIPRotationConfigRequest
-	(*UpsertIPRotationConfigResponse)(nil),   // 14: neoline.v1.UpsertIPRotationConfigResponse
-	(*DeleteIPRotationConfigRequest)(nil),    // 15: neoline.v1.DeleteIPRotationConfigRequest
-	(*DeleteIPRotationConfigResponse)(nil),   // 16: neoline.v1.DeleteIPRotationConfigResponse
-	(*SetIPRotationCurrentIPRequest)(nil),    // 17: neoline.v1.SetIPRotationCurrentIPRequest
-	(*SetIPRotationCurrentIPResponse)(nil),   // 18: neoline.v1.SetIPRotationCurrentIPResponse
-	(*PreflightIPRotationRequest)(nil),       // 19: neoline.v1.PreflightIPRotationRequest
-	(*PreflightIPRotationResponse)(nil),      // 20: neoline.v1.PreflightIPRotationResponse
-	(*SubmitIPRotationRequest)(nil),          // 21: neoline.v1.SubmitIPRotationRequest
-	(*SubmitIPRotationResponse)(nil),         // 22: neoline.v1.SubmitIPRotationResponse
-	(*GetIPRotationOperationRequest)(nil),    // 23: neoline.v1.GetIPRotationOperationRequest
-	(*GetIPRotationOperationResponse)(nil),   // 24: neoline.v1.GetIPRotationOperationResponse
-	(*ListIPRotationOperationsRequest)(nil),  // 25: neoline.v1.ListIPRotationOperationsRequest
-	(*ListIPRotationOperationsResponse)(nil), // 26: neoline.v1.ListIPRotationOperationsResponse
-	(*timestamppb.Timestamp)(nil),            // 27: google.protobuf.Timestamp
+	(IPRotationProviderKind)(0),                // 0: neoline.v1.IPRotationProviderKind
+	(IPRotationTrigger)(0),                     // 1: neoline.v1.IPRotationTrigger
+	(IPRotationIPState)(0),                     // 2: neoline.v1.IPRotationIPState
+	(IPRotationOperationStatus)(0),             // 3: neoline.v1.IPRotationOperationStatus
+	(IPRotationErrorCode)(0),                   // 4: neoline.v1.IPRotationErrorCode
+	(IPRotationVerificationKind)(0),            // 5: neoline.v1.IPRotationVerificationKind
+	(IPRotationVerificationState)(0),           // 6: neoline.v1.IPRotationVerificationState
+	(IPRotationPreflightIssue)(0),              // 7: neoline.v1.IPRotationPreflightIssue
+	(IPRotationExecutionState)(0),              // 8: neoline.v1.IPRotationExecutionState
+	(*IPRotationConfig)(nil),                   // 9: neoline.v1.IPRotationConfig
+	(*IPRotationConfigSecrets)(nil),            // 10: neoline.v1.IPRotationConfigSecrets
+	(*IPRotationCurrentIP)(nil),                // 11: neoline.v1.IPRotationCurrentIP
+	(*IPRotationAuthorization)(nil),            // 12: neoline.v1.IPRotationAuthorization
+	(*IPRotationVerification)(nil),             // 13: neoline.v1.IPRotationVerification
+	(*IPRotationOperation)(nil),                // 14: neoline.v1.IPRotationOperation
+	(*GetIPRotationConfigRequest)(nil),         // 15: neoline.v1.GetIPRotationConfigRequest
+	(*GetIPRotationConfigResponse)(nil),        // 16: neoline.v1.GetIPRotationConfigResponse
+	(*UpsertIPRotationConfigRequest)(nil),      // 17: neoline.v1.UpsertIPRotationConfigRequest
+	(*UpsertIPRotationConfigResponse)(nil),     // 18: neoline.v1.UpsertIPRotationConfigResponse
+	(*DeleteIPRotationConfigRequest)(nil),      // 19: neoline.v1.DeleteIPRotationConfigRequest
+	(*DeleteIPRotationConfigResponse)(nil),     // 20: neoline.v1.DeleteIPRotationConfigResponse
+	(*SetIPRotationCurrentIPRequest)(nil),      // 21: neoline.v1.SetIPRotationCurrentIPRequest
+	(*SetIPRotationCurrentIPResponse)(nil),     // 22: neoline.v1.SetIPRotationCurrentIPResponse
+	(*PreflightIPRotationRequest)(nil),         // 23: neoline.v1.PreflightIPRotationRequest
+	(*PreflightIPRotationResponse)(nil),        // 24: neoline.v1.PreflightIPRotationResponse
+	(*SubmitIPRotationRequest)(nil),            // 25: neoline.v1.SubmitIPRotationRequest
+	(*SubmitIPRotationResponse)(nil),           // 26: neoline.v1.SubmitIPRotationResponse
+	(*GetIPRotationOperationRequest)(nil),      // 27: neoline.v1.GetIPRotationOperationRequest
+	(*GetIPRotationOperationResponse)(nil),     // 28: neoline.v1.GetIPRotationOperationResponse
+	(*ListIPRotationOperationsRequest)(nil),    // 29: neoline.v1.ListIPRotationOperationsRequest
+	(*ListIPRotationOperationsResponse)(nil),   // 30: neoline.v1.ListIPRotationOperationsResponse
+	(*ResolveIPRotationOperationRequest)(nil),  // 31: neoline.v1.ResolveIPRotationOperationRequest
+	(*ResolveIPRotationOperationResponse)(nil), // 32: neoline.v1.ResolveIPRotationOperationResponse
+	(*timestamppb.Timestamp)(nil),              // 33: google.protobuf.Timestamp
 }
 var file_neoline_v1_ip_rotation_proto_depIdxs = []int32{
 	0,  // 0: neoline.v1.IPRotationConfig.provider_kind:type_name -> neoline.v1.IPRotationProviderKind
-	27, // 1: neoline.v1.IPRotationConfig.created_at:type_name -> google.protobuf.Timestamp
-	27, // 2: neoline.v1.IPRotationConfig.updated_at:type_name -> google.protobuf.Timestamp
+	33, // 1: neoline.v1.IPRotationConfig.created_at:type_name -> google.protobuf.Timestamp
+	33, // 2: neoline.v1.IPRotationConfig.updated_at:type_name -> google.protobuf.Timestamp
 	2,  // 3: neoline.v1.IPRotationCurrentIP.state:type_name -> neoline.v1.IPRotationIPState
-	27, // 4: neoline.v1.IPRotationCurrentIP.observed_at:type_name -> google.protobuf.Timestamp
-	27, // 5: neoline.v1.IPRotationAuthorization.authorized_at:type_name -> google.protobuf.Timestamp
+	33, // 4: neoline.v1.IPRotationCurrentIP.observed_at:type_name -> google.protobuf.Timestamp
+	33, // 5: neoline.v1.IPRotationAuthorization.authorized_at:type_name -> google.protobuf.Timestamp
 	1,  // 6: neoline.v1.IPRotationAuthorization.trigger:type_name -> neoline.v1.IPRotationTrigger
 	0,  // 7: neoline.v1.IPRotationAuthorization.provider_kind:type_name -> neoline.v1.IPRotationProviderKind
-	3,  // 8: neoline.v1.IPRotationOperation.status:type_name -> neoline.v1.IPRotationOperationStatus
-	9,  // 9: neoline.v1.IPRotationOperation.authorization:type_name -> neoline.v1.IPRotationAuthorization
-	4,  // 10: neoline.v1.IPRotationOperation.error_code:type_name -> neoline.v1.IPRotationErrorCode
-	27, // 11: neoline.v1.IPRotationOperation.created_at:type_name -> google.protobuf.Timestamp
-	27, // 12: neoline.v1.IPRotationOperation.updated_at:type_name -> google.protobuf.Timestamp
-	27, // 13: neoline.v1.IPRotationOperation.finished_at:type_name -> google.protobuf.Timestamp
-	6,  // 14: neoline.v1.GetIPRotationConfigResponse.config:type_name -> neoline.v1.IPRotationConfig
-	8,  // 15: neoline.v1.GetIPRotationConfigResponse.current_ip:type_name -> neoline.v1.IPRotationCurrentIP
-	6,  // 16: neoline.v1.UpsertIPRotationConfigRequest.config:type_name -> neoline.v1.IPRotationConfig
-	7,  // 17: neoline.v1.UpsertIPRotationConfigRequest.secrets:type_name -> neoline.v1.IPRotationConfigSecrets
-	6,  // 18: neoline.v1.UpsertIPRotationConfigResponse.config:type_name -> neoline.v1.IPRotationConfig
-	8,  // 19: neoline.v1.SetIPRotationCurrentIPResponse.current_ip:type_name -> neoline.v1.IPRotationCurrentIP
-	5,  // 20: neoline.v1.PreflightIPRotationResponse.issues:type_name -> neoline.v1.IPRotationPreflightIssue
-	8,  // 21: neoline.v1.PreflightIPRotationResponse.current_ip:type_name -> neoline.v1.IPRotationCurrentIP
-	6,  // 22: neoline.v1.PreflightIPRotationResponse.config:type_name -> neoline.v1.IPRotationConfig
-	27, // 23: neoline.v1.PreflightIPRotationResponse.checked_at:type_name -> google.protobuf.Timestamp
-	10, // 24: neoline.v1.SubmitIPRotationResponse.operation:type_name -> neoline.v1.IPRotationOperation
-	10, // 25: neoline.v1.GetIPRotationOperationResponse.operation:type_name -> neoline.v1.IPRotationOperation
-	10, // 26: neoline.v1.ListIPRotationOperationsResponse.operations:type_name -> neoline.v1.IPRotationOperation
-	11, // 27: neoline.v1.IPRotationService.GetIPRotationConfig:input_type -> neoline.v1.GetIPRotationConfigRequest
-	13, // 28: neoline.v1.IPRotationService.UpsertIPRotationConfig:input_type -> neoline.v1.UpsertIPRotationConfigRequest
-	15, // 29: neoline.v1.IPRotationService.DeleteIPRotationConfig:input_type -> neoline.v1.DeleteIPRotationConfigRequest
-	17, // 30: neoline.v1.IPRotationService.SetIPRotationCurrentIP:input_type -> neoline.v1.SetIPRotationCurrentIPRequest
-	19, // 31: neoline.v1.IPRotationService.PreflightIPRotation:input_type -> neoline.v1.PreflightIPRotationRequest
-	21, // 32: neoline.v1.IPRotationService.SubmitIPRotation:input_type -> neoline.v1.SubmitIPRotationRequest
-	23, // 33: neoline.v1.IPRotationService.GetIPRotationOperation:input_type -> neoline.v1.GetIPRotationOperationRequest
-	25, // 34: neoline.v1.IPRotationService.ListIPRotationOperations:input_type -> neoline.v1.ListIPRotationOperationsRequest
-	12, // 35: neoline.v1.IPRotationService.GetIPRotationConfig:output_type -> neoline.v1.GetIPRotationConfigResponse
-	14, // 36: neoline.v1.IPRotationService.UpsertIPRotationConfig:output_type -> neoline.v1.UpsertIPRotationConfigResponse
-	16, // 37: neoline.v1.IPRotationService.DeleteIPRotationConfig:output_type -> neoline.v1.DeleteIPRotationConfigResponse
-	18, // 38: neoline.v1.IPRotationService.SetIPRotationCurrentIP:output_type -> neoline.v1.SetIPRotationCurrentIPResponse
-	20, // 39: neoline.v1.IPRotationService.PreflightIPRotation:output_type -> neoline.v1.PreflightIPRotationResponse
-	22, // 40: neoline.v1.IPRotationService.SubmitIPRotation:output_type -> neoline.v1.SubmitIPRotationResponse
-	24, // 41: neoline.v1.IPRotationService.GetIPRotationOperation:output_type -> neoline.v1.GetIPRotationOperationResponse
-	26, // 42: neoline.v1.IPRotationService.ListIPRotationOperations:output_type -> neoline.v1.ListIPRotationOperationsResponse
-	35, // [35:43] is the sub-list for method output_type
-	27, // [27:35] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	5,  // 8: neoline.v1.IPRotationVerification.kind:type_name -> neoline.v1.IPRotationVerificationKind
+	6,  // 9: neoline.v1.IPRotationVerification.state:type_name -> neoline.v1.IPRotationVerificationState
+	33, // 10: neoline.v1.IPRotationVerification.last_checked_at:type_name -> google.protobuf.Timestamp
+	3,  // 11: neoline.v1.IPRotationOperation.status:type_name -> neoline.v1.IPRotationOperationStatus
+	12, // 12: neoline.v1.IPRotationOperation.authorization:type_name -> neoline.v1.IPRotationAuthorization
+	4,  // 13: neoline.v1.IPRotationOperation.error_code:type_name -> neoline.v1.IPRotationErrorCode
+	33, // 14: neoline.v1.IPRotationOperation.created_at:type_name -> google.protobuf.Timestamp
+	33, // 15: neoline.v1.IPRotationOperation.updated_at:type_name -> google.protobuf.Timestamp
+	33, // 16: neoline.v1.IPRotationOperation.finished_at:type_name -> google.protobuf.Timestamp
+	8,  // 17: neoline.v1.IPRotationOperation.execution_state:type_name -> neoline.v1.IPRotationExecutionState
+	13, // 18: neoline.v1.IPRotationOperation.verifications:type_name -> neoline.v1.IPRotationVerification
+	33, // 19: neoline.v1.IPRotationOperation.dispatched_at:type_name -> google.protobuf.Timestamp
+	33, // 20: neoline.v1.IPRotationOperation.verification_deadline_at:type_name -> google.protobuf.Timestamp
+	33, // 21: neoline.v1.IPRotationOperation.next_verification_at:type_name -> google.protobuf.Timestamp
+	9,  // 22: neoline.v1.GetIPRotationConfigResponse.config:type_name -> neoline.v1.IPRotationConfig
+	11, // 23: neoline.v1.GetIPRotationConfigResponse.current_ip:type_name -> neoline.v1.IPRotationCurrentIP
+	9,  // 24: neoline.v1.UpsertIPRotationConfigRequest.config:type_name -> neoline.v1.IPRotationConfig
+	10, // 25: neoline.v1.UpsertIPRotationConfigRequest.secrets:type_name -> neoline.v1.IPRotationConfigSecrets
+	9,  // 26: neoline.v1.UpsertIPRotationConfigResponse.config:type_name -> neoline.v1.IPRotationConfig
+	11, // 27: neoline.v1.SetIPRotationCurrentIPResponse.current_ip:type_name -> neoline.v1.IPRotationCurrentIP
+	7,  // 28: neoline.v1.PreflightIPRotationResponse.issues:type_name -> neoline.v1.IPRotationPreflightIssue
+	11, // 29: neoline.v1.PreflightIPRotationResponse.current_ip:type_name -> neoline.v1.IPRotationCurrentIP
+	9,  // 30: neoline.v1.PreflightIPRotationResponse.config:type_name -> neoline.v1.IPRotationConfig
+	33, // 31: neoline.v1.PreflightIPRotationResponse.checked_at:type_name -> google.protobuf.Timestamp
+	33, // 32: neoline.v1.PreflightIPRotationResponse.confirmation_expires_at:type_name -> google.protobuf.Timestamp
+	14, // 33: neoline.v1.SubmitIPRotationResponse.operation:type_name -> neoline.v1.IPRotationOperation
+	14, // 34: neoline.v1.GetIPRotationOperationResponse.operation:type_name -> neoline.v1.IPRotationOperation
+	14, // 35: neoline.v1.ListIPRotationOperationsResponse.operations:type_name -> neoline.v1.IPRotationOperation
+	14, // 36: neoline.v1.ResolveIPRotationOperationResponse.operation:type_name -> neoline.v1.IPRotationOperation
+	15, // 37: neoline.v1.IPRotationService.GetIPRotationConfig:input_type -> neoline.v1.GetIPRotationConfigRequest
+	17, // 38: neoline.v1.IPRotationService.UpsertIPRotationConfig:input_type -> neoline.v1.UpsertIPRotationConfigRequest
+	19, // 39: neoline.v1.IPRotationService.DeleteIPRotationConfig:input_type -> neoline.v1.DeleteIPRotationConfigRequest
+	21, // 40: neoline.v1.IPRotationService.SetIPRotationCurrentIP:input_type -> neoline.v1.SetIPRotationCurrentIPRequest
+	23, // 41: neoline.v1.IPRotationService.PreflightIPRotation:input_type -> neoline.v1.PreflightIPRotationRequest
+	25, // 42: neoline.v1.IPRotationService.SubmitIPRotation:input_type -> neoline.v1.SubmitIPRotationRequest
+	27, // 43: neoline.v1.IPRotationService.GetIPRotationOperation:input_type -> neoline.v1.GetIPRotationOperationRequest
+	29, // 44: neoline.v1.IPRotationService.ListIPRotationOperations:input_type -> neoline.v1.ListIPRotationOperationsRequest
+	31, // 45: neoline.v1.IPRotationService.ResolveIPRotationOperation:input_type -> neoline.v1.ResolveIPRotationOperationRequest
+	16, // 46: neoline.v1.IPRotationService.GetIPRotationConfig:output_type -> neoline.v1.GetIPRotationConfigResponse
+	18, // 47: neoline.v1.IPRotationService.UpsertIPRotationConfig:output_type -> neoline.v1.UpsertIPRotationConfigResponse
+	20, // 48: neoline.v1.IPRotationService.DeleteIPRotationConfig:output_type -> neoline.v1.DeleteIPRotationConfigResponse
+	22, // 49: neoline.v1.IPRotationService.SetIPRotationCurrentIP:output_type -> neoline.v1.SetIPRotationCurrentIPResponse
+	24, // 50: neoline.v1.IPRotationService.PreflightIPRotation:output_type -> neoline.v1.PreflightIPRotationResponse
+	26, // 51: neoline.v1.IPRotationService.SubmitIPRotation:output_type -> neoline.v1.SubmitIPRotationResponse
+	28, // 52: neoline.v1.IPRotationService.GetIPRotationOperation:output_type -> neoline.v1.GetIPRotationOperationResponse
+	30, // 53: neoline.v1.IPRotationService.ListIPRotationOperations:output_type -> neoline.v1.ListIPRotationOperationsResponse
+	32, // 54: neoline.v1.IPRotationService.ResolveIPRotationOperation:output_type -> neoline.v1.ResolveIPRotationOperationResponse
+	46, // [46:55] is the sub-list for method output_type
+	37, // [37:46] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_neoline_v1_ip_rotation_proto_init() }
@@ -2026,8 +2847,8 @@ func file_neoline_v1_ip_rotation_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_neoline_v1_ip_rotation_proto_rawDesc), len(file_neoline_v1_ip_rotation_proto_rawDesc)),
-			NumEnums:      6,
-			NumMessages:   21,
+			NumEnums:      9,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

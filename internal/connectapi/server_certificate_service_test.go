@@ -110,7 +110,7 @@ func (f *serverCertFakeStore) addToken(serverID, id, prefix, secret string) {
 func serverCertRouter(st store.Store) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, st, certmanager.NewManager(certmanager.NewStore(st), nil), nil)
+	Register(r, st, certmanager.NewManager(certmanager.NewStore(st), nil), nil, nil)
 	return r
 }
 
@@ -287,7 +287,7 @@ func TestServerCertificateAuthFailureAudited(t *testing.T) {
 func TestServerCertificateServiceMounted(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, nil, nil, nil)
+	Register(r, nil, nil, nil, nil)
 	req := httptest.NewRequest(http.MethodPost, BasePath+"/"+strings.TrimPrefix(neolinev1connect.ServerCertificateServiceListCertificatesProcedure, "/"), nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)

@@ -7,11 +7,13 @@ import neolinev1 "github.com/orvice/neo-line/pkg/proto/neoline/v1"
 // map to the UNSPECIFIED enum / the empty string so callers can reject them.
 
 var statusToProto = map[Status]neolinev1.IPRotationOperationStatus{
-	StatusAccepted:       neolinev1.IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_ACCEPTED,
-	StatusChanged:        neolinev1.IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_CHANGED,
-	StatusUnchanged:      neolinev1.IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_UNCHANGED,
-	StatusOutcomeUnknown: neolinev1.IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_OUTCOME_UNKNOWN,
-	StatusRecoveryFailed: neolinev1.IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_RECOVERY_FAILED,
+	StatusAccepted:           neolinev1.IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_ACCEPTED,
+	StatusChanged:            neolinev1.IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_CHANGED,
+	StatusUnchanged:          neolinev1.IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_UNCHANGED,
+	StatusOutcomeUnknown:     neolinev1.IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_OUTCOME_UNKNOWN,
+	StatusRecoveryFailed:     neolinev1.IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_RECOVERY_FAILED,
+	StatusFailed:             neolinev1.IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_FAILED,
+	StatusServiceUnrecovered: neolinev1.IPRotationOperationStatus_IP_ROTATION_OPERATION_STATUS_SERVICE_UNRECOVERED,
 }
 
 var ipStateToProto = map[IPState]neolinev1.IPRotationIPState{
@@ -36,6 +38,36 @@ var errorCodeToProto = map[ErrorCode]neolinev1.IPRotationErrorCode{
 	ErrCodeIPNotChanged:            neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_IP_NOT_CHANGED,
 	ErrCodeResultUnverifiable:      neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_RESULT_UNVERIFIABLE,
 	ErrCodeRecoveryExhausted:       neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_RECOVERY_EXHAUSTED,
+	ErrCodeExecutionNotDispatched:  neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_EXECUTION_NOT_DISPATCHED,
+	ErrCodeDDNSNotConverged:        neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_DDNS_NOT_CONVERGED,
+	ErrCodeServiceUnhealthy:        neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_SERVICE_UNHEALTHY,
+	ErrCodeConfigChanged:           neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CONFIG_CHANGED,
+	ErrCodeConfirmationExpired:     neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CONFIRMATION_EXPIRED,
+	ErrCodeConfirmationMismatch:    neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH,
+	ErrCodeCurrentIPChanged:        neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED,
+	ErrCodeCredentialUnavailable:   neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE,
+}
+
+var verificationKindToProto = map[VerificationKind]neolinev1.IPRotationVerificationKind{
+	VerificationProviderAccepted: neolinev1.IPRotationVerificationKind_IP_ROTATION_VERIFICATION_KIND_PROVIDER_ACCEPTED,
+	VerificationPublicIPChanged:  neolinev1.IPRotationVerificationKind_IP_ROTATION_VERIFICATION_KIND_PUBLIC_IP_CHANGED,
+	VerificationDDNSConverged:    neolinev1.IPRotationVerificationKind_IP_ROTATION_VERIFICATION_KIND_DDNS_CONVERGED,
+	VerificationServiceRecovered: neolinev1.IPRotationVerificationKind_IP_ROTATION_VERIFICATION_KIND_SERVICE_RECOVERED,
+}
+
+var verificationStateToProto = map[VerificationState]neolinev1.IPRotationVerificationState{
+	VerificationPending:      neolinev1.IPRotationVerificationState_IP_ROTATION_VERIFICATION_STATE_PENDING,
+	VerificationPassed:       neolinev1.IPRotationVerificationState_IP_ROTATION_VERIFICATION_STATE_PASSED,
+	VerificationFailed:       neolinev1.IPRotationVerificationState_IP_ROTATION_VERIFICATION_STATE_FAILED,
+	VerificationSkipped:      neolinev1.IPRotationVerificationState_IP_ROTATION_VERIFICATION_STATE_SKIPPED,
+	VerificationInconclusive: neolinev1.IPRotationVerificationState_IP_ROTATION_VERIFICATION_STATE_INCONCLUSIVE,
+}
+
+var executionStateToProto = map[ExecutionState]neolinev1.IPRotationExecutionState{
+	ExecutionPendingDispatch: neolinev1.IPRotationExecutionState_IP_ROTATION_EXECUTION_STATE_PENDING_DISPATCH,
+	ExecutionDispatching:     neolinev1.IPRotationExecutionState_IP_ROTATION_EXECUTION_STATE_DISPATCHING,
+	ExecutionVerifying:       neolinev1.IPRotationExecutionState_IP_ROTATION_EXECUTION_STATE_VERIFYING,
+	ExecutionFinished:        neolinev1.IPRotationExecutionState_IP_ROTATION_EXECUTION_STATE_FINISHED,
 }
 
 func invert[K comparable, V comparable](m map[K]V) map[V]K {
@@ -47,11 +79,14 @@ func invert[K comparable, V comparable](m map[K]V) map[V]K {
 }
 
 var (
-	statusFromProto       = invert(statusToProto)
-	ipStateFromProto      = invert(ipStateToProto)
-	triggerFromProto      = invert(triggerToProto)
-	providerKindFromProto = invert(providerKindToProto)
-	errorCodeFromProto    = invert(errorCodeToProto)
+	statusFromProto            = invert(statusToProto)
+	ipStateFromProto           = invert(ipStateToProto)
+	triggerFromProto           = invert(triggerToProto)
+	providerKindFromProto      = invert(providerKindToProto)
+	errorCodeFromProto         = invert(errorCodeToProto)
+	verificationKindFromProto  = invert(verificationKindToProto)
+	verificationStateFromProto = invert(verificationStateToProto)
+	executionStateFromProto    = invert(executionStateToProto)
 )
 
 func (s Status) Proto() neolinev1.IPRotationOperationStatus { return statusToProto[s] }
@@ -78,3 +113,29 @@ func ProviderKindFromProto(k neolinev1.IPRotationProviderKind) ProviderKind {
 
 // ErrorCodeFromProto converts a protobuf error code; unknown values yield "".
 func ErrorCodeFromProto(c neolinev1.IPRotationErrorCode) ErrorCode { return errorCodeFromProto[c] }
+
+func (k VerificationKind) Proto() neolinev1.IPRotationVerificationKind {
+	return verificationKindToProto[k]
+}
+
+func (s VerificationState) Proto() neolinev1.IPRotationVerificationState {
+	return verificationStateToProto[s]
+}
+
+func (e ExecutionState) Proto() neolinev1.IPRotationExecutionState { return executionStateToProto[e] }
+
+// VerificationKindFromProto converts a protobuf kind; unknown values yield "".
+func VerificationKindFromProto(k neolinev1.IPRotationVerificationKind) VerificationKind {
+	return verificationKindFromProto[k]
+}
+
+// VerificationStateFromProto converts a protobuf state; unknown values yield "".
+func VerificationStateFromProto(s neolinev1.IPRotationVerificationState) VerificationState {
+	return verificationStateFromProto[s]
+}
+
+// ExecutionStateFromProto converts a protobuf execution state; unknown values
+// yield "".
+func ExecutionStateFromProto(e neolinev1.IPRotationExecutionState) ExecutionState {
+	return executionStateFromProto[e]
+}

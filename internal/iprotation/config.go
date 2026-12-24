@@ -12,6 +12,14 @@ const (
 	DefaultTimeoutSeconds uint32 = 15
 	MinTimeoutSeconds     uint32 = 1
 	MaxTimeoutSeconds     uint32 = 60
+
+	// Post-rotation verification window and attempt spacing.
+	DefaultVerificationTimeoutSeconds  uint32 = 300
+	MinVerificationTimeoutSeconds      uint32 = 30
+	MaxVerificationTimeoutSeconds      uint32 = 3600
+	DefaultVerificationIntervalSeconds uint32 = 10
+	MinVerificationIntervalSeconds     uint32 = 5
+	MaxVerificationIntervalSeconds     uint32 = 300
 )
 
 var (
@@ -30,11 +38,26 @@ var (
 	// Authorization must go through credential_ref so that a stored endpoint
 	// alone cannot trigger the provider.
 	ErrEndpointCarriesSecret = errors.New("endpoint_url must not carry authorization (userinfo, query, fragment or token-like path); use credential_ref")
+	// ErrInvalidHostname is returned for a DDNS hostname that is not a plain
+	// DNS name.
+	ErrInvalidHostname = errors.New("hostname must be a plain DNS name of 1-253 characters")
+	// ErrInvalidVerificationURL is returned for a business HTTPS URL that is not
+	// https, carries authorization, or is not a plain location.
+	ErrInvalidVerificationURL = errors.New("verify_https_url must be an https URL without userinfo, query, fragment or token-like path")
+	// ErrInvalidVerificationTimeout is returned for a verification window out of
+	// range.
+	ErrInvalidVerificationTimeout = errors.New("verification_timeout_seconds must be between 30 and 3600")
+	// ErrInvalidVerificationInterval is returned for an attempt spacing out of
+	// range.
+	ErrInvalidVerificationInterval = errors.New("verification_interval_seconds must be between 5 and 300")
 )
 
 var (
 	responseIPFieldRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 	credentialRefRE   = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+	// hostnameRE accepts a plain DNS name: dot-separated labels of letters,
+	// digits and hyphens, not starting or ending with a hyphen.
+	hostnameRE = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
 )
 
 // ParseEndpointURL validates a provider endpoint and returns its host[:port]
@@ -152,4 +175,64 @@ func looksLikeTokenSegment(seg string) bool {
 		}
 	}
 	return (letters && digits) || len(seg) >= 32
+}
+
+// ValidateHostname checks an optional plain DNS name (used for DDNS
+// convergence verification). The empty string is valid and means "not
+// verified".
+func ValidateHostname(name string) error {
+	if name == "" {
+		return nil
+	}
+	if len(name) > 253 || !hostnameRE.MatchString(name) {
+		return ErrInvalidHostname
+	}
+	return nil
+}
+
+// NormalizeVerificationTimeout applies the default and range check.
+func NormalizeVerificationTimeout(seconds uint32) (uint32, error) {
+	if seconds == 0 {
+		return DefaultVerificationTimeoutSeconds, nil
+	}
+	if seconds < MinVerificationTimeoutSeconds || seconds > MaxVerificationTimeoutSeconds {
+		return 0, ErrInvalidVerificationTimeout
+	}
+	return seconds, nil
+}
+
+// NormalizeVerificationInterval applies the default and range check.
+func NormalizeVerificationInterval(seconds uint32) (uint32, error) {
+	if seconds == 0 {
+		return DefaultVerificationIntervalSeconds, nil
+	}
+	if seconds < MinVerificationIntervalSeconds || seconds > MaxVerificationIntervalSeconds {
+		return 0, ErrInvalidVerificationInterval
+	}
+	return seconds, nil
+}
+
+// ValidateVerificationURL validates a business HTTPS URL checked after a
+// rotation and returns its display-safe host[:port]. It must be https, must not
+// carry authorization, and is stored write-only like the provider endpoint.
+func ValidateVerificationURL(raw string) (host string, err error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil || u.Opaque != "" {
+		return "", ErrInvalidVerificationURL
+	}
+	if u.Scheme != "https" {
+		return "", ErrInvalidVerificationURL
+	}
+	if strings.ContainsAny(raw, " \t\r\n?#") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", ErrInvalidVerificationURL
+	}
+	if strings.Contains(u.EscapedPath(), ";") {
+		return "", ErrInvalidVerificationURL
+	}
+	for _, seg := range strings.Split(u.EscapedPath(), "/") {
+		if looksLikeTokenSegment(seg) {
+			return "", ErrInvalidVerificationURL
+		}
+	}
+	return u.Host, nil
 }
