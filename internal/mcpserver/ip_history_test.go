@@ -312,16 +312,37 @@ type ipEnv struct {
 
 func newIPEnv(t *testing.T) *ipEnv {
 	t.Helper()
+	return newIPEnvWithWiring(t, false)
+}
+
+// newIPEnvWithWrappedStore mirrors the production composition root: every handler
+// receives store.WithStatusViewInvalidation(mongoStore), not the raw store. A
+// capability the wrapper fails to forward is invisible to the unwrapped tests, so
+// the B1 regression must be exercised through the wrapper.
+func newIPEnvWithWrappedStore(t *testing.T) *ipEnv {
+	t.Helper()
+	return newIPEnvWithWiring(t, true)
+}
+
+func newIPEnvWithWiring(t *testing.T, wrap bool) *ipEnv {
+	t.Helper()
 	st := newIPTestStore()
 	resolver := &ipResolver{obs: iphistory.DNSObservation{
 		IPv4: []string{"192.0.2.10"}, IPv6: []string{"2001:db8::1"}, MinTTLSeconds: 120,
 	}}
+	// The observation manager always talks to the raw store; only the handler
+	// wiring is wrapped, exactly as main.go does it.
 	mgr := iphistory.NewManager(st, resolver, iphistory.Config{})
 	mgr.SetReplicaID("replica-mcp-test")
 
+	var handlerStore store.Store = st
+	if wrap {
+		handlerStore = store.WithStatusViewInvalidation(st)
+	}
+
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, st, nil, nil, mgr)
+	Register(r, handlerStore, nil, nil, mgr)
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
 
@@ -791,18 +812,36 @@ func TestMCPRefreshFailureKeepsLastValidValue(t *testing.T) {
 	if len(audits) != 2 {
 		t.Fatalf("refresh audit entries = %d, want 2", len(audits))
 	}
-	// A failed observation is still a successful tool call: the observation was
-	// recorded and the last valid value was preserved, so the audit stays
-	// Success=true with auth_decision=allowed. The failure itself lives in the
-	// tracker's health and last_error, not in the audit outcome.
-	for i, entry := range audits {
-		if !entry.Success {
-			t.Fatalf("audit %d success = false, want true (the observation was recorded)", i)
-		}
-		if got := entry.Metadata["auth_decision"]; got != "allowed" {
-			t.Fatalf("audit %d auth_decision = %q, want allowed", i, got)
-		}
+	// The first refresh succeeded; the second was authorized but its DDNS lookup
+	// failed. The tool still returns err == nil (so the caller receives the
+	// preserved last valid addresses), but T3 requires the failed observation to
+	// be audited as a failure. Authorization and observation outcomes are
+	// therefore independent fields in the record.
+	if !audits[0].Success {
+		t.Fatal("the first refresh must be audited as Success=true")
 	}
+	failed := audits[1]
+	if failed.Success {
+		t.Fatal("a failed observation must be audited as Success=false")
+	}
+	if got := failed.Metadata["auth_decision"]; got != "allowed" {
+		t.Fatalf("a failed-but-authorized refresh must keep auth_decision=allowed, got %q", got)
+	}
+	if got := failed.Metadata["auth_grant_source"]; got != refreshGrantSourceStored {
+		t.Fatalf("auth_grant_source = %q, want grant", got)
+	}
+	if got := failed.Metadata["observation"]; got != "failed" {
+		t.Fatalf("observation metadata = %q, want failed", got)
+	}
+	if failed.Error == "" {
+		t.Fatal("a failed observation audit must carry the tracker's error summary")
+	}
+	// The failure summary must be the tracker's last_error, and no credential may
+	// appear anywhere in the record.
+	if !strings.Contains(failed.Error, "SERVFAIL") {
+		t.Fatalf("audit error = %q, want the SERVFAIL summary", failed.Error)
+	}
+	assertNoSecret(t, failed, "mcp_granted")
 }
 
 // TestMCPRefreshGrantLookupFailureDenies covers a transient store failure: the
@@ -947,3 +986,102 @@ var (
 	_ store.ServerIPHistoryStore = (*ipTestStore)(nil)
 	_ store.McpTokenIDResolver   = (*ipTestStore)(nil)
 )
+
+// TestMCPRefreshGrantThroughProductionWiring is the B1 regression.
+//
+// Production wraps the store with store.WithStatusViewInvalidation before handing
+// it to Register, so the wrapper must forward ResolveMcpTokenID. Without that
+// forward the token id never reaches the context, the server_ip_refresh_grants
+// lookup is skipped, and every explicitly granted stored token is denied forever
+// — while the unwrapped tests above still pass. These cases therefore run against
+// the wrapped store, exactly like main.go.
+func TestMCPRefreshGrantThroughProductionWiring(t *testing.T) {
+	t.Setenv("MCP_AUTH_TOKEN", "")
+	t.Setenv("MCP_IP_REFRESH_TOKEN", "")
+
+	t.Run("granted stored token is allowed", func(t *testing.T) {
+		env := newIPEnvWithWrappedStore(t)
+		env.store.addToken("mcp_granted", "mcp_granted_id", "granted")
+		env.store.grant("mcp_granted_id")
+
+		session := env.client(t, "mcp_granted", nil)
+		out, err := callTool(t, session, "refresh_server_ip", map[string]any{"server_id": "srv_1"})
+		if err != nil {
+			t.Fatalf("a granted stored token must be allowed through the production wrapper: %v", err)
+		}
+		if out["auth_grant_source"] != refreshGrantSourceStored {
+			t.Fatalf("auth_grant_source = %v, want grant", out["auth_grant_source"])
+		}
+		if got := env.resolver.callCount(); got != 1 {
+			t.Fatalf("DNS lookups = %d, want 1", got)
+		}
+		audits := env.store.auditsFor(resourceTypeIPRefresh)
+		if len(audits) != 1 || !audits[0].Success {
+			t.Fatalf("audits = %+v, want one Success=true entry", audits)
+		}
+		if got := audits[0].Metadata["auth_grant_source"]; got != refreshGrantSourceStored {
+			t.Fatalf("audit auth_grant_source = %q, want grant", got)
+		}
+	})
+
+	t.Run("revocation through the wrapper takes effect immediately", func(t *testing.T) {
+		env := newIPEnvWithWrappedStore(t)
+		env.store.addToken("mcp_granted", "mcp_granted_id", "granted")
+		env.store.grant("mcp_granted_id")
+
+		session := env.client(t, "mcp_granted", nil)
+		if _, err := callTool(t, session, "refresh_server_ip", map[string]any{"server_id": "srv_1"}); err != nil {
+			t.Fatalf("the granted refresh must succeed: %v", err)
+		}
+		before := env.resolver.callCount()
+
+		env.store.revoke("mcp_granted_id")
+		if _, err := callTool(t, session, "refresh_server_ip", map[string]any{"server_id": "srv_1"}); err == nil {
+			t.Fatal("a revoked grant must deny the next refresh through the wrapper too")
+		}
+		if got := env.resolver.callCount(); got != before {
+			t.Fatalf("a denied refresh ran a lookup: %d -> %d", before, got)
+		}
+		audits := env.store.auditsFor(resourceTypeIPRefresh)
+		if len(audits) != 2 {
+			t.Fatalf("audits = %d, want 2", len(audits))
+		}
+		if !audits[0].Success || audits[1].Success {
+			t.Fatalf("audit success flags = %v/%v, want true then false", audits[0].Success, audits[1].Success)
+		}
+	})
+
+	t.Run("ungranted stored token is still denied", func(t *testing.T) {
+		env := newIPEnvWithWrappedStore(t)
+		env.store.addToken("mcp_readonly", "mcp_readonly_id", "readonly")
+
+		session := env.client(t, "mcp_readonly", nil)
+		if _, err := callTool(t, session, "refresh_server_ip", map[string]any{"server_id": "srv_1"}); err == nil {
+			t.Fatal("an ungranted stored token must be denied through the wrapper")
+		}
+		if got := env.resolver.callCount(); got != 0 {
+			t.Fatalf("a denied refresh ran %d DNS lookups, want 0", got)
+		}
+		audits := env.store.auditsFor(resourceTypeIPRefresh)
+		if len(audits) != 1 || audits[0].Success {
+			t.Fatalf("audits = %+v, want one Success=false entry", audits)
+		}
+		if got := audits[0].Metadata["auth_decision"]; got != "denied" {
+			t.Fatalf("auth_decision = %q, want denied", got)
+		}
+	})
+
+	t.Run("read tools still work through the wrapper", func(t *testing.T) {
+		env := newIPEnvWithWrappedStore(t)
+		env.store.addToken("mcp_readonly", "mcp_readonly_id", "readonly")
+
+		session := env.client(t, "mcp_readonly", nil)
+		out, err := callTool(t, session, "get_server_ip", map[string]any{"server_id": "srv_1"})
+		if err != nil {
+			t.Fatalf("get_server_ip through the wrapper: %v", err)
+		}
+		if out["tracked"] != true {
+			t.Fatalf("tracked = %v, want true", out["tracked"])
+		}
+	})
+}

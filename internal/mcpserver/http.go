@@ -24,10 +24,6 @@ const (
 	// secret. It is empty for the static env token and anonymous callers, which
 	// have no stored identity and therefore never satisfy a per-token grant.
 	contextTokenIDKey = "mcp_token_id"
-	// contextRefreshTokenPresentKey records whether the caller presented the
-	// independent X-IP-Refresh-Token header. Only the boolean is kept: the value
-	// itself is never put in the context, logged or audited.
-	contextRefreshTokenPresentKey = "mcp_ip_refresh_token_present"
 )
 
 type mcpContextKey string
@@ -36,7 +32,6 @@ const (
 	mcpContextTokenPrefixKey mcpContextKey = "mcp_token_prefix"
 	mcpContextTokenSourceKey mcpContextKey = "mcp_token_source"
 	mcpContextTokenIDKey     mcpContextKey = "mcp_token_id"
-	mcpContextRefreshPresent mcpContextKey = "mcp_ip_refresh_token_present"
 )
 
 // ipRefreshHeaderName carries the independent operational credential that
@@ -152,11 +147,9 @@ func attachMCPContext(c *gin.Context) {
 	if value, ok := c.Get(contextTokenIDKey); ok {
 		ctx = context.WithValue(ctx, mcpContextTokenIDKey, value)
 	}
-	// Only the presence of the independent refresh credential is recorded. Its
-	// value stays in the request header and is compared on use, never stored.
-	if strings.TrimSpace(c.GetHeader(ipRefreshHeaderName)) != "" {
-		ctx = context.WithValue(ctx, mcpContextRefreshPresent, true)
-	}
+	// The independent refresh credential is deliberately NOT copied into the
+	// context: the tool reads it from the request headers and compares it in
+	// constant time on use, so no copy of the secret ever outlives the request.
 	c.Request = c.Request.WithContext(ctx)
 }
 

@@ -34,7 +34,7 @@ func addAuditedTool[In, Out any](srv *mcp.Server, tool *mcp.Tool, st store.Store
 			// A refresh decision is the security-relevant part of the record:
 			// an allowed call, a denied read-only caller and a failed
 			// observation all land here, and none carries a credential.
-			recordIPRefreshDecision(entry.Metadata, output, err)
+			applyIPRefreshAudit(&entry, output, err)
 		}
 		if err != nil {
 			entry.Error = err.Error()
@@ -162,10 +162,24 @@ const (
 //
 // Both a denial and a failed observation are recorded as Success=false by the
 // caller; the metadata distinguishes them through auth_decision and the error.
-func recordIPRefreshDecision(metadata map[string]string, output any, err error) {
+// applyIPRefreshAudit annotates a refresh_server_ip audit entry with the
+// authorization outcome and, separately, the observation outcome.
+//
+// The two outcomes are independent. Authorization decides whether the caller was
+// allowed to try; the observation decides whether the DDNS lookup succeeded. A
+// failed lookup keeps the tool's err == nil contract (so the structured result
+// still carries the preserved last valid addresses and health=Error), but T3
+// requires it to be audited as a failure. So an allowed-but-failed observation is
+// recorded with auth_decision="allowed" AND Success=false plus the tracker's error
+// summary, which is exactly what the reviewer's B3 asks for.
+//
+// It reads only the structured tool output, so it never needs the request headers
+// and can never capture a credential.
+func applyIPRefreshAudit(entry *store.AuditLog, output any, err error) {
+	out, ok := output.(refreshServerIPOutput)
 	decision := "denied"
 	source := refreshGrantSourceNone
-	if out, ok := output.(refreshServerIPOutput); ok {
+	if ok {
 		if out.Allowed {
 			decision = "allowed"
 		}
@@ -173,9 +187,17 @@ func recordIPRefreshDecision(metadata map[string]string, output any, err error) 
 			source = out.AuthGrantSource
 		}
 	}
-	metadata["auth_decision"] = decision
-	metadata["auth_grant_source"] = source
+	entry.Metadata["auth_decision"] = decision
+	entry.Metadata["auth_grant_source"] = source
 	if err != nil {
-		metadata["auth_error"] = "recorded"
+		entry.Metadata["auth_error"] = "recorded"
+		return
+	}
+	// An allowed call whose observation failed is a failed refresh even though
+	// the tool returned no error.
+	if ok && out.Health == string(store.ServerIPObservationHealthError) {
+		entry.Success = false
+		entry.Error = out.LastError
+		entry.Metadata["observation"] = "failed"
 	}
 }
