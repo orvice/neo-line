@@ -50,6 +50,12 @@ func requiresAdmin(procedure string) bool {
 	case "SshService", "McpTokenService", "DataService", "CertificateAccessTokenService", "DNSProviderAccountService", "CertificateIssuerService", "ManagedCertificateService":
 		return true
 	}
+	// DDNS IP tracking is operational data that is never exposed on the public
+	// status page, so the whole service is admin-only rather than just its
+	// mutating methods.
+	if service == "ServerIPHistoryService" {
+		return true
+	}
 	return strings.HasPrefix(method, "Create") ||
 		strings.HasPrefix(method, "Update") ||
 		strings.HasPrefix(method, "Delete")
@@ -171,12 +177,23 @@ func auditAction(procedure string) string {
 		return "create"
 	case strings.HasPrefix(method, "Update"):
 		return "update"
+	// Upsert replaces a whole configuration, so it is a write, not a read.
+	case strings.HasPrefix(method, "Upsert"):
+		return "update"
 	case strings.HasPrefix(method, "Delete"), method == "Logout":
 		return "delete"
 	case method == "ExportConfig":
 		return "export"
 	case method == "ImportConfig":
 		return "import"
+	// DDNS IP tracking actions: a refresh re-observes DNS and a grant change
+	// alters authorization, so neither may be recorded as a plain read.
+	case method == "RefreshServerIP":
+		return "refresh"
+	case strings.HasPrefix(method, "Grant"):
+		return "grant"
+	case strings.HasPrefix(method, "Revoke"):
+		return "revoke"
 	default:
 		return "read"
 	}
@@ -213,6 +230,8 @@ func auditResourceType(procedure string) string {
 		return "ssh"
 	case "DataService":
 		return "config"
+	case "ServerIPHistoryService":
+		return "server_ip_history"
 	default:
 		return ""
 	}
