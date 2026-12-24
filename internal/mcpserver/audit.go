@@ -30,6 +30,12 @@ func addAuditedTool[In, Out any](srv *mcp.Server, tool *mcp.Tool, st store.Store
 		if cmd := commandField(input); cmd != "" {
 			entry.Metadata["command"] = cmd
 		}
+		if tool.Name == refreshServerIPToolName {
+			// A refresh decision is the security-relevant part of the record:
+			// an allowed call, a denied read-only caller and a failed
+			// observation all land here, and none carries a credential.
+			recordIPRefreshDecision(entry.Metadata, output, err)
+		}
 		if err != nil {
 			entry.Error = err.Error()
 		}
@@ -72,6 +78,12 @@ func contextString(ctx context.Context, key mcpContextKey) string {
 
 func mcpResourceType(toolName string) string {
 	switch {
+	// The IP tracking tools are matched before the generic prefixes so a
+	// refresh is never misfiled as a plain "server" read.
+	case toolName == refreshServerIPToolName:
+		return resourceTypeIPRefresh
+	case toolName == getServerIPToolName, toolName == listServerIPHistoryToolName:
+		return resourceTypeIPHistory
 	case strings.HasPrefix(toolName, "ssh"):
 		return "ssh"
 	case strings.Contains(toolName, "notify_group"):
@@ -133,4 +145,37 @@ func resourceID(input any) string {
 		}
 	}
 	return ""
+}
+
+// Tool names whose audits need extra semantics. They are constants so the tool
+// registration, the resource-type mapping and the decision metadata cannot drift
+// apart.
+const (
+	getServerIPToolName         = "get_server_ip"
+	listServerIPHistoryToolName = "list_server_ip_history"
+	refreshServerIPToolName     = "refresh_server_ip"
+)
+
+// recordIPRefreshDecision annotates a refresh_server_ip audit entry with the
+// authorization outcome. It reads only the structured tool output, so it never
+// needs the request headers and therefore can never capture a credential.
+//
+// Both a denial and a failed observation are recorded as Success=false by the
+// caller; the metadata distinguishes them through auth_decision and the error.
+func recordIPRefreshDecision(metadata map[string]string, output any, err error) {
+	decision := "denied"
+	source := refreshGrantSourceNone
+	if out, ok := output.(refreshServerIPOutput); ok {
+		if out.Allowed {
+			decision = "allowed"
+		}
+		if out.AuthGrantSource != "" {
+			source = out.AuthGrantSource
+		}
+	}
+	metadata["auth_decision"] = decision
+	metadata["auth_grant_source"] = source
+	if err != nil {
+		metadata["auth_error"] = "recorded"
+	}
 }

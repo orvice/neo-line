@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/orvice/neo-line/internal/iphistory"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/sshjob"
 	"github.com/orvice/neo-line/internal/store"
@@ -18,6 +19,15 @@ import (
 const (
 	contextTokenPrefixKey = "mcp_token_prefix"
 	contextTokenSourceKey = "mcp_token_source"
+	// contextTokenIDKey carries the stored token id, so a tool can check
+	// per-token authorizations (server_ip_refresh_grants) without re-reading the
+	// secret. It is empty for the static env token and anonymous callers, which
+	// have no stored identity and therefore never satisfy a per-token grant.
+	contextTokenIDKey = "mcp_token_id"
+	// contextRefreshTokenPresentKey records whether the caller presented the
+	// independent X-IP-Refresh-Token header. Only the boolean is kept: the value
+	// itself is never put in the context, logged or audited.
+	contextRefreshTokenPresentKey = "mcp_ip_refresh_token_present"
 )
 
 type mcpContextKey string
@@ -25,14 +35,26 @@ type mcpContextKey string
 const (
 	mcpContextTokenPrefixKey mcpContextKey = "mcp_token_prefix"
 	mcpContextTokenSourceKey mcpContextKey = "mcp_token_source"
+	mcpContextTokenIDKey     mcpContextKey = "mcp_token_id"
+	mcpContextRefreshPresent mcpContextKey = "mcp_ip_refresh_token_present"
 )
+
+// ipRefreshHeaderName carries the independent operational credential that
+// authorizes the refresh_server_ip MCP tool. It is deliberately separate from
+// the general MCP auth token so a read-only client can never escalate by
+// presenting the token it already has.
+const ipRefreshHeaderName = "X-IP-Refresh-Token"
 
 // Register mounts the MCP streamable HTTP endpoint on the gin engine at
 // /api/mcp. Requests authenticate with a token presented via the Authorization
 // bearer header or the X-MCP-Token header. Valid tokens are those stored in the
 // mcp_tokens collection, plus the optional static MCP_AUTH_TOKEN env value.
-func Register(r *gin.Engine, st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager) {
-	server := NewServer(st, ssh, jobs)
+//
+// ipHistory may be nil when the DDNS observation worker is disabled; the three
+// IP tracking tools are then not registered at all, so a caller cannot mistake a
+// missing capability for a permission failure.
+func Register(r *gin.Engine, st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager) {
+	server := NewServer(st, ssh, jobs, ipHistory)
 	// None of the tools use sampling, roots, elicitation or server-initiated
 	// notifications, so run stateless with plain JSON responses. This avoids a
 	// silent standalone SSE stream (GET) that proxies idle-time out, and avoids
@@ -74,6 +96,12 @@ func authRequired(st store.Store) gin.HandlerFunc {
 			if ok {
 				c.Set(contextTokenSourceKey, "stored")
 				c.Set(contextTokenPrefixKey, tokenPrefix(reqToken))
+				// Resolve the stored id so per-token authorizations can be
+				// checked later. A resolver failure leaves the identity empty,
+				// which denies every operation that needs one (fail-closed).
+				if id, err := resolveMcpTokenID(c.Request.Context(), st, reqToken); err == nil && id != "" {
+					c.Set(contextTokenIDKey, id)
+				}
 				attachMCPContext(c)
 				c.Next()
 				return
@@ -121,7 +149,25 @@ func attachMCPContext(c *gin.Context) {
 	if value, ok := c.Get(contextTokenSourceKey); ok {
 		ctx = context.WithValue(ctx, mcpContextTokenSourceKey, value)
 	}
+	if value, ok := c.Get(contextTokenIDKey); ok {
+		ctx = context.WithValue(ctx, mcpContextTokenIDKey, value)
+	}
+	// Only the presence of the independent refresh credential is recorded. Its
+	// value stays in the request header and is compared on use, never stored.
+	if strings.TrimSpace(c.GetHeader(ipRefreshHeaderName)) != "" {
+		ctx = context.WithValue(ctx, mcpContextRefreshPresent, true)
+	}
 	c.Request = c.Request.WithContext(ctx)
+}
+
+// resolveMcpTokenID maps a validated plaintext token to its stored id. It uses
+// the narrow optional capability so backends without it simply have no identity.
+func resolveMcpTokenID(ctx context.Context, st store.Store, plaintext string) (string, error) {
+	resolver, ok := st.(store.McpTokenIDResolver)
+	if !ok || resolver == nil {
+		return "", nil
+	}
+	return resolver.ResolveMcpTokenID(ctx, plaintext)
 }
 
 // tokenPrefix returns a short display prefix that never reveals the whole

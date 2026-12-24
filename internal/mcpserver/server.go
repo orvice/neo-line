@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/orvice/neo-line/internal/iphistory"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/sshjob"
 	"github.com/orvice/neo-line/internal/statusview"
@@ -19,9 +20,9 @@ import (
 // is non-nil, SSH command tools (ssh_exec, ssh_test_connection) are registered;
 // when jobs is also non-nil, the asynchronous long-running command tools
 // (ssh_exec_start, ssh_job_get, ssh_job_cancel, ssh_job_list) are registered.
-func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager) *mcp.Server {
+func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "neo-line", Version: "v1.0.0"}, nil)
-	t := &tools{store: st, ssh: ssh, jobs: jobs}
+	t := &tools{store: st, ssh: ssh, jobs: jobs, ipHistory: ipHistory}
 
 	addAuditedTool(srv, &mcp.Tool{
 		Name:        "list_servers",
@@ -190,13 +191,18 @@ func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager) *mcp.Ser
 		}
 	}
 
+	// DDNS IP tracking tools are registered only when the engine is wired, so a
+	// deployment with the feature disabled exposes no misleading capability.
+	t.registerIPHistoryTools(srv)
+
 	return srv
 }
 
 type tools struct {
-	store store.Store
-	ssh   *nlssh.Runner
-	jobs  *sshjob.Manager
+	store     store.Store
+	ssh       *nlssh.Runner
+	jobs      *sshjob.Manager
+	ipHistory *iphistory.Manager
 }
 
 type emptyInput struct{}
