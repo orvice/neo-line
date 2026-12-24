@@ -480,3 +480,81 @@ func waitFor(t *testing.T, timeout time.Duration, cond func() bool) {
 	}
 	t.Fatal("condition not met within the timeout")
 }
+
+// TestWorkerCancellationDoesNotOrphanTheLease is the N1 regression.
+//
+// Shutdown cancels the worker context and then waits for in-flight work. If the
+// attempt inherited that canceled context, its lookup would fail with
+// context.Canceled and its commit would fail too, leaving the tracker lease held
+// for the full LeaseDuration on a replica that is going away. The attempt must
+// therefore run on a detached, lease-bounded context so Teardown really observes
+// it finish and the lease is released.
+func TestWorkerCancellationDoesNotOrphanTheLease(t *testing.T) {
+	st := newFakeTrackerStore()
+	mustPutTracker(st, "srv_1", "ddns.example.com")
+	resolver := newFakeResolver()
+	resolver.resolveOK("ddns.example.com", []string{"192.0.2.10"}, nil, 120)
+	// Hold the lookup so the cancellation lands while it is in flight.
+	resolver.gate = make(chan struct{})
+	m := newTestManager(st, resolver, newFakeClock(fixedNow))
+	claimForTest(m)
+
+	workerCtx, cancelWorker := context.WithCancel(context.Background())
+	m.sampleTracker(workerCtx, "srv_1")
+	select {
+	case <-resolver.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no lookup started")
+	}
+
+	// Shutdown begins while the lookup is still blocked.
+	m.StopClaiming()
+	cancelWorker()
+
+	// Release the lookup: the detached attempt must still commit.
+	close(resolver.gate)
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	m.WaitForInflight(waitCtx)
+	waitErr := waitCtx.Err()
+	waitCancel()
+	if waitErr != nil {
+		t.Fatalf("in-flight work did not finish after cancellation: %v", waitErr)
+	}
+
+	tracker := st.tracker("srv_1")
+	if tracker.LeaseOwner != "" || tracker.LeaseExpiresAt != nil {
+		t.Fatalf("a canceled worker orphaned the lease: owner=%q expires=%v",
+			tracker.LeaseOwner, tracker.LeaseExpiresAt)
+	}
+	if st.historyLen() != 1 {
+		t.Fatalf("history rows = %d, want the observation committed despite shutdown", st.historyLen())
+	}
+	if !sameSet(tracker.IPv4Addresses, []string{"192.0.2.10"}) {
+		t.Fatalf("ipv4 = %v, want the resolved address", tracker.IPv4Addresses)
+	}
+}
+
+// TestDetachedSampleContextIsBounded proves the detached context still carries a
+// deadline, so a hung lookup cannot outlive the lease it holds and block takeover
+// by another replica.
+func TestDetachedSampleContextIsBounded(t *testing.T) {
+	m := NewManager(newFakeTrackerStore(), newFakeResolver(), Config{LeaseDuration: 3 * time.Second})
+	m.SetReplicaID("replica-bounded")
+
+	parent, cancelParent := context.WithCancel(context.Background())
+	cancelParent() // the parent is already canceled, like a shutdown
+
+	ctx, cancel := m.sampleDetachedContext(parent)
+	defer cancel()
+
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("detached context must survive parent cancellation, got %v", err)
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		t.Fatal("detached context must be bounded by the lease duration")
+	}
+	if remaining := time.Until(deadline); remaining > 3*time.Second {
+		t.Fatalf("detached deadline = %v away, want at most the 3s lease", remaining)
+	}
+}

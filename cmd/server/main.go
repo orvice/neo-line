@@ -255,17 +255,22 @@ func main() {
 					jobsCancel()
 				}
 				cancelSched()
-				cancelIPHistory()
 				if certRunnerCancel != nil {
 					certRunnerCancel()
 				}
 				if ipHistoryRuntime != nil {
-					// Stop claiming trackers and let in-flight lookups commit
-					// before MongoDB closes.
+					// Stop claiming trackers first, then let in-flight lookups
+					// finish and commit before MongoDB closes. Teardown also
+					// cancels nothing: each in-flight attempt runs on a detached,
+					// lease-bounded context so its commit cannot be aborted by
+					// this shutdown and leave the lease orphaned.
 					ipWaitCtx, ipWaitCancel := context.WithTimeout(context.Background(), 30*time.Second)
 					ipHistoryRuntime.Teardown(ipWaitCtx)
 					ipWaitCancel()
 				}
+				// Cancel the worker loop only after Teardown has stopped admission
+				// and drained in-flight work, so no sample is cancelled mid-commit.
+				cancelIPHistory()
 				if certRuntime != nil && certRuntime.Manager != nil {
 					certRuntime.Manager.SetClaimingLeases(false)
 					opGrace := certmanager.OperationAttemptGracePeriod + 30*time.Second

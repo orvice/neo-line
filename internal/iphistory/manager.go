@@ -425,6 +425,22 @@ func (m *Manager) sampleTracker(ctx context.Context, serverID string) {
 	}
 }
 
+// sampleDetachedContext returns a context that survives the worker's own
+// cancellation, bounded by the lease duration.
+//
+// Shutdown cancels the worker context first and then waits in Teardown for
+// in-flight observations. If the observation used the canceled context, its
+// lookup would fail with context.Canceled and its commit would fail too, leaving
+// the tracker lease held for the full LeaseDuration on a replica that is going
+// away. Detaching keeps the single attempt finishable inside the lease window, so
+// Teardown actually observes it complete and the lease is released.
+//
+// The value is deliberately bounded: an observation can never outlive the lease it
+// holds, so it cannot conflict with a takeover by another replica.
+func (m *Manager) sampleDetachedContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), m.leaseDuration)
+}
+
 // runSample claims and observes one due tracker. Losing the lease is a normal
 // outcome: another replica is sampling it.
 func (m *Manager) runSample(ctx context.Context, serverID string) {
@@ -445,7 +461,11 @@ func (m *Manager) runSample(ctx context.Context, serverID string) {
 		}
 		return
 	}
-	if _, err := m.observe(ctx, claimed); err != nil {
+	// The claim already happened, so the attempt must be allowed to commit even
+	// if the worker was canceled mid-flight; otherwise the lease is orphaned.
+	attemptCtx, cancel := m.sampleDetachedContext(ctx)
+	defer cancel()
+	if _, err := m.observe(attemptCtx, claimed); err != nil {
 		return
 	}
 }
