@@ -219,7 +219,7 @@ func main() {
 					sshJobs = sshjob.NewManager(sshjob.NewRedisStore(rdb, sshjob.RedisStoreOptions{}), sshRunner, sshjob.Config{})
 					log.Println("async SSH jobs enabled")
 				}
-				if err := initGrafanaWebhook(appCfg.GrafanaWebhook, mongoStore, &webhookHandler); err != nil {
+				if err := initGrafanaWebhook(ctx, appCfg.GrafanaWebhook, mongoStore, &webhookHandler); err != nil {
 					return err
 				}
 				// Reads share the receiver's collections but do not depend on the
@@ -351,7 +351,7 @@ func bootstrapAdmin(ctx context.Context, st store.Store) error {
 // ensures the receiver's own indexes and builds a handler whose sink performs
 // no external action — this endpoint records alerts and never rotates IPs,
 // calls providers, or touches any server.
-func initGrafanaWebhook(cfg grafanaWebhookConfig, mongoStore *store.MongoStore, out **grafanawebhook.Handler) error {
+func initGrafanaWebhook(ctx context.Context, cfg grafanaWebhookConfig, mongoStore *store.MongoStore, out **grafanawebhook.Handler) error {
 	bearer := strings.TrimSpace(os.Getenv("GRAFANA_WEBHOOK_BEARER_TOKEN"))
 	if bearer == "" {
 		bearer = strings.TrimSpace(cfg.BearerToken)
@@ -369,22 +369,28 @@ func initGrafanaWebhook(cfg grafanaWebhookConfig, mongoStore *store.MongoStore, 
 		MaxBodyBytes:       cfg.MaxBodyBytes,
 		MaxAlertsPerBatch:  cfg.MaxAlertsPerBatch,
 	}
-	if !serviceCfg.Enabled() {
-		log.Println("grafana webhook receiver disabled: no bearer_token or hmac_secret configured")
-		return nil
-	}
 	if mongoStore == nil {
 		return fmt.Errorf("init grafana webhook: mongo store is not ready")
 	}
 	db := mongoStore.Database()
+	if db != nil {
+		// 索引在只要有数据库句柄时就创建，与接收端是否启用无关。
+		// 只读副本（例如仅提供查询的实例）同样需要查询索引，否则
+		// ListAlertEvents 等会退化为 COLLSCAN。用启动超时 ctx 而非
+		// context.Background()，避免建索引卡住整个启动流程（NB3）。
+		if err := grafanawebhook.EnsureIndexes(ctx, db); err != nil {
+			return fmt.Errorf("ensure grafana webhook indexes: %w", err)
+		}
+	}
+	if !serviceCfg.Enabled() {
+		log.Println("grafana webhook receiver disabled: no bearer_token or hmac_secret configured")
+		return nil
+	}
 	if db == nil {
 		return fmt.Errorf("init grafana webhook: mongo database is not available")
 	}
 	if err := grafanawebhook.EnsureMetrics(); err != nil {
 		return err
-	}
-	if err := grafanawebhook.EnsureIndexes(context.Background(), db); err != nil {
-		return fmt.Errorf("ensure grafana webhook indexes: %w", err)
 	}
 
 	serviceCfg.Mongo = db

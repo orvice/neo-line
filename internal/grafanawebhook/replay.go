@@ -115,12 +115,19 @@ func (g *ReplayGuard) Check(ctx context.Context, input replayKeyInput) (bool, er
 	return true, nil
 }
 
-// key 生成重放键：优先使用签名，其次时间戳+请求体摘要。
+// key 生成重放键。
+//
+// 安全关键：签名必须先经 normalizeSignature 归一化再入键，否则同一签名的
+// 等价书写形式（裸 hex、大写/混写、`=` 两侧空白、`sha256=` 前缀有无）会各自
+// 生成不同 Redis key，攻击者只需改写签名头即可绕过传输级防重放。
+// 时间戳同样纳入键，保证「同签名 + 不同时间」不会互相覆盖。
 func (g *ReplayGuard) key(input replayKeyInput) string {
-	if signature := strings.TrimSpace(input.Signature); signature != "" {
-		return digest("sig", signature)
+	signature := normalizeSignature(input.Signature)
+	timestamp := strings.TrimSpace(input.Timestamp)
+	if signature != "" {
+		return digest("sig", signature, timestamp)
 	}
-	return digest("ts", strings.TrimSpace(input.Timestamp), input.BodyDigest)
+	return digest("ts", timestamp, input.BodyDigest)
 }
 
 // RateLimiter 是基于 Redis 的固定窗口限流器。

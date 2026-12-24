@@ -151,9 +151,18 @@ func (s *MemoryStore) ApplyEvent(_ context.Context, event NormalizedAlertEvent) 
 	// 先落事件文档：乱序与旧周期事件同样必须留下脱敏记录供追溯，
 	// 这样 processor 把它们计入 accepted 才不是谎报。
 	if existing, ok := s.events[event.EventID]; ok {
-		// 事件文档已存在但周期尚未推进：说明上一次尝试在事件写入后中断。
-		// 保持幂等，继续推进周期而不重写事件。
-		event = existing
+		// 命中既有事件：按契约累加其 delivery_count 并推进 last_seen_at。
+		// 若不更新，GetAlertEvent/ListAlertEvents 暴露的这两个字段会永远
+		// 停在首次投递（B4）。last_seen_at 用 max 保证不倒退。
+		if event.ReceivedAt.After(existing.LastSeenAt) {
+			existing.LastSeenAt = event.ReceivedAt
+		}
+		existing.DeliveryCount++
+		s.events[event.EventID] = existing
+		// 后续周期推进使用既有事件的身份字段，但投递时间仍取本次。
+		event.EventID = existing.EventID
+		event.DedupKey = existing.DedupKey
+		event.EpisodeID = existing.EpisodeID
 	} else {
 		s.events[event.EventID] = event
 	}
@@ -180,21 +189,22 @@ func (s *MemoryStore) ApplyEvent(_ context.Context, event NormalizedAlertEvent) 
 // recordDeliveryLocked 处理不推进周期状态的投递（去重 / 同周期乱序 / 旧周期）。
 //
 // 它仍会累加投递计数并刷新 last_seen_at，让运维能看到“这条事件被投了多少次”，
-// 但绝不推进状态或水位线。唯一的例外是旧周期的 resolved：它必须能把仍然
-// 活动的旧周期关闭，否则 list_active_alerts 会永久残留幽灵告警；即便关闭，
-// 也绝不允许推进水位线。
+// 但绝不推进状态或水位线。
 //
-// 调用方已在此之前写入事件文档，因此这里只处理周期文档。故障 hook 同样生效：
-// 计数更新也是一次写，失败必须如实返回。
+// 时间语义（B4）：last_seen_at 取**本次投递**时间，且只允许单调前进。
+// 否则 `firing(T0) → resolved(T1) → 迟到 firing(T2)` 会把周期时间线从 T1
+// 写回 T0。
+//
+// 调用方已在此之前写入/更新事件文档，因此这里只处理周期文档。故障 hook
+// 同样生效：计数更新也是一次写，失败必须如实返回。
 func (s *MemoryStore) recordDeliveryLocked(event NormalizedAlertEvent, decision deliveryDecision, hasEpisode bool) (ApplyResult, error) {
 	if !hasEpisode {
 		return ApplyResult{Disposition: decision.Disposition}, nil
 	}
 	episode := s.episodes[event.EpisodeID]
 	episode.DeliveryCount++
-	episode.LastSeenAt = event.ReceivedAt
-	if decision.Advance {
-		episode = advanceEpisode(episode, event)
+	if event.ReceivedAt.After(episode.LastSeenAt) {
+		episode.LastSeenAt = event.ReceivedAt
 	}
 	s.episodes[event.EpisodeID] = episode
 	return ApplyResult{Disposition: decision.Disposition, Episode: episode.AlertEpisode}, nil

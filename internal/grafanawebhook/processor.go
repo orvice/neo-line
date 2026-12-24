@@ -143,19 +143,27 @@ var ErrStoreUnavailable = errors.New("grafana webhook store unavailable")
 //
 // 无论哪种 error，返回前都不会有“未落库却已通知”的窗口。
 func (p *Processor) ProcessPayload(ctx context.Context, body []byte) (ProcessResult, error) {
-	if p == nil || p.store == nil {
-		return ProcessResult{}, fmt.Errorf("%w: processor is not configured", ErrStoreUnavailable)
-	}
 	payload, err := ParsePayload(body)
 	if err != nil {
 		return ProcessResult{}, err
+	}
+	return p.ProcessParsedPayload(ctx, payload, PayloadDigest(body))
+}
+
+// ProcessParsedPayload 处理已解析的分组载荷。
+//
+// 供 HTTP 层复用：入口需要先解析一次做批量上限检查，若再调用
+// ProcessPayload 会把同一份 JSON 解析两遍（NB2）。digest 由调用方用
+// PayloadDigest 计算，保证与原文一致。
+func (p *Processor) ProcessParsedPayload(ctx context.Context, payload Payload, digest string) (ProcessResult, error) {
+	if p == nil || p.store == nil {
+		return ProcessResult{}, fmt.Errorf("%w: processor is not configured", ErrStoreUnavailable)
 	}
 
 	normalizer := p.normalizer
 	if normalizer == nil {
 		normalizer = NewNormalizer("grafana")
 	}
-	digest := PayloadDigest(body)
 	normalized, err := normalizer.Normalize(ctx, payload, digest)
 	result := ProcessResult{
 		Rejected:        normalized.Rejected,

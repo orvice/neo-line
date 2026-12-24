@@ -29,16 +29,22 @@ const (
 )
 
 // 失败阶段标签值，对应失败发生在哪一道防线。
+//
+// 限流刻意拆成两个标签：429 是正常超限（业务预期内），503 是 Redis 故障
+// （基础设施异常）。混用同一标签会让“Redis 故障”告警在正常限流时误报（B3）。
 const (
-	FailureStageAuth        = "auth"
-	FailureStageSignature   = "signature"
-	FailureStageTimestamp   = "timestamp"
-	FailureStageReplay      = "replay"
-	FailureStageRateLimit   = "ratelimit_redis"
-	FailureStageReplayRedis = "replay_redis"
-	FailureStageBodyLimit   = "body_limit"
-	FailureStageParse       = "parse"
-	FailureStageMongo       = "mongo"
+	FailureStageAuth      = "auth"
+	FailureStageSignature = "signature"
+	FailureStageTimestamp = "timestamp"
+	FailureStageReplay    = "replay"
+	// FailureStageRateLimit 是正常超限（429 Too Many Requests）。
+	FailureStageRateLimit = "ratelimit"
+	// FailureStageRateLimitRedis 是限流所用 Redis 不可用（503）。
+	FailureStageRateLimitRedis = "ratelimit_redis"
+	FailureStageReplayRedis    = "replay_redis"
+	FailureStageBodyLimit      = "body_limit"
+	FailureStageParse          = "parse"
+	FailureStageMongo          = "mongo"
 )
 
 // Metrics 是 Grafana Webhook 入口的 Prometheus 指标集合。

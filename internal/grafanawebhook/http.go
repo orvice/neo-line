@@ -174,8 +174,27 @@ func (h *Handler) handle(c *gin.Context, recorder *responseRecorder) {
 	// 与首次完全相同，若按摘要判重会把合法重投误杀成 401，反而破坏上游的
 	// 重试恢复路径。仅 Bearer 模式下重复投递由 Stage 2 的语义去重
 	// （(episode_id, state)）保证不重复通知。
-	if h.config.Replay != nil && h.config.Auth.SignatureRequired() {
-		allowed, err := h.config.Replay.Check(c.Request.Context(), h.replayInput(c.Request, body))
+	//
+	// 启用 HMAC 时这里是**无条件**调用的：Replay 为 nil 也绝不跳过，
+	// 因为 nil 守卫的 Check 会返回 ErrRedisUnavailable → 503。
+	// 静默跳过防重放会让一个配置疏漏变成安全洞（B2）。
+	// 5. 传输级防重放。
+	//
+	// 只在启用签名（即存在受信任的时间戳）时执行。原因：没有时间戳就无法
+	// 区分“重放”与“Grafana 因我们返回 5xx 而做的合法重投”——后者的请求体
+	// 与首次完全相同，若按摘要判重会把合法重投误杀成 401，反而破坏上游的
+	// 重试恢复路径。仅 Bearer 模式下重复投递由 Stage 2 的语义去重
+	// （(episode_id, state)）保证不重复通知。
+	//
+	// 启用 HMAC 时这里是**无条件**调用的：Replay 为 nil 也绝不跳过，
+	// 因为 nil 守卫的 Check 会返回 ErrRedisUnavailable → 503。
+	// 静默跳过防重放会让一个配置疏漏变成安全洞（B2）。
+	//
+	// bodyDigest 在这里计算一次，后续落库与审计复用同一值：请求体在本函数
+	// 内不再变化，重复计算只是浪费。
+	bodyDigest := PayloadDigest(body)
+	if h.config.Auth.SignatureRequired() {
+		allowed, err := h.config.Replay.Check(c.Request.Context(), h.replayInput(c.Request, bodyDigest))
 		if err != nil {
 			h.reject(c, recorder, http.StatusServiceUnavailable, OutcomeRedisUnavailable, FailureStageReplayRedis, "replay_redis_unavailable")
 			return
@@ -190,7 +209,8 @@ func (h *Handler) handle(c *gin.Context, recorder *responseRecorder) {
 	if h.config.Limiter.Enabled() {
 		allowed, err := h.config.Limiter.Allow(c.Request.Context(), rateLimitKey(c.ClientIP()))
 		if err != nil {
-			h.reject(c, recorder, http.StatusServiceUnavailable, OutcomeRedisUnavailable, FailureStageRateLimit, "ratelimit_redis_unavailable")
+			// Redis 故障：独立标签，便于与正常超限区分告警（B3）。
+			h.reject(c, recorder, http.StatusServiceUnavailable, OutcomeRedisUnavailable, FailureStageRateLimitRedis, "ratelimit_redis_unavailable")
 			return
 		}
 		if !allowed {
@@ -200,19 +220,32 @@ func (h *Handler) handle(c *gin.Context, recorder *responseRecorder) {
 		}
 	}
 
-	// 7. 批量上限（解析前的廉价检查，避免为超大分组做无用功）。
-	if payload, parseErr := ParsePayload(body); parseErr == nil {
-		if len(payload.Alerts) > h.config.MaxAlertsPerBatch {
-			h.reject(c, recorder, http.StatusRequestEntityTooLarge, OutcomeBodyTooLarge, FailureStageBodyLimit, "batch_too_large")
+	// 7. 解析一次并做批量上限检查。
+	//
+	// 解析结果直接传给 ProcessParsedPayload，避免同一份 JSON 被解析两遍（NB2）。
+	// ErrTooManyAlerts 与「超过 MaxAlertsPerBatch」都归为 413 / body_limit，
+	// 保证 256→257 处不出现 413→400 的状态码翻转（NB2）。
+	payload, parseErr := ParsePayload(body)
+	if parseErr != nil {
+		if errors.Is(parseErr, ErrTooManyAlerts) {
+			h.reject(c, recorder, http.StatusRequestEntityTooLarge, OutcomeBodyTooLarge, FailureStageBodyLimit, "too_many_alerts")
 			return
 		}
+		// 其余解析错误交给 ProcessParsedPayload 之外的统一路径：这里直接返回
+		// 400，避免为一个已知非法的载荷再走一遍归一化。
+		h.reject(c, recorder, http.StatusBadRequest, OutcomeBadRequest, FailureStageParse, parseFailureReason(parseErr))
+		return
+	}
+	if len(payload.Alerts) > h.config.MaxAlertsPerBatch {
+		h.reject(c, recorder, http.StatusRequestEntityTooLarge, OutcomeBodyTooLarge, FailureStageBodyLimit, "batch_too_large")
+		return
 	}
 
 	// 8. 落库。存储失败绝不误报成功。
-	result, processErr := h.config.Processor.ProcessPayload(c.Request.Context(), body)
+	result, processErr := h.config.Processor.ProcessParsedPayload(c.Request.Context(), payload, bodyDigest)
 	h.recordEventMetrics(result)
 	recorder.processResult = &result
-	recorder.payloadSHA256 = PayloadDigest(body)
+	recorder.payloadSHA256 = bodyDigest
 	recorder.bodyBytes = len(body)
 
 	if processErr != nil {
@@ -254,13 +287,13 @@ func (h *Handler) readBody(c *gin.Context) ([]byte, bool, error) {
 
 // replayInput 构造防重放键的输入。
 //
-// 优先使用请求携带的签名（启用 HMAC 时天然唯一）；未启用签名时退化为
-// 时间戳 + 请求体摘要，避免把不同投递误判为重放。
-func (h *Handler) replayInput(req *http.Request, body []byte) replayKeyInput {
+// Signature 原样传入，由 ReplayGuard.key 负责归一化：归一化必须与认证路径
+// 共用同一函数，否则等价书写变体会绕过防重放（B1）。
+func (h *Handler) replayInput(req *http.Request, bodyDigest string) replayKeyInput {
 	return replayKeyInput{
-		Signature:  strings.TrimSpace(req.Header.Get(HeaderSignature)),
-		Timestamp:  strings.TrimSpace(req.Header.Get(HeaderTimestamp)),
-		BodyDigest: PayloadDigest(body),
+		Signature:  req.Header.Get(HeaderSignature),
+		Timestamp:  req.Header.Get(HeaderTimestamp),
+		BodyDigest: bodyDigest,
 	}
 }
 
@@ -470,10 +503,18 @@ func NewService(cfg ServiceConfig) (*Handler, error) {
 	}
 
 	store := NewMongoStore(cfg.Mongo)
+
+	// 计算实际生效的时间窗。NewAuthenticator 在 <=0 时回落到
+	// DefaultTimestampWindow，防重放 TTL 必须与之联动，否则调大窗口后
+	// 窗口尾部的重放键会提前过期而漏判（B2）。
+	effectiveWindow := cfg.TimestampWindow
+	if effectiveWindow <= 0 {
+		effectiveWindow = DefaultTimestampWindow
+	}
 	authenticator := NewAuthenticator(AuthenticatorConfig{
 		BearerToken:     cfg.BearerToken,
 		HMACSecret:      []byte(strings.TrimSpace(cfg.HMACSecret)),
-		TimestampWindow: cfg.TimestampWindow,
+		TimestampWindow: effectiveWindow,
 	})
 
 	normalizer := NewNormalizer("grafana",
@@ -507,8 +548,10 @@ func NewService(cfg ServiceConfig) (*Handler, error) {
 	audit := NewStoreAuditSink(NewMongoAuditWriter(cfg.Mongo), tokenDisplayPrefix(cfg.BearerToken))
 
 	return NewHandler(HandlerConfig{
-		Auth:              authenticator,
-		Replay:            NewReplayGuard(cfg.Redis),
+		Auth: authenticator,
+		// 重放键 TTL 跟随实际生效的时间窗 × 2，保证窗口内任意时刻的重放
+		// 都还能命中键（B2）。
+		Replay:            NewReplayGuard(cfg.Redis, WithReplayWindow(effectiveWindow*2)),
 		Limiter:           NewRateLimiter(cfg.Redis, limit, time.Minute),
 		Processor:         processor,
 		Metrics:           metrics,

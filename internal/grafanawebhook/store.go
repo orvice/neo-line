@@ -336,7 +336,11 @@ func advanceEpisode(current storedEpisode, event NormalizedAlertEvent) storedEpi
 	next.ServerID = event.ServerID
 	next.MonitorID = event.MonitorID
 	next.EndsAt = event.EndsAt
-	next.LastSeenAt = event.ReceivedAt
+	// last_seen_at 只允许单调前进：乱序投递的 received_at 可能早于已记录的
+	// 时间，直接赋值会让周期时间线倒退（B4）。
+	if event.ReceivedAt.After(next.LastSeenAt) {
+		next.LastSeenAt = event.ReceivedAt
+	}
 	next.DeliveryCount++
 	next.LastEventID = event.EventID
 	next.AppliedStates = withApplied(next.AppliedStates, event.State)

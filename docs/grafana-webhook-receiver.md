@@ -287,7 +287,7 @@ IsActionableAlert() == (state == "firing" && signal_kind == "metric_alert" && ma
 
 ```json
 {
-  "id": "gsmap_<uuid>",
+  "id": "gsm_<24-hex>",
   "label_key": "node",
   "label_value": "tw1",
   "server_id": "srv_11111111-1111-1111-1111-111111111111",
@@ -342,7 +342,7 @@ IsActionableAlert() == (state == "firing" && signal_kind == "metric_alert" && ma
 | 3 | 请求体上限读取（`MaxBytesReader`） | `413` | `body_limit` |
 | 4 | 认证第二段（时间窗与签名值，覆盖 body） | `401` | `timestamp` / `signature` |
 | 5 | 传输级防重放（**仅启用 HMAC 时**） | `401`；Redis 故障 `503` | `replay` / `replay_redis` |
-| 6 | 限流（Redis 固定窗口） | `429`；Redis 故障 `503` | `ratelimit_redis` |
+| 6 | 限流（Redis 固定窗口） | 超限 `429`；Redis 故障 `503` | `ratelimit`（429） / `ratelimit_redis`（503） |
 | 7 | 批量上限（解析前的廉价检查） | `413` | `body_limit` |
 | 8 | 解析与落库 | `400` / `503` | `parse` / `mongo` |
 
@@ -425,7 +425,9 @@ IsActionableAlert() == (state == "firing" && signal_kind == "metric_alert" && ma
 
 `outcome` 取值：`accepted`、`unauthorized`、`replay_rejected`、`rate_limited`、`body_too_large`、`bad_request`、`redis_unavailable`、`store_error`。
 
-`stage` 取值：`auth`、`signature`、`timestamp`、`replay`、`replay_redis`、`ratelimit_redis`、`body_limit`、`parse`、`mongo`。
+`stage` 取值：`auth`、`signature`、`timestamp`、`replay`、`replay_redis`、`ratelimit`、`ratelimit_redis`、`body_limit`、`parse`、`mongo`。
+
+> 注意区分：`ratelimit` 表示正常超限（`429`，业务预期内）；`ratelimit_redis` 表示限流所用 Redis 不可用（`503`，基础设施故障）。两者不可混用，否则 Redis 故障告警会在正常限流时误报。
 
 ### 排查用 PromQL
 
@@ -437,6 +439,9 @@ sum by (stage)   (rate(neoline_grafana_webhook_failures_total[5m]))
 # Redis 故障（应为 0；非 0 表示限流/防重放正在 fail-closed 拒绝上游）
 sum(rate(neoline_grafana_webhook_failures_total{stage=~"replay_redis|ratelimit_redis"}[5m]))
 
+# 正常限流（业务预期内，按需调大 rate_limit_per_minute；不属于故障）
+sum(rate(neoline_grafana_webhook_failures_total{stage="ratelimit"}[5m]))
+
 # MongoDB 落库失败（应为 0；非 0 表示事件未接收，上游会重投）
 sum(rate(neoline_grafana_webhook_failures_total{stage="mongo"}[5m]))
 
@@ -444,7 +449,7 @@ sum(rate(neoline_grafana_webhook_failures_total{stage="mongo"}[5m]))
 sum by (state, signal_kind) (rate(neoline_grafana_webhook_events_total[15m]))
 ```
 
-建议告警规则：`failures_total{stage="mongo"}` 与 `{stage=~"replay_redis|ratelimit_redis"}` 任一在 5 分钟内非零即告警；`requests_total{outcome="unauthorized"}` 突增提示密钥配置错误或探测攻击。
+建议告警规则：`failures_total{stage="mongo"}` 与 `{stage=~"replay_redis|ratelimit_redis"}` 任一在 5 分钟内非零即告警；`requests_total{outcome="unauthorized"}` 突增提示密钥配置错误或探测攻击。`stage="ratelimit"` 属正常超限，**不应**纳入故障告警（如需关注可单独设容量预警）。
 
 ## 配置项与默认值
 
@@ -462,7 +467,7 @@ grafana_webhook:
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `bearer_token` | 空（入口不挂载） | 共享密钥；空且 `hmac_secret` 也为空时不挂载 |
+| `bearer_token` | 空（入口不挂载） | 共享密钥；空且 `hmac_secret` 也为空时不挂载。**启用 `hmac_secret` 时必须显式配置**（见下） |
 | `hmac_secret` | 空（不启用签名） | 非空即启用强制签名与时间窗 |
 | `timestamp_window_seconds` | `300`（±5 分钟） | 允许的时钟偏移 |
 | `rate_limit_per_minute` | `120` | 每来源 IP 每分钟配额；`<=0` 用默认 |
@@ -470,7 +475,11 @@ grafana_webhook:
 | `max_alerts_per_batch` | `100` | `<=0` 用默认；另有一条硬上限 256 条（超出直接拒绝解析） |
 | 防重放键 TTL | 时间窗 × 2（默认 600 秒） | 应不小于时间窗，否则窗口尾部的重放会漏过 |
 
-配置 Grafana 侧时：告警规则 → Contact point 选 Webhook → URL 填 `https://<neo-line-host>/api/webhooks/grafana`，Authorization Header 填 `Bearer <bearer_token>`；启用 HMAC 时还需按上表算法自行加签 `X-Webhook-Timestamp` 与 `X-Webhook-Signature`（通常由前置代理完成）。
+配置 Grafana 侧时：告警规则 → Contact point 选 Webhook → URL 填 `https://<neo-line-host>/api/webhooks/grafana`，Authorization Header 填 `Bearer <bearer_token>`；启用 HMAC 时还需自行加签 `X-Webhook-Timestamp` 与 `X-Webhook-Signature`（通常由前置代理完成）。
+
+**启用 HMAC 时必须同时显式配置 `bearer_token`。** 两道防线始终同时生效：认证先校验 Bearer，再校验签名。若只配 `hmac_secret` 而留空 `bearer_token`，服务会回退到一个**派生** Bearer 值（`sha256("neo-line/grafana-webhook/bearer\x00" + hmac_secret)` 的 hex），上游几乎不可能猜到，结果是全量 `401`。因此请把 `bearer_token` 当作启用 HMAC 的必填项，不要依赖派生值。
+
+签名算法（代理侧实现）：`X-Webhook-Signature = "sha256=" + hex(HMAC-SHA256(hmac_secret, X-Webhook-Timestamp + "." + rawBody))`。校验时签名头的写法是宽容的（裸 hex、大写、`=` 两侧空白均可），但**防重放键基于归一化后的签名**——等价写法共享同一 Redis key，改写签名格式无法绕过防重放。
 
 ## 运维操作
 
@@ -487,7 +496,7 @@ grafana_webhook:
 
 ```javascript
 db.grafana_server_mappings.insertOne({
-  id: "gsmap_tw1_node",
+  id: "gsm_<24-hex>",
   label_key: "node",
   label_value: "tw1",
   server_id: "srv_11111111-1111-1111-1111-111111111111",

@@ -19,6 +19,9 @@ import (
 // 上限返回 ErrTooManyConflicts（明确失败，绝不伪造成功）。
 const maxApplyAttempts = 8
 
+// maxWatermarkRetries 是并发首次建水位线撞唯一索引后的重试次数。
+const maxWatermarkRetries = 4
+
 // MongoStore 是 Store 的 MongoDB 实现。
 //
 // 它只使用四个独立集合（外加只读的 servers），不改动任何既有集合结构。
@@ -190,13 +193,20 @@ func (s *MongoStore) ApplyEvent(ctx context.Context, event NormalizedAlertEvent)
 		// 先落事件文档，保证“被接受”等价于“可查”：乱序与旧周期事件同样
 		// 必须留下脱敏记录供追溯，否则 processor 把它们计入 accepted 就成了
 		// 谎报。重复投递命中唯一索引时返回已存在的那条。
-		persisted, err := s.insertEventIfAbsent(ctx, event)
+		persisted, created, err := s.insertEventIfAbsent(ctx, event)
 		if err != nil {
 			return ApplyResult{}, err
 		}
+		if !created {
+			// 命中既有事件文档：按契约累加其 delivery_count 并推进
+			// last_seen_at，否则这两个字段会永远停在首次投递（B4）。
+			if err := s.touchEventDelivery(ctx, persisted.EventID, event.ReceivedAt); err != nil {
+				return ApplyResult{}, err
+			}
+		}
 
 		if !decision.Advance {
-			result, err := s.recordDelivery(ctx, persisted, decision, hasEpisode)
+			result, err := s.recordDelivery(ctx, event.EpisodeID, event.ReceivedAt, decision, hasEpisode)
 			if err != nil {
 				return ApplyResult{}, err
 			}
@@ -250,10 +260,15 @@ func (s *MongoStore) loadWatermark(ctx context.Context, fingerprint string) (ser
 	return watermark, true, nil
 }
 
-// recordDelivery 处理不推进周期状态的投递。
+// recordDelivery 处理不推进周期状态的投递（去重 / 同周期乱序 / 旧周期）。
 //
 // 返回 (nil, nil) 表示 CAS 未命中需要重试；返回非 nil 表示已有确定结论。
-func (s *MongoStore) recordDelivery(ctx context.Context, event NormalizedAlertEvent, decision deliveryDecision, hasEpisode bool) (*ApplyResult, error) {
+//
+// 时间语义（B4）：last_seen_at 必须反映**本次投递**的时间，而不是首次落库
+// 事件的 received_at。否则 `firing(T0) → resolved(T1) → 迟到 firing(T2)` 会把
+// 周期的 last_seen_at 从 T1 写回 T0，时间线倒退。这里统一用 $max 保证单调，
+// 即使并发下有更晚的投递先写入也不会被覆盖回旧值。
+func (s *MongoStore) recordDelivery(ctx context.Context, episodeID string, deliveredAt time.Time, decision deliveryDecision, hasEpisode bool) (*ApplyResult, error) {
 	if !hasEpisode {
 		// 没有周期文档可更新：结论本身已是终局（例如旧周期事件在周期已被
 		// 清理后到达）。不创建空周期，直接返回。
@@ -261,27 +276,9 @@ func (s *MongoStore) recordDelivery(ctx context.Context, event NormalizedAlertEv
 	}
 	update := bson.M{
 		"$inc": bson.M{"delivery_count": 1},
-		"$set": bson.M{"last_seen_at": event.ReceivedAt},
+		"$max": bson.M{"last_seen_at": deliveredAt},
 	}
-	filter := bson.M{"episode_id": event.EpisodeID}
-	if decision.Advance {
-		// 旧周期的 resolved：允许关闭状态，但绝不推进水位线。
-		update["$set"] = bson.M{
-			"state":          event.State,
-			"signal_kind":    event.SignalKind,
-			"ends_at":        event.EndsAt,
-			"last_seen_at":   event.ReceivedAt,
-			"last_event_id":  event.EventID,
-			"state_rank":     StateRank(event.State),
-			"mapping_status": event.MappingStatus,
-			"mapping_source": event.MappingSource,
-			"server_id":      event.ServerID,
-			"monitor_id":     event.MonitorID,
-		}
-		update["$addToSet"] = bson.M{"applied_states": event.State}
-		// 只在周期仍然活动时关闭，避免覆盖并发的终态。
-		filter["state_rank"] = bson.M{"$lt": StateRank(event.State)}
-	}
+	filter := bson.M{"episode_id": episodeID}
 	var updated storedEpisode
 	err := s.episodes().FindOneAndUpdate(ctx, filter, update,
 		options.FindOneAndUpdate().SetReturnDocument(options.After),
@@ -290,12 +287,36 @@ func (s *MongoStore) recordDelivery(ctx context.Context, event NormalizedAlertEv
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("record delivery for %s: %w", event.EpisodeID, err)
+		return nil, fmt.Errorf("record delivery for %s: %w", episodeID, err)
 	}
 	return &ApplyResult{Disposition: decision.Disposition, Episode: updated.AlertEpisode}, nil
 }
 
+// touchEventDelivery 在事件文档已存在时累加其投递计数并推进 last_seen_at。
+//
+// 契约要求同一事件重复投递时原子递增 delivery_count 并更新 last_seen_at，
+// 但事件文档在首次落库后不再重写；若不显式更新，GetAlertEvent /
+// ListAlertEvents 暴露的这两个字段会永远停留在 1 与首次时间（B4）。
+//
+// 用 $max 而非 $set 保证并发下 last_seen_at 不倒退。
+func (s *MongoStore) touchEventDelivery(ctx context.Context, eventID string, deliveredAt time.Time) error {
+	_, err := s.events().UpdateOne(ctx,
+		bson.M{"event_id": eventID},
+		bson.M{
+			"$inc": bson.M{"delivery_count": 1},
+			"$max": bson.M{"last_seen_at": deliveredAt},
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("touch event delivery %s: %w", eventID, err)
+	}
+	return nil
+}
+
 // insertEventIfAbsent 写入事件文档；命中唯一索引时返回已存在的文档。
+//
+// created 表示本次是否真的新插入了文档：false 代表命中了既有事件（重复投递），
+// 调用方据此决定是否累加该事件的 delivery_count（B4）。
 //
 // 这里刻意不把重复键当成错误：同一事件重复投递是正常语义，去重结论由
 // 周期文档的 CAS 决定，而不是由插入是否成功决定。
@@ -304,19 +325,19 @@ func (s *MongoStore) recordDelivery(ctx context.Context, event NormalizedAlertEv
 // 不同 endsAt 的重复 resolved 会得到不同 event_id，却共享同一个 dedup_key
 // ——此时冲突发生在 dedup_key 上，按 event_id 回查必然落空。因此必须先按
 // event_id 查，查不到再按 dedup_key 查。
-func (s *MongoStore) insertEventIfAbsent(ctx context.Context, event NormalizedAlertEvent) (NormalizedAlertEvent, error) {
+func (s *MongoStore) insertEventIfAbsent(ctx context.Context, event NormalizedAlertEvent) (NormalizedAlertEvent, bool, error) {
 	_, err := s.events().InsertOne(ctx, event)
 	if err == nil {
-		return event, nil
+		return event, true, nil
 	}
 	if !mongo.IsDuplicateKeyError(err) {
-		return NormalizedAlertEvent{}, fmt.Errorf("insert event %s: %w", event.EventID, err)
+		return NormalizedAlertEvent{}, false, fmt.Errorf("insert event %s: %w", event.EventID, err)
 	}
 	existing, findErr := s.findEventByAnyUniqueKey(ctx, event)
 	if findErr != nil {
-		return NormalizedAlertEvent{}, fmt.Errorf("reload existing event %s: %w", event.EventID, findErr)
+		return NormalizedAlertEvent{}, false, fmt.Errorf("reload existing event %s: %w", event.EventID, findErr)
 	}
-	return existing, nil
+	return existing, false, nil
 }
 
 // findEventByAnyUniqueKey 依次按 event_id 与 dedup_key 回查既有事件。
@@ -375,7 +396,6 @@ func (s *MongoStore) advanceEpisodeCAS(ctx context.Context, event NormalizedAler
 			"server_id":      next.ServerID,
 			"monitor_id":     next.MonitorID,
 			"ends_at":        next.EndsAt,
-			"last_seen_at":   next.LastSeenAt,
 			"last_event_id":  next.LastEventID,
 			"state_rank":     next.StateRank,
 			"alert_name":     next.AlertName,
@@ -384,6 +404,9 @@ func (s *MongoStore) advanceEpisodeCAS(ctx context.Context, event NormalizedAler
 			"matched_labels": next.MatchedLabels,
 			"summary":        next.Summary,
 		},
+		// last_seen_at 用 $max 而非 $set：并发或乱序下更早的投递时间
+		// 不得把周期时间线写回过去（B4）。
+		"$max":      bson.M{"last_seen_at": event.ReceivedAt},
 		"$inc":      bson.M{"delivery_count": 1},
 		"$addToSet": bson.M{"applied_states": event.State},
 	}
@@ -425,11 +448,34 @@ func (s *MongoStore) advanceWatermarkCAS(ctx context.Context, event NormalizedAl
 	if err == nil {
 		return nil
 	}
-	if mongo.IsDuplicateKeyError(err) {
-		// 并发创建水位线：交给调用方重试，届时会读到已存在的水位线。
+	if !mongo.IsDuplicateKeyError(err) {
+		return fmt.Errorf("advance watermark %s: %w", event.Fingerprint, err)
+	}
+
+	// 并发首次建水位线时 upsert 会撞唯一索引（E11000）。此时不能静默返回：
+	// 若先到的旧周期 T1 已写入水位线，后到的 T2 必须把它推进到 T2，否则
+	// 水位线停在 T1，之后到达的 T1 周期会被误判为「非旧周期」而漏掉
+	// stale_episode（NB1）。
+	//
+	// 退化为无 upsert 的条件 UpdateOne：只在既有水位线不新于本次事件时推进，
+	// 保持单调。有限次重试以容忍持续并发。
+	for attempt := 0; attempt < maxWatermarkRetries; attempt++ {
+		result, updateErr := s.series().UpdateOne(ctx, filter, bson.M{"$set": set})
+		if updateErr != nil {
+			if mongo.IsDuplicateKeyError(updateErr) {
+				// 另一个副本正在创建；短暂让出后重试。
+				continue
+			}
+			return fmt.Errorf("advance watermark %s: %w", event.Fingerprint, updateErr)
+		}
+		if result.MatchedCount > 0 {
+			return nil
+		}
+		// 未匹配说明既有水位线已经更新（latest_starts_at > event.StartsAt），
+		// 属于正常的单调拒绝，不是错误。
 		return nil
 	}
-	return fmt.Errorf("advance watermark %s: %w", event.Fingerprint, err)
+	return fmt.Errorf("advance watermark %s: %w", event.Fingerprint, ErrTooManyConflicts)
 }
 
 // GetEpisode 返回周期快照。
@@ -528,12 +574,16 @@ func (s *MongoStore) ListActiveAlerts(ctx context.Context, filter ActiveAlertFil
 
 // ListServerAlerts 返回指定 Server 的周期。
 func (s *MongoStore) ListServerAlerts(ctx context.Context, serverID string, filter ServerAlertFilter, pageSize int32, pageToken string) ([]AlertEpisode, string, error) {
-	query := bson.M{"server_id": serverID}
 	if serverID == "" {
 		// 空 server_id 永远匹配不到任何周期：未映射事件不带 server_id，
-		// 因此这里必须显式返回空集合而不是退化为“全表”。
+		// 因此这里必须显式返回空集合而不是退化为“全表”。先校验 pageToken
+		// 以与 MemoryStore 保持一致的错误优先级（NB4）。
+		if _, err := DecodePageToken(pageToken); err != nil {
+			return nil, "", err
+		}
 		return []AlertEpisode{}, "", nil
 	}
+	query := bson.M{"server_id": serverID}
 	if filter.State != "" {
 		query["state"] = filter.State
 	}

@@ -67,3 +67,30 @@ func newTestMongoStore(t *testing.T, uri string) *MongoStore {
 	}
 	return store
 }
+
+// newTestMongoDatabase 为需要直接装配 Handler 的测试提供隔离数据库句柄。
+//
+// 与 newTestMongoStore 共用同一套隔离策略（独立库名 + 结束时 Drop），
+// 但只返回 *mongo.Database，供 NewService 这类需要原始句柄的路径使用。
+func newTestMongoDatabase(t *testing.T, uri string) *mongo.Database {
+	t.Helper()
+	ctx := t.Context()
+	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	if err != nil {
+		t.Fatalf("connect mongo: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = client.Disconnect(context.Background())
+	})
+	if err := client.Ping(ctx, nil); err != nil {
+		t.Fatalf("ping mongo: %v", err)
+	}
+	db := client.Database("neoline_grafanawebhook_db_" + digest(t.Name()))
+	t.Cleanup(func() {
+		_ = db.Drop(context.Background())
+	})
+	if err := NewMongoStore(db).EnsureIndexes(ctx); err != nil {
+		t.Fatalf("EnsureIndexes: %v", err)
+	}
+	return db
+}

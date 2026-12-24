@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -290,15 +291,22 @@ func alertPageSize(size int64) int32 {
 
 // mapAlertErr turns the frozen query sentinels into the same terse messages the
 // rest of the MCP surface uses, so a store detail never reaches a client.
+// mapAlertErr 把存储层错误映射为可安全返回给 MCP 客户端的错误。
+//
+// 未识别的错误一律折叠为通用 internal error：底层错误可能包含集合名、
+// 连接串或驱动细节，透传给客户端既泄露实现信息也无助于排障（NB4）。
 func mapAlertErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, grafanawebhook.ErrEventNotFound):
+	case errors.Is(err, grafanawebhook.ErrEventNotFound), errors.Is(err, grafanawebhook.ErrEpisodeNotFound):
 		return errors.New("not found")
 	case errors.Is(err, grafanawebhook.ErrInvalidPageToken):
 		return errors.New("invalid page_token")
+	case errors.Is(err, grafanawebhook.ErrInvalidEvent):
+		return errors.New("invalid alert event")
 	default:
-		return err
+		slog.Error("grafana alert query failed", "error", err)
+		return errors.New("internal error")
 	}
 }
