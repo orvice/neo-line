@@ -37,9 +37,25 @@ type runtimeConfig struct {
 // ipHistoryConfig holds the DDNS IP tracking runtime parameters that are not
 // monitoring business configuration, so they may live in Butterfly config.
 type ipHistoryConfig struct {
+	// Enabled gates the background DDNS sampler. Nil keeps it enabled; it only
+	// queries DNS for Servers an admin explicitly configured.
+	Enabled *bool `yaml:"enabled"`
 	// RetentionDays is how long server_ip_history rows are kept. Zero keeps
 	// store.DefaultIPHistoryRetentionDays (365 days).
 	RetentionDays int `yaml:"retention_days"`
+	// DNSServers overrides the recursive resolvers. Empty reads
+	// /etc/resolv.conf.
+	DNSServers []string `yaml:"dns_servers"`
+	// DNSTimeoutSeconds bounds one lookup.
+	DNSTimeoutSeconds int `yaml:"dns_timeout_seconds"`
+	// MinSampleIntervalSeconds / MaxSampleIntervalSeconds clamp the cadence
+	// derived from the observed DNS TTL. Zero keeps 60s / 300s.
+	MinSampleIntervalSeconds int `yaml:"min_sample_interval_seconds"`
+	MaxSampleIntervalSeconds int `yaml:"max_sample_interval_seconds"`
+	// PollIntervalSeconds is how often the worker looks for due trackers.
+	PollIntervalSeconds int `yaml:"poll_interval_seconds"`
+	// LeaseDurationSeconds is how long one replica owns a tracker per attempt.
+	LeaseDurationSeconds int `yaml:"lease_duration_seconds"`
 }
 
 type sshConfig struct {
@@ -90,6 +106,7 @@ func main() {
 
 	var mongoStore *store.MongoStore
 	var certRuntime *bootstrap.CertificateRuntime
+	var ipHistoryRuntime *bootstrap.IPHistoryRuntime
 	var certRunnerCancel context.CancelFunc
 	var sshRunner *nlssh.Runner
 	var sshJobs *sshjob.Manager
@@ -101,6 +118,7 @@ func main() {
 	archiveDone := make(chan struct{})
 	schedDone := make(chan struct{})
 	certReconcilerDone := make(chan struct{})
+	ipHistoryCtx, cancelIPHistory := context.WithCancel(context.Background())
 
 	config := &app.Config{
 		Service: "neo-line",
@@ -187,12 +205,28 @@ func main() {
 					log.Println("async SSH jobs enabled")
 				}
 				certRuntime = bootstrap.InitCertificates(mongoStore, corelog.FromContext(context.Background()))
+				ipHistoryRuntime, err = bootstrap.InitIPHistory(bootstrap.IPHistoryConfig{
+					Enabled:                  appCfg.IPHistory.Enabled,
+					RetentionDays:            appCfg.IPHistory.RetentionDays,
+					DNSServers:               appCfg.IPHistory.DNSServers,
+					DNSTimeoutSeconds:        appCfg.IPHistory.DNSTimeoutSeconds,
+					MinSampleIntervalSeconds: appCfg.IPHistory.MinSampleIntervalSeconds,
+					MaxSampleIntervalSeconds: appCfg.IPHistory.MaxSampleIntervalSeconds,
+					PollIntervalSeconds:      appCfg.IPHistory.PollIntervalSeconds,
+					LeaseDurationSeconds:     appCfg.IPHistory.LeaseDurationSeconds,
+				}, mongoStore, corelog.FromContext(context.Background()))
+				if err != nil {
+					return err
+				}
 				return nil
 			},
 			func() error {
 				certCtx, cancel := context.WithCancel(schedCtx)
 				certRunnerCancel = cancel
 				certRuntime.StartBackground(certCtx, certReconcilerDone)
+				// DDNS IP tracking samples only Servers an admin explicitly
+				// configured, and never touches the monitor scheduler.
+				ipHistoryRuntime.StartBackground(ipHistoryCtx)
 				go func() {
 					archiver.Run(schedCtx)
 					close(archiveDone)
@@ -216,8 +250,16 @@ func main() {
 					jobsCancel()
 				}
 				cancelSched()
+				cancelIPHistory()
 				if certRunnerCancel != nil {
 					certRunnerCancel()
+				}
+				if ipHistoryRuntime != nil {
+					// Stop claiming trackers and let in-flight lookups commit
+					// before MongoDB closes.
+					ipWaitCtx, ipWaitCancel := context.WithTimeout(context.Background(), 30*time.Second)
+					ipHistoryRuntime.Teardown(ipWaitCtx)
+					ipWaitCancel()
 				}
 				if certRuntime != nil && certRuntime.Manager != nil {
 					certRuntime.Manager.SetClaimingLeases(false)

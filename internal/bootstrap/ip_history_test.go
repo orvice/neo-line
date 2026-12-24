@@ -1,0 +1,106 @@
+package bootstrap
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/orvice/neo-line/internal/store"
+)
+
+func boolPtr(v bool) *bool { return &v }
+
+func TestIPHistoryConfigEnabledDefaultsToTrue(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  IPHistoryConfig
+		want bool
+	}{
+		{name: "nil means enabled", cfg: IPHistoryConfig{}, want: true},
+		{name: "explicit true", cfg: IPHistoryConfig{Enabled: boolPtr(true)}, want: true},
+		{name: "explicit false", cfg: IPHistoryConfig{Enabled: boolPtr(false)}, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.cfg.EnabledOrDefault(); got != tc.want {
+				t.Fatalf("EnabledOrDefault() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestInitIPHistoryReturnsNilWhenDisabled(t *testing.T) {
+	runtime, err := InitIPHistory(IPHistoryConfig{Enabled: boolPtr(false)}, nil, nil)
+	if err != nil {
+		t.Fatalf("a disabled worker must not fail startup: %v", err)
+	}
+	if runtime != nil {
+		t.Fatal("a disabled worker must not build a runtime")
+	}
+	// The runtime's lifecycle helpers must tolerate nil receivers, because
+	// main.go starts and tears down unconditionally.
+	runtime.StartBackground(context.Background())
+	runtime.Teardown(context.Background())
+}
+
+func TestInitIPHistoryRequiresAStore(t *testing.T) {
+	if _, err := InitIPHistory(IPHistoryConfig{}, nil, nil); err == nil {
+		t.Fatal("a nil store must be rejected")
+	}
+}
+
+func TestInitIPHistoryBuildsAWorker(t *testing.T) {
+	// A configured nameserver keeps the test away from /etc/resolv.conf, and
+	// nothing resolves during construction.
+	runtime, err := InitIPHistory(IPHistoryConfig{
+		DNSServers:               []string{"192.0.2.53:53"},
+		RetentionDays:            30,
+		DNSTimeoutSeconds:        1,
+		MinSampleIntervalSeconds: 30,
+		MaxSampleIntervalSeconds: 600,
+		PollIntervalSeconds:      1,
+		LeaseDurationSeconds:     30,
+	}, &store.MongoStore{}, nil)
+	if err != nil {
+		t.Fatalf("init ip history: %v", err)
+	}
+	if runtime == nil || runtime.Manager == nil {
+		t.Fatal("an enabled worker must build a manager")
+	}
+	// The configured window is carried into the schedule.
+	schedule := runtime.Manager.Schedule()
+	if schedule.MinInterval != 30*time.Second {
+		t.Fatalf("min interval = %v, want the configured 30s", schedule.MinInterval)
+	}
+	if schedule.MaxInterval != 10*time.Minute {
+		t.Fatalf("max interval = %v, want the configured 10m", schedule.MaxInterval)
+	}
+	// Teardown of a never-started worker returns immediately.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	runtime.Teardown(ctx)
+}
+
+func TestInitIPHistoryRejectsBadNameserver(t *testing.T) {
+	_, err := InitIPHistory(IPHistoryConfig{DNSServers: []string{"not-an-ip"}}, &store.MongoStore{}, nil)
+	if err == nil {
+		t.Fatal("an invalid nameserver must fail startup")
+	}
+}
+
+func TestInitIPHistoryDefaultsToTheSystemResolver(t *testing.T) {
+	// Reading the real /etc/resolv.conf is a local file read, not a network
+	// call, and this environment provides one. Skip when it is absent so the
+	// suite stays portable.
+	runtime, err := InitIPHistory(IPHistoryConfig{}, &store.MongoStore{}, nil)
+	if err != nil {
+		t.Skipf("no usable system resolver configuration: %v", err)
+	}
+	if runtime == nil || runtime.Manager == nil {
+		t.Fatal("an enabled worker must build a manager")
+	}
+	schedule := runtime.Manager.Schedule()
+	if schedule.MinInterval != 60*time.Second || schedule.MaxInterval != 300*time.Second {
+		t.Fatalf("default schedule = %+v, want 60s..300s", schedule)
+	}
+}
