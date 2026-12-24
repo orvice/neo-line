@@ -130,8 +130,13 @@ func main() {
 			// Writes made through the API, config import and MCP must retire
 			// cached status overviews immediately (visibility can tighten).
 			apiStore := store.WithStatusViewInvalidation(mongoStore)
-			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner)
-			mcpserver.Register(r, apiStore, sshRunner, sshJobs)
+			// The DDNS observation manager is wired by InitFunc, which the
+			// framework runs before this Router callback. It is nil when the
+			// worker is disabled, which makes the API report Unimplemented and
+			// keeps the MCP tools unregistered.
+			ipMgr := ipHistoryRuntime.ManagerOrNil()
+			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner, ipMgr)
+			mcpserver.Register(r, apiStore, sshRunner, sshJobs, ipMgr)
 		},
 		InitFunc: []func() error{
 			func() error {

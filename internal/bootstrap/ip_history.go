@@ -112,6 +112,16 @@ func (r *IPHistoryRuntime) Retention() iphistory.Retention {
 	return r.Manager.Retention()
 }
 
+// ManagerOrNil returns the observation manager, or nil when the worker is
+// disabled or the runtime was never built. Callers pass the result straight to
+// the API and MCP layers, which treat nil as "feature disabled".
+func (r *IPHistoryRuntime) ManagerOrNil() *iphistory.Manager {
+	if r == nil {
+		return nil
+	}
+	return r.Manager
+}
+
 // Teardown stops claiming new trackers and waits for in-flight observations so
 // no DNS result is written to a closed MongoDB client.
 func (r *IPHistoryRuntime) Teardown(ctx context.Context) {
