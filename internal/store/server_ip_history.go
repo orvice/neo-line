@@ -552,6 +552,11 @@ func (s *MongoStore) UpsertServerIPTracker(ctx context.Context, p ServerIPTracke
 		"health":           tracker.Health,
 		"next_sample_at":   tracker.NextSampleAt,
 		"updated_at":       tracker.UpdatedAt,
+		// Release any in-flight observation's lease: the version bump below
+		// already blocks its CAS, so keeping the lease would only delay the new
+		// configuration's first sample by up to LeaseDuration.
+		"lease_owner":      "",
+		"lease_expires_at": nil,
 	}
 	if existing.DDNSHost != normalized.DDNSHost {
 		set["ipv4_addresses"] = nil
@@ -567,7 +572,15 @@ func (s *MongoStore) UpsertServerIPTracker(ctx context.Context, p ServerIPTracke
 		// The version bump invalidates any in-flight observation: its CAS
 		// commit no longer matches, so a sample that started before this
 		// configuration change cannot write results for the previous host.
-		bson.M{"$set": set, "$inc": bson.M{"version": 1}},
+		//
+		// The lease is cleared in the same write. Because version already
+		// advanced, the previous owner's CAS can never succeed, so releasing the
+		// lease here is safe and lets the new configuration sample immediately
+		// instead of waiting up to LeaseDuration for the stale lease to expire.
+		bson.M{
+			"$set": set,
+			"$inc": bson.M{"version": 1},
+		},
 		options.FindOneAndUpdate().SetReturnDocument(options.After),
 	)
 	var updated ServerIPTracker
