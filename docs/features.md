@@ -848,6 +848,8 @@ neo-line 基于官方 `github.com/modelcontextprotocol/go-sdk` 暴露一个 MCP�
 - `list_monitors_by_group`：列出指定分组下的 monitor（跨 server）。
 - `list_notify_groups`：列出所有通知组及其通道。
 - `get_notify_group`：按 `notify_group_id` 查询单个通知组。
+- `get_server_ip`：查询 server 的 DDNS IP 追踪状态（追踪主机、最后有效 IPv4/IPv6、观测健康与失败次数、观测/成功时间、DNS TTL）。仅 DNS 观测值，不代表云端实际地址。未配置追踪时返回 `tracked=false` 而非报错。
+- `list_server_ip_history`：分页列出 server 的 DDNS 地址集合变更历史（最新在前），支持可选 `operation_id` 过滤。仅在集合首次建立或实际变化时写行。
 
 写入工具：
 
@@ -855,6 +857,7 @@ neo-line 基于官方 `github.com/modelcontextprotocol/go-sdk` 暴露一个 MCP�
 - `create_monitor` / `update_monitor` / `delete_monitor`：在指定 server 下创建、更新、删除 monitor。
 - `create_monitor_group` / `update_monitor_group` / `delete_monitor_group`：管理 monitor 分组及其 `alert_policy`（含 `notify_group_ids`）。
 - `create_notify_group` / `update_notify_group` / `delete_notify_group`：管理可复用的通知组及其通道。
+- `refresh_server_ip`：重新观测指定 server 已配置的 DDNS 主机一次（调度外）。**需要独立刷新授权**：只读 MCP token、通用 `MCP_AUTH_TOKEN` 与匿名调用者一律被拒绝。授权来源为 `server_ip_refresh_grants` 按 token 显式登记，或独立 `MCP_IP_REFRESH_TOKEN` + 请求头 `X-IP-Refresh-Token`（必须与 `MCP_AUTH_TOKEN` 取不同值）。解析失败保留最后有效地址，**绝不改变 server 的实际 IP**。详见 [公网 IP 追踪与历史](./server-ip-history.md)。
 
 SSH MCP 工具（仅当配置了全局 `ssh.key_path` 时才注册）：
 
@@ -876,6 +879,7 @@ MCP 端点使用 header token 鉴权，支持多个持久化 token：
   - 环境变量 `MCP_AUTH_TOKEN` 配置的静态 token（向后兼容，可选）。
 - 匿名访问默认**拒绝**：未携带有效 token 时返回 `401`。仅当显式设置环境变量 `MCP_ALLOW_ANONYMOUS=true`、且 `MCP_AUTH_TOKEN` 为空、且 `mcp_tokens` 集合中没有任何 token 时，`/api/mcp` 才不做鉴权（仅适用于本地开发；MCP 端点可执行远程 SSH 命令，生产环境不要开启）。
 - 写入工具与读取工具共用同一组 token，没有更细粒度的权限区分；在生产环境务必配置 token。
+  - **唯一例外是 `refresh_server_ip`**：它要求独立刷新授权（`server_ip_refresh_grants` 按 token 显式登记，或独立 `MCP_IP_REFRESH_TOKEN` + `X-IP-Refresh-Token`），**默认 fail-closed 拒绝只读调用者与匿名调用者**，并在 `audit_logs` 中以 `ResourceType="server_ip_refresh"` 独立记录授权决策。反向代理部署必须透传 `X-IP-Refresh-Token`，且 `MCP_IP_REFRESH_TOKEN` 不得与 `MCP_AUTH_TOKEN` 相同（相同则凭据路径被主动禁用）。详见 [公网 IP 追踪与历史](./server-ip-history.md)。
 
 `mcp_tokens` 集合的字段：
 
@@ -1416,6 +1420,35 @@ ManagedCertificate 通过 `notify_group_ids` 引用 NotifyGroup；创建/更新�
 - 明确 [首版 out-of-scope 边界](./certificate-management-out-of-scope.md)（无 REST 文件端点、无 Server agent/CLI、无 MCP 证书 tools、无公开状态页证书字段、无 TLS Monitor 自动关联等）。
 - 领域 glossary：[CONTEXT.md](../CONTEXT.md)；架构决策：[docs/adr/](./adr/)。
 - 跨模块 lifecycle smoke 测试与 Connect 五服务契约测试覆盖完整签发、续期、分发、吊销与删除路径（fake ACME/DNS/notifier/clock）。
+
+## 公网 IP 追踪与历史（只读）
+
+**状态：** 已实现（KON-298 / ZOO-12）
+
+按 Server 追踪一个 DDNS 主机名的 IPv4/IPv6 地址集合，在 Server 详情页展示当前地址、观测健康与分页变更历史。
+
+功能边界（重要）：
+
+- 只记录 **DNS `A` / `AAAA` 观测值**，**不代表**云端实际公网地址。
+- **绝不触发换 IP**，与 ZOO-11 换 IP 功能完全独立，不修改 `servers` 文档结构或 `server.proto`。
+- 首版**只读**：历史不可由客户端新增、修改或删除。
+
+核心能力：
+
+- **DDNS 追踪配置**：每 Server 1:1 配置 DDNS 主机名、采样间隔（60–86400 秒，默认 300）与启停；主机名校验拒绝纯 IPv4/IPv6 与非法域名。
+- **当前观测**：最后有效 IPv4/IPv6 集合、观测健康（`Unknown` / `Healthy` / `Error`）、连续失败次数、错误摘要、最近观测/成功时间、观测 TTL、下次采样时间。
+- **变更历史**：仅在地址集合首次建立或实际变化时追加；支持分页与按 `operation_id` 过滤；`change_source` 恒为 `Unknown`（DNS 采样无外部证据）。
+- **管理员手动刷新**：仅对已配置 DDNS 的 Server 重新观测一次，与后台多副本采样 lease 互斥；**失败保留最后有效值且不写历史**，不误报换 IP。
+- **多副本安全**：MongoDB 每 Server 原子租约 + CAS 版本，同一 Server 不会被两个副本同时观测。
+- **MCP 三工具**：只读 `get_server_ip` / `list_server_ip_history`；写操作 `refresh_server_ip` 需**独立操作授权**（`server_ip_refresh_grants` 按 token 授权，或独立 `MCP_IP_REFRESH_TOKEN` + `X-IP-Refresh-Token`），**默认 fail-closed 拒绝只读与匿名调用者**，且落独立审计 `ResourceType="server_ip_refresh"`。
+
+MongoDB 集合：`server_ip_trackers`（`server_id` 唯一）、`server_ip_history`（TTL 索引 `ttl_observed_at`，**默认保留 365 天**，可配置 `ip_history.retention_days`）、`server_ip_refresh_grants`（`mcp_token_id` 唯一）。
+
+调度默认值：DNS TTL 夹紧到 **60–300 秒**；失败退避从 60 秒起翻倍、上限 300 秒；`server_ip_trackers` **永久保留**最后有效值，不因历史过期丢失。
+
+可见性：公开状态页（`StatusService.GetStatusOverview`）**零暴露**；Connect `ServerIPHistoryService` 全量 8 个方法**仅 Admin**；前端面板对非 admin 不渲染且不发出请求。
+
+详见 [公网 IP 追踪与历史](./server-ip-history.md)。
 
 ## 未来增强
 
