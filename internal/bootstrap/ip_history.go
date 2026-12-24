@@ -87,6 +87,7 @@ func InitIPHistory(cfg IPHistoryConfig, mongoStore *store.MongoStore, logger *sl
 		Schedule:      schedule,
 		LeaseDuration: time.Duration(cfg.LeaseDurationSeconds) * time.Second,
 		PollInterval:  time.Duration(cfg.PollIntervalSeconds) * time.Second,
+		RetentionDays: cfg.RetentionDays,
 	})
 	if logger != nil {
 		manager.SetLogger(logger.With("component", "iphistory"))
@@ -100,6 +101,15 @@ func (r *IPHistoryRuntime) StartBackground(ctx context.Context) {
 		return
 	}
 	r.Manager.StartBackground(ctx)
+}
+
+// Retention exposes the effective history retention window (startup log and
+// diagnostics).
+func (r *IPHistoryRuntime) Retention() iphistory.Retention {
+	if r == nil || r.Manager == nil {
+		return iphistory.Retention{}
+	}
+	return r.Manager.Retention()
 }
 
 // Teardown stops claiming new trackers and waits for in-flight observations so

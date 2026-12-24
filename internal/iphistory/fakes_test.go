@@ -157,6 +157,10 @@ type fakeTrackerStore struct {
 	commitErr error
 	// findErr forces FindDueServerIPTrackers to fail.
 	findErr error
+	// purgeErr forces DeleteExpiredServerIPHistory to fail.
+	purgeErr error
+	// lastPurgeCutoff records the cutoff of the most recent purge call.
+	lastPurgeCutoff time.Time
 	// commits counts successful commit attempts.
 	commits int
 	// claimAttempts counts lease claim attempts and claimReached closes once
@@ -392,6 +396,35 @@ func (s *fakeTrackerStore) commitCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.commits
+}
+
+// DeleteExpiredServerIPHistory removes rows strictly older than cutoff, exactly
+// like the MongoDB primitive, and reports how many it removed.
+func (s *fakeTrackerStore) DeleteExpiredServerIPHistory(_ context.Context, cutoff time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.purgeErr != nil {
+		return 0, s.purgeErr
+	}
+	kept := make([]store.ServerIPHistoryEntry, 0, len(s.history))
+	var removed int64
+	for _, entry := range s.history {
+		if entry.ObservedAt.Before(cutoff) {
+			removed++
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	s.history = kept
+	s.lastPurgeCutoff = cutoff
+	return removed, nil
+}
+
+// purgeCutoff reports the cutoff of the most recent purge call.
+func (s *fakeTrackerStore) purgeCutoff() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastPurgeCutoff
 }
 
 var _ Store = (*fakeTrackerStore)(nil)

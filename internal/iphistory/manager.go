@@ -49,6 +49,7 @@ type Store interface {
 	FindDueServerIPTrackers(ctx context.Context, now time.Time, limit int64) ([]store.ServerIPTracker, error)
 	TryClaimServerIPTrackerLease(ctx context.Context, p store.ServerIPTrackerClaimParams) (store.ServerIPTracker, error)
 	CommitServerIPObservation(ctx context.Context, c store.ServerIPObservationCommit) (store.ServerIPObservationResult, error)
+	DeleteExpiredServerIPHistory(ctx context.Context, cutoff time.Time) (int64, error)
 }
 
 // Clock supplies the current time; tests inject a controllable clock.
@@ -72,6 +73,11 @@ type Config struct {
 	BatchSize int64
 	// MaxConcurrent bounds simultaneous in-flight observations per replica.
 	MaxConcurrent int
+	// RetentionDays is the history retention window. Zero keeps
+	// store.DefaultIPHistoryRetentionDays (365 days). MongoDB enforces it with
+	// the TTL index; the engine carries the same window so the explicit
+	// cleanup pass agrees with the index.
+	RetentionDays int
 }
 
 // Manager runs the DDNS observation state machine. It is the only component
@@ -88,6 +94,7 @@ type Manager struct {
 	leaseDuration time.Duration
 	pollInterval  time.Duration
 	batchSize     int64
+	retention     Retention
 	sem           chan struct{}
 
 	replicaID string
@@ -128,6 +135,7 @@ func NewManager(st Store, resolver DNSResolver, cfg Config) *Manager {
 		leaseDuration: leaseDuration,
 		pollInterval:  pollInterval,
 		batchSize:     batchSize,
+		retention:     Retention{Days: cfg.RetentionDays},
 		sem:           make(chan struct{}, maxConcurrent),
 		replicaID:     newReplicaID(),
 	}
@@ -159,6 +167,34 @@ func (m *Manager) SetReplicaID(id string) {
 
 // Schedule exposes the effective schedule (tests and diagnostics).
 func (m *Manager) Schedule() Schedule { return m.schedule.normalized() }
+
+// Retention exposes the effective history retention window.
+func (m *Manager) Retention() Retention { return m.retention }
+
+// PurgeExpiredHistory removes history rows outside the retention window. MongoDB's
+// TTL index does this on its own schedule (up to ~60s of lag, and only while the
+// mongod TTL monitor runs), so an explicit pass lets operators and tests confirm
+// the boundary. It never touches the tracker, so the last valid observation
+// survives even when every history row has expired.
+//
+// It returns how many rows were removed.
+func (m *Manager) PurgeExpiredHistory(ctx context.Context) (int64, error) {
+	cutoff := m.retention.Cutoff(m.clock.Now())
+	removed, err := m.store.DeleteExpiredServerIPHistory(ctx, cutoff)
+	if err != nil {
+		m.logger.ErrorContext(ctx, "purge expired ddns ip history failed",
+			"cutoff", cutoff, "error", err)
+		return 0, err
+	}
+	if removed > 0 {
+		m.logger.InfoContext(ctx, "expired ddns ip history purged",
+			"cutoff", cutoff,
+			"retention_days", m.retention.DaysOrDefault(),
+			"removed", removed,
+		)
+	}
+	return removed, nil
+}
 
 // RefreshServerIP samples one Server's DDNS host immediately, outside the
 // schedule. It is the admin manual refresh.

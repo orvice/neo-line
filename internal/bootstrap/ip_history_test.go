@@ -75,6 +75,14 @@ func TestInitIPHistoryBuildsAWorker(t *testing.T) {
 	if schedule.MaxInterval != 10*time.Minute {
 		t.Fatalf("max interval = %v, want the configured 10m", schedule.MaxInterval)
 	}
+	// The configured retention window is carried into the engine too, so the
+	// explicit cleanup pass agrees with the TTL index.
+	if got := runtime.Retention().DaysOrDefault(); got != 30 {
+		t.Fatalf("retention = %d days, want the configured 30", got)
+	}
+	if got := runtime.Retention().Days; got != 30 {
+		t.Fatalf("raw retention days = %d, want 30", got)
+	}
 	// Teardown of a never-started worker returns immediately.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -102,5 +110,9 @@ func TestInitIPHistoryDefaultsToTheSystemResolver(t *testing.T) {
 	schedule := runtime.Manager.Schedule()
 	if schedule.MinInterval != 60*time.Second || schedule.MaxInterval != 300*time.Second {
 		t.Fatalf("default schedule = %+v, want 60s..300s", schedule)
+	}
+	// Without an explicit window the engine keeps the agreed 365-day default.
+	if got := runtime.Retention().DaysOrDefault(); got != 365 {
+		t.Fatalf("default retention = %d days, want 365", got)
 	}
 }
