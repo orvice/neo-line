@@ -114,10 +114,17 @@ func (e *PreflightEvaluator) Evaluate(ctx context.Context) Report {
 	// The IP listing supplies the subscription facts. It is required: a dynamic
 	// address with no subscription is only meaningful when the listing was
 	// actually read.
-	ips, err := e.client.ListIPsDetail(ctx)
+	ips, truncated, err := e.client.ListIPsDetailPage(ctx)
 	if err != nil {
 		classifyReadFailure(acc, err)
 		return finish(acc)
+	}
+	if truncated {
+		// The listing did not carry every object the account holds, so a missing
+		// address proves nothing. Marked incomplete rather than reading the miss as
+		// "the instance holds no address"; the check continues so the report still
+		// carries what was observed.
+		acc.markIncomplete(ReasonIncomplete)
 	}
 	e.checkSubscriptions(ctx, acc, server, ips)
 
@@ -139,20 +146,18 @@ func (e *PreflightEvaluator) checkIdentity(acc *evaluate, server Server) {
 	// A stopped server has no runtime block. That is not an identity failure;
 	// it is a missing fact the address checks handle.
 	publicNICs := server.PublicNICs()
+	running := server.PublicAddresses()
 
-	// More than one public IPv4 NIC makes the target address ambiguous: a change
-	// step could not know which address it was operating on.
-	multi := 0
-	for _, nic := range publicNICs {
-		if nic.IPv4Conf != nil && strings.TrimSpace(nic.IPv4Conf.IP) != "" {
-			multi++
-			continue
-		}
-		if nic.Runtime != nil && linkUUID(nic.Runtime.IPV4) != "" {
-			multi++
-		}
-	}
-	if multi > 1 {
+	// More than one public address makes the target ambiguous: a change step could
+	// not know which address it was operating on.
+	//
+	// The count must consider both sources, because CloudSigma may report a
+	// running address only on the per-NIC runtime or only in the server-level
+	// runtime. Counting configured static IPs and per-NIC runtimes alone would miss
+	// the shape where two dhcp NICs carry no per-NIC runtime and the addresses
+	// appear solely under server.Runtime.NICs — precisely the case where the target
+	// is ambiguous but the earlier count was zero.
+	if len(publicNICs) > 1 || len(running) > 1 {
 		acc.block(ReasonMultiplePublicIPv4)
 	}
 
@@ -160,7 +165,6 @@ func (e *PreflightEvaluator) checkIdentity(acc *evaluate, server Server) {
 	// there is no running address, so the pin cannot be checked; that is an
 	// incomplete fact rather than a mismatch.
 	if pin := strings.TrimSpace(e.client.binding.ExpectedPublicIPv4); pin != "" {
-		running := server.PublicAddresses()
 		if len(running) == 0 {
 			acc.markIncomplete(ReasonIncomplete)
 			return
@@ -218,9 +222,22 @@ func (e *PreflightEvaluator) checkAddresses(acc *evaluate, server Server) {
 		return
 	}
 
-	// A public NIC exists, so the instance is bound from the network point of
-	// view. The bound state is refined below by the IP listing.
-	acc.report.Bound = true
+	// A public NIC is configured but no public IPv4 is actually running. This is
+	// the shape of a stopped dhcp instance, and of a running instance whose
+	// upstream response omitted both the per-NIC runtime and the server-level
+	// runtime.
+	//
+	// It must not pass: without a running address there is nothing to compare
+	// against the IP listing, so ownership and subscription cannot be verified.
+	// Reading the configured conf as sufficient would let a stopped or
+	// partially-reported instance reach a candidate verdict with no address
+	// evidence at all.
+	if len(running) == 0 {
+		acc.report.Bound = false
+		acc.report.Mode = ModeUnknown
+		acc.markIncomplete(ReasonIncomplete)
+		return
+	}
 
 	// Collect the configured modes. A NIC whose conf is absent is an incomplete
 	// fact, not an implicit dhcp.
@@ -235,8 +252,9 @@ func (e *PreflightEvaluator) checkAddresses(acc *evaluate, server Server) {
 		modes[mode]++
 	}
 
-	// A public NIC exists, so the instance is bound from the network point of
-	// view. The bound state is refined below by the IP listing.
+	// A public NIC exists and an address is running, so the instance is bound from
+	// the network point of view. The bound state is refined below by the IP
+	// listing.
 	acc.report.Bound = true
 
 	if len(modes) > 1 {
@@ -348,6 +366,13 @@ func (e *PreflightEvaluator) checkSubscriptions(ctx context.Context, acc *evalua
 		if subscription.AutoRenew != nil {
 			report.AutoRenew = *subscription.AutoRenew
 		}
+		// A subscription that names the object it covers must name an address the
+		// bound instance holds. If it names another address, the subscription
+		// belongs elsewhere and the instance's own state cannot be asserted.
+		if subject := strings.TrimSpace(subscription.SubscribedObject); subject != "" &&
+			!boundInstanceHoldsAddress(acc.report.Addresses, subject) {
+			acc.block(ReasonIdentityMismatch)
+		}
 		acc.report.Subscriptions = append(acc.report.Subscriptions, report)
 	}
 
@@ -357,7 +382,19 @@ func (e *PreflightEvaluator) checkSubscriptions(ctx context.Context, acc *evalua
 // summarizeSubscriptions reduces the per-subscription facts to the aggregate
 // status and applies the mode-consistency rule.
 func (e *PreflightEvaluator) summarizeSubscriptions(acc *evaluate, ids map[string]struct{}) {
+	// The aggregate status is only meaningful once at least one address was
+	// verified against the listing. With no verified address, "absent" would
+	// assert that the instance holds no subscription, which the evidence does not
+	// support: the absence of an address is not evidence of an absent
+	// subscription. Leaving it unknown keeps the report honest and matches the
+	// fail-closed rule.
+	addressesVerified := len(acc.report.Addresses) > 0 && acc.report.Bound
+
 	if len(ids) == 0 {
+		if !addressesVerified {
+			acc.report.SubscriptionStatus = "unknown"
+			return
+		}
 		acc.report.SubscriptionStatus = "absent"
 		acc.note(ReasonSubscriptionAbsent)
 		if acc.report.Mode == ModeStatic {
@@ -384,6 +421,10 @@ func (e *PreflightEvaluator) summarizeSubscriptions(acc *evaluate, ids map[strin
 	case unconfirmed > 0:
 		acc.report.SubscriptionStatus = "unknown"
 		acc.markIncomplete(ReasonSubscriptionUnconfirmed)
+	case !addressesVerified:
+		// Subscriptions were read but the addresses they belong to could not be
+		// verified, so the aggregate cannot be stated.
+		acc.report.SubscriptionStatus = "unknown"
 	case active == len(acc.report.Subscriptions):
 		acc.report.SubscriptionStatus = "active"
 	default:
@@ -436,9 +477,20 @@ func (e *PreflightEvaluator) checkDrives(ctx context.Context, acc *evaluate, ser
 			continue
 		}
 
-		if drive.Runtime != nil {
-			report.StorageType = drive.Runtime.StorageType
+		// Both storage-medium locations are checked. CloudSigma reports the medium
+		// on the drive's top-level storage_type and, for a running drive, again in
+		// runtime.storage_type; either may be present without the other. Reading
+		// only one would let a local drive slip through as persistent.
+		report.StorageType = driveStorageType(drive)
+
+		// A drive that reports it is mounted somewhere other than this instance
+		// contradicts the server detail, which is where the attachment came from.
+		// The two endpoints disagree, so neither the drive's persistence nor its
+		// ownership can be trusted.
+		if mountedElsewhere(drive, e.client.binding.InstanceUUID) {
+			acc.block(ReasonIdentityMismatch)
 		}
+
 		// The storage medium is checked before the flag, and deliberately so. A
 		// host-local medium loses its data when the guest stops regardless of
 		// what a flag claims, so a definition that says "not ephemeral" about a
@@ -492,6 +544,50 @@ func isLocalStorageType(storageType string) bool {
 	default:
 		return false
 	}
+}
+
+// driveStorageType returns the drive's storage medium, preferring the runtime
+// value and falling back to the top-level field. Both are decoded because either
+// can be present without the other: a definition fetched while the drive is
+// unmounted may carry only the top-level field.
+func driveStorageType(drive Drive) string {
+	if drive.Runtime != nil {
+		if medium := strings.TrimSpace(drive.Runtime.StorageType); medium != "" {
+			return medium
+		}
+	}
+	return strings.TrimSpace(drive.StorageType)
+}
+
+// mountedElsewhere reports whether the drive claims to be mounted on a set of
+// instances that does not include the bound one.
+//
+// An empty mounted_on list is not a contradiction: the drive endpoint may omit it
+// for an attached drive. A non-empty list that excludes the bound instance is a
+// contradiction, because the server detail said the drive was attached here.
+func mountedElsewhere(drive Drive, instanceUUID string) bool {
+	if len(drive.MountedOn) == 0 {
+		return false
+	}
+	bound := normalizeUUID(instanceUUID)
+	for _, mount := range drive.MountedOn {
+		if normalizeUUID(linkUUID(&mount)) == bound {
+			return false
+		}
+	}
+	return true
+}
+
+// boundInstanceHoldsAddress reports whether the report's addresses include the
+// given subject. The subject of an IP subscription is the address itself, so a
+// subscription naming an address the instance does not hold belongs elsewhere.
+func boundInstanceHoldsAddress(addresses []AddressReport, subject string) bool {
+	for _, address := range addresses {
+		if address.IPv4 == subject {
+			return true
+		}
+	}
+	return false
 }
 
 // ownedFrom builds the ownership proof from the server detail and the report's
@@ -548,6 +644,14 @@ func classifyReadFailure(acc *evaluate, err error) {
 func finish(acc *evaluate) Report {
 	report := acc.report
 	report.BlockingReasons = dedupeCodes(report.BlockingReasons)
+
+	// Identity is verified only if every identity-bearing check passed. The
+	// identity check runs before the drives and subscriptions are read, so a
+	// contradiction found later — a drive mounted elsewhere, a subscription naming
+	// another address — must clear the flag rather than leaving a stale true.
+	if report.HasBlockingReason(ReasonIdentityMismatch) || report.HasBlockingReason(ReasonMultiplePublicIPv4) {
+		report.IdentityVerified = false
+	}
 
 	// Recompute the verdict from the accumulated evidence, ignoring any value an
 	// earlier step may have set.

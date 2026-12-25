@@ -121,7 +121,7 @@ func (s *ReadOnlyService) GetIPInfo(ctx context.Context) (IPInfo, error) {
 	if err != nil {
 		return IPInfo{}, err
 	}
-	ips, err := s.evaluator.client.ListIPsDetail(ctx)
+	ips, truncated, err := s.evaluator.client.ListIPsDetailPage(ctx)
 	if err != nil {
 		return IPInfo{}, err
 	}
@@ -139,11 +139,38 @@ func (s *ReadOnlyService) GetIPInfo(ctx context.Context) (IPInfo, error) {
 		byIPv4[ip.UUID] = ip
 	}
 
-	subscriptions := 0
-	confirmed := 0
-	for _, address := range server.PublicAddresses() {
+	// The aggregate is only stated when every input is known. Each of these flags
+	// tracks a way the evidence can be incomplete, and any one of them forces the
+	// status to unknown rather than asserting a fact the reads did not establish.
+	var (
+		// declared counts subscriptions the listing attributes to the instance.
+		declared int
+		// active counts subscriptions confirmed to be active.
+		active int
+		// unconfirmed counts subscriptions that could not be read.
+		unconfirmed int
+		// inactive counts subscriptions read successfully with a non-active status.
+		inactive int
+		// missingFromListing reports an address the instance runs that the listing
+		// did not return, so its subscription state is unknown.
+		missingFromListing bool
+	)
+
+	// A truncated listing cannot establish that an address is absent from the
+	// account, so it is treated exactly like a missing entry.
+	if truncated {
+		missingFromListing = true
+	}
+
+	running := server.PublicAddresses()
+	for _, address := range running {
 		report := AddressReport{IPv4: address.IPv4, MAC: address.MAC}
-		if listed, ok := byIPv4[address.IPv4]; ok {
+		listed, inListing := byIPv4[address.IPv4]
+		if !inListing {
+			// The listing is the authority for ownership. A missing entry cannot be
+			// read as "no subscription", so the aggregate stays unknown.
+			missingFromListing = true
+		} else {
 			report.AttachedToBoundInstance = listed.Server != nil &&
 				normalizeUUID(linkUUID(listed.Server)) == boundUUID
 			if listed.Subscription != nil && strings.TrimSpace(listed.Subscription.ID.String()) != "" {
@@ -151,20 +178,27 @@ func (s *ReadOnlyService) GetIPInfo(ctx context.Context) (IPInfo, error) {
 				report.SubscriptionID = strings.TrimSpace(listed.Subscription.ID.String())
 			}
 		}
+
+		// The address is always kept, whatever the subscription read does. Dropping
+		// it would hide the instance's own public address from the caller and, in
+		// the single-address case, blank out PublicIPv4 entirely.
 		if report.HasSubscription {
-			subscriptions++
-			// Confirm through the ownership-gated read. An unconfirmable
-			// subscription leaves the aggregate status unknown.
+			declared++
 			owned := ownedFrom(boundUUID, server, []AddressReport{report})
 			subscription, err := s.evaluator.client.GetSubscription(ctx, owned, report.SubscriptionID)
-			if err != nil {
-				if errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrInvalidConfig) {
-					return IPInfo{}, err
-				}
-				continue
-			}
-			if strings.EqualFold(subscription.Status, "active") {
-				confirmed++
+			switch {
+			case err != nil && (errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrInvalidConfig)):
+				// A credential or configuration failure is not a per-subscription
+				// fact; the whole read failed.
+				return IPInfo{}, err
+			case err != nil:
+				// Not confirmable. The subscription exists per the listing but its
+				// state is unknown, which is different from inactive.
+				unconfirmed++
+			case strings.EqualFold(subscription.Status, "active"):
+				active++
+			default:
+				inactive++
 			}
 		}
 		info.Addresses = append(info.Addresses, report)
@@ -175,11 +209,19 @@ func (s *ReadOnlyService) GetIPInfo(ctx context.Context) (IPInfo, error) {
 	}
 
 	switch {
-	case subscriptions == 0:
+	case len(running) == 0 || missingFromListing || unconfirmed > 0:
+		// No running address, an address the listing did not return, or an
+		// unreadable subscription: the state cannot be asserted.
+		info.SubscriptionStatus = "unknown"
+	case declared == 0:
+		// Every running address was verified against the listing and none carries a
+		// subscription, which is a positively established absence.
 		info.SubscriptionStatus = "absent"
-	case confirmed == subscriptions:
+	case active == declared:
 		info.SubscriptionStatus = "active"
-	case confirmed == 0:
+	case inactive == declared:
+		// Only now, with every declared subscription read and none active, is
+		// "inactive" a supported statement.
 		info.SubscriptionStatus = "inactive"
 	default:
 		info.SubscriptionStatus = "unknown"

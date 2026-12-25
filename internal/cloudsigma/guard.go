@@ -121,6 +121,15 @@ func checkURL(op string, root endpoint, target *url.URL) (string, error) {
 	if target.Fragment != "" {
 		return "", policyError(op, "request URL must not carry a fragment")
 	}
+	// A non-empty RawPath means the URL carried percent-encoded path segments that
+	// differ from the decoded Path. The allow-list patterns match against the
+	// decoded form, so an encoded segment could present one path to the patterns
+	// and another to the server. The client never constructs such a URL, so the
+	// only way to see one is a hand-built request; refuse it rather than reason
+	// about the encoding.
+	if target.RawPath != "" {
+		return "", policyError(op, "request URL must not carry an encoded path")
+	}
 	if !strings.HasPrefix(target.Path, root.root.Path) {
 		return "", policyError(op, "request path is outside the region API root")
 	}

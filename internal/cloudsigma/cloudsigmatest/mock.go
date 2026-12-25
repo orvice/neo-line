@@ -288,6 +288,30 @@ type Fixture struct {
 	OmitEphemeralFlag bool
 	// DriveStorageType overrides the system drive's storage medium.
 	DriveStorageType string
+	// OmitRuntimeIP drops the running public IPv4 from both the per-NIC runtime
+	// and the server-level runtime, while keeping the NIC configured. It models a
+	// stopped instance and a running instance whose upstream response omitted the
+	// address.
+	OmitRuntimeIP bool
+	// OmitServerRuntime drops the server-level runtime block entirely, so the only
+	// place a running address could appear is the per-NIC runtime.
+	OmitServerRuntime bool
+	// RuntimeOnlySecondIPv4 adds a second public NIC with no per-NIC runtime and
+	// reports both addresses only under the server-level runtime. It models the
+	// shape where two dhcp NICs are ambiguous but a per-NIC-only check sees none.
+	RuntimeOnlySecondIPv4 string
+	// DriveStorageTypeTopLevel, when set, puts the storage medium only on the
+	// drive's top-level field, leaving runtime.storage_type empty.
+	DriveStorageTypeTopLevel string
+	// DriveMountedOnOther, when set, makes the drive endpoint report the drive as
+	// mounted on this instance uuid instead of the bound one.
+	DriveMountedOnOther string
+	// SubscriptionSubscribedObject overrides the IP subscription's
+	// subscribed_object, so a test can point it at another address.
+	SubscriptionSubscribedObject string
+	// IPListingTotalCount, when greater than the object count, models a truncated
+	// listing.
+	IPListingTotalCount int
 }
 
 var fixtureSet = Fixture{
@@ -348,18 +372,22 @@ func (f Fixture) nics() []any {
 	if f.OmitIPv4Conf {
 		conf = nil
 	}
+	var nicRuntime any = map[string]any{
+		"interface_type": "public",
+		"ip_v4":          map[string]any{"uuid": f.DynamicIP, "resource_uri": "/api/2.0/ips/" + f.DynamicIP + "/"},
+		"ip_v6":          nil,
+		"mac":            "22:b8:8c:17:fe:19",
+	}
+	if f.OmitRuntimeIP || f.RuntimeOnlySecondIPv4 != "" {
+		nicRuntime = nil
+	}
 	nics := []any{map[string]any{
 		"mac":        "22:b8:8c:17:fe:19",
 		"model":      "virtio",
 		"vlan":       nil,
 		"ip_v4_conf": conf,
 		"ip_v6_conf": nil,
-		"runtime": map[string]any{
-			"interface_type": "public",
-			"ip_v4":          map[string]any{"uuid": f.DynamicIP, "resource_uri": "/api/2.0/ips/" + f.DynamicIP + "/"},
-			"ip_v6":          nil,
-			"mac":            "22:b8:8c:17:fe:19",
-		},
+		"runtime":    nicRuntime,
 	}}
 	if f.SecondPublicIPv4 != "" {
 		nics = append(nics, map[string]any{
@@ -376,13 +404,24 @@ func (f Fixture) nics() []any {
 			},
 		})
 	}
+	if f.RuntimeOnlySecondIPv4 != "" {
+		// A second public NIC whose address is reported only at server level.
+		nics = append(nics, map[string]any{
+			"mac":        "22:b8:8c:17:fe:21",
+			"model":      "virtio",
+			"vlan":       nil,
+			"ip_v4_conf": map[string]any{"conf": "dhcp", "ip": nil},
+			"ip_v6_conf": nil,
+			"runtime":    nil,
+		})
+	}
 	return nics
 }
 
 // serverRuntime returns the server-level runtime block, which mirrors the public
 // NICs the definition carries.
 func (f Fixture) serverRuntime() any {
-	if f.NoPublicNIC {
+	if f.NoPublicNIC || f.OmitServerRuntime || f.OmitRuntimeIP {
 		return nil
 	}
 	nics := []any{map[string]any{
@@ -396,6 +435,14 @@ func (f Fixture) serverRuntime() any {
 			"interface_type": "public",
 			"mac":            "22:b8:8c:17:fe:20",
 			"ip_v4":          map[string]any{"uuid": f.SecondPublicIPv4, "resource_uri": "/api/2.0/ips/" + f.SecondPublicIPv4 + "/"},
+			"ip_v6":          nil,
+		})
+	}
+	if f.RuntimeOnlySecondIPv4 != "" {
+		nics = append(nics, map[string]any{
+			"interface_type": "public",
+			"mac":            "22:b8:8c:17:fe:21",
+			"ip_v4":          map[string]any{"uuid": f.RuntimeOnlySecondIPv4, "resource_uri": "/api/2.0/ips/" + f.RuntimeOnlySecondIPv4 + "/"},
 			"ip_v6":          nil,
 		})
 	}
@@ -456,6 +503,16 @@ func (f Fixture) boundSubscription() any {
 // projection sees the same shape CloudSigma sends.
 func jsonNumber(raw string) json.Number {
 	return json.Number(raw)
+}
+
+// subscribedObject returns the object an IP subscription covers. The default is
+// the static address; a test can point it elsewhere to model an ownership
+// contradiction.
+func (f Fixture) subscribedObject() string {
+	if f.SubscriptionSubscribedObject != "" {
+		return f.SubscriptionSubscribedObject
+	}
+	return f.StaticIP
 }
 
 // IPDetail returns the fictional detail object for one address, or nil when the
@@ -542,8 +599,12 @@ func (f Fixture) IPDetailListing() map[string]any {
 	for _, object := range objects {
 		list = append(list, object)
 	}
+	totalCount := len(list)
+	if f.IPListingTotalCount > totalCount {
+		totalCount = f.IPListingTotalCount
+	}
 	return map[string]any{
-		"meta":    map[string]any{"limit": 0, "offset": 0, "total_count": len(list)},
+		"meta":    map[string]any{"limit": 0, "offset": 0, "total_count": totalCount},
 		"objects": list,
 	}
 }
@@ -555,20 +616,35 @@ func (f Fixture) SystemDrive() map[string]any {
 	if f.DriveStorageType != "" {
 		storageType = f.DriveStorageType
 	}
+	// The medium can be reported at top level, in runtime, or both. A test that
+	// sets DriveStorageTypeTopLevel models a response whose runtime block omits it.
+	topLevel := storageType
+	runtimeMedium := storageType
+	if f.DriveStorageTypeTopLevel != "" {
+		topLevel = f.DriveStorageTypeTopLevel
+		runtimeMedium = ""
+	}
+	runtime := map[string]any{
+		"is_ephemeral":    false,
+		"is_snapshotable": true,
+	}
+	if runtimeMedium != "" {
+		runtime["storage_type"] = runtimeMedium
+	}
+	mountedOn := f.ServerUUID
+	if f.DriveMountedOnOther != "" {
+		mountedOn = f.DriveMountedOnOther
+	}
 	return map[string]any{
 		"uuid":         f.SystemDriveUUID,
 		"name":         "fixture-system-drive",
 		"status":       "mounted",
 		"media":        "disk",
 		"size":         21474836480,
-		"storage_type": storageType,
-		"runtime": map[string]any{
-			"is_ephemeral":    false,
-			"is_snapshotable": true,
-			"storage_type":    storageType,
-		},
+		"storage_type": topLevel,
+		"runtime":      runtime,
 		"mounted_on": []any{
-			map[string]any{"uuid": f.ServerUUID, "resource_uri": "/api/2.0/servers/" + f.ServerUUID + "/"},
+			map[string]any{"uuid": mountedOn, "resource_uri": "/api/2.0/servers/" + mountedOn + "/"},
 		},
 		"meta": map[string]any{"note": f.MetaSecret},
 	}
@@ -612,7 +688,7 @@ func (f Fixture) IPSubscription() map[string]any {
 		"auto_renew":        true,
 		"start_time":        "2026-01-01T00:00:00+00:00",
 		"end_time":          "2027-01-01T00:00:00+00:00",
-		"subscribed_object": f.StaticIP,
+		"subscribed_object": f.subscribedObject(),
 		"amount":            "1",
 		"remaining":         "1",
 		"meta":              map[string]any{},

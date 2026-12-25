@@ -169,16 +169,31 @@ func (c *Client) FetchServer(ctx context.Context) (Server, error) {
 // must select the addresses they care about rather than treating the whole list
 // as belonging to one instance.
 func (c *Client) ListIPsDetail(ctx context.Context) ([]IP, error) {
+	ips, _, err := c.ListIPsDetailPage(ctx)
+	return ips, err
+}
+
+// ListIPsDetailPage reads GET /ips/detail/ and additionally reports whether the
+// response was truncated.
+//
+// The request asks for limit=0, which CloudSigma documents as "no limit", so a
+// truncated response should not happen. It is checked anyway because the caller's
+// conclusion depends on the listing being complete: if an address is missing only
+// because it sat on a later page, treating the miss as "the account does not hold
+// this address" would be wrong. A truncated response tells the caller to mark the
+// fact unknown instead, and it is never widened into a second request.
+func (c *Client) ListIPsDetailPage(ctx context.Context) ([]IP, bool, error) {
 	const op = "list_ips_detail"
 	raw, err := c.get(ctx, op, "ips/detail/", url.Values{"limit": {"0"}})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	env, err := decodeEnvelope[IP](op, raw)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return env.Objects, nil
+	truncated := env.Meta.TotalCount > len(env.Objects)
+	return env.Objects, truncated, nil
 }
 
 // GetIP reads GET /ips/{ip}/ for one address. The address is validated as an
@@ -249,6 +264,18 @@ func (c *Client) LoadOwnedResources(ctx context.Context) (OwnedResources, error)
 	return owned, nil
 }
 
+// belongsTo reports whether the proof was derived for the given instance. A proof
+// carries the instance it came from precisely so a client can reject one that was
+// built elsewhere; without this check a caller could pair one instance's
+// attachments with another instance's client.
+func (o OwnedResources) belongsTo(instanceUUID string) bool {
+	want := normalizeUUID(instanceUUID)
+	if want == "" || o.serverUUID == "" {
+		return false
+	}
+	return o.serverUUID == want
+}
+
 // OwnsDrive reports whether the bound instance references the drive.
 func (o OwnedResources) OwnsDrive(uuid string) bool {
 	_, ok := o.driveUUIDs[normalizeUUID(uuid)]
@@ -294,6 +321,14 @@ func (c *Client) GetDrive(ctx context.Context, owned OwnedResources, uuid string
 	if !uuidPattern.MatchString(normalized) {
 		return Drive{}, newError(KindInvalidConfig, op, 0, "drive uuid must be a canonical UUID")
 	}
+	if !owned.belongsTo(c.binding.InstanceUUID) {
+		// The proof was derived for a different instance. Accepting it would let a
+		// caller combine one instance's attachment list with another's client,
+		// which is exactly the cross-instance read the ownership gate exists to
+		// prevent. Refused before any request is built.
+		return Drive{}, newError(KindResourceNotOwned, op, 0,
+			"the ownership proof was derived for a different instance; refusing to widen the read")
+	}
 	if !owned.OwnsDrive(normalized) {
 		return Drive{}, newError(KindResourceNotOwned, op, 0,
 			"drive is not attached to the bound instance; refusing to widen the read")
@@ -320,6 +355,10 @@ func (c *Client) GetSubscription(ctx context.Context, owned OwnedResources, id s
 	normalized := strings.TrimSpace(id)
 	if !subscriptionIDPattern.MatchString(normalized) {
 		return Subscription{}, newError(KindInvalidConfig, op, 0, "subscription id must be a positive decimal integer")
+	}
+	if !owned.belongsTo(c.binding.InstanceUUID) {
+		return Subscription{}, newError(KindResourceNotOwned, op, 0,
+			"the ownership proof was derived for a different instance; refusing to widen the read")
 	}
 	if !owned.OwnsSubscription(normalized) {
 		return Subscription{}, newError(KindResourceNotOwned, op, 0,

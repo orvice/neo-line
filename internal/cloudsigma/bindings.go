@@ -187,6 +187,7 @@ func ParseRegistry(raw []byte, opts RegistryOptions) (*Registry, error) {
 	}
 
 	registered := registeredRefs(opts.Resolver)
+	seen := make(map[string]struct{}, len(file.Bindings))
 
 	for index, entry := range file.Bindings {
 		binding, err := entry.toBinding(registered)
@@ -195,9 +196,21 @@ func ParseRegistry(raw []byte, opts RegistryOptions) (*Registry, error) {
 			// credential reference is not echoed.
 			return nil, fmt.Errorf("cloudsigma: binding %d: %w", index, err)
 		}
-		if _, duplicate := registry.services[binding.ServerID]; duplicate {
+		// Duplicate detection covers every entry, enabled or not, so a file cannot
+		// declare the same server twice with one of them parked.
+		if _, duplicate := seen[binding.ServerID]; duplicate {
 			return nil, fmt.Errorf("cloudsigma: binding %d: duplicate server_id %q", index, binding.ServerID)
 		}
+		seen[binding.ServerID] = struct{}{}
+
+		// The summary is recorded for every entry so diagnostics can show a parked
+		// binding. The service is built only for an enabled one, which is what
+		// keeps a disabled instance unreachable at runtime.
+		registry.summaries[binding.ServerID] = binding.Summary()
+		if !binding.Enabled {
+			continue
+		}
+
 		client, err := NewClient(Config{
 			Resolver:          opts.Resolver,
 			Timeout:           opts.Timeout,
@@ -213,22 +226,23 @@ func ParseRegistry(raw []byte, opts RegistryOptions) (*Registry, error) {
 			return nil, fmt.Errorf("cloudsigma: binding %d: %w", index, err)
 		}
 		registry.services[binding.ServerID] = service
-		registry.summaries[binding.ServerID] = binding.Summary()
 	}
 
 	return registry, nil
 }
 
 // toBinding validates one entry into an InstanceBinding.
+//
+// A disabled entry is validated exactly like an enabled one. That is deliberate:
+// an operator who sets enabled: false to park one instance should still be told
+// about a typo in that entry — a bad region, a malformed uuid, an unregistered
+// reference — rather than discover it when the instance is re-enabled. The
+// returned binding carries Enabled: false, and the caller keeps it out of the
+// live service map.
 func (e BindingEntry) toBinding(registered map[string]struct{}) (InstanceBinding, error) {
 	serverID := strings.TrimSpace(e.ServerID)
 	if serverID == "" {
 		return InstanceBinding{}, errors.New("server_id is required")
-	}
-	// A binding is live only when explicitly enabled. This keeps an entry that is
-	// still being prepared from being served.
-	if !e.Enabled {
-		return InstanceBinding{}, fmt.Errorf("server_id %q is not enabled", serverID)
 	}
 	region, err := ParseRegion(e.Region)
 	if err != nil {
@@ -249,8 +263,11 @@ func (e BindingEntry) toBinding(registered map[string]struct{}) (InstanceBinding
 		Region:             region,
 		InstanceUUID:       strings.TrimSpace(e.InstanceUUID),
 		ExpectedPublicIPv4: strings.TrimSpace(e.ExpectedPublicIPv4),
-		Enabled:            true,
+		Enabled:            e.Enabled,
 	}
+	// Validate runs on both enabled and disabled entries, so a parked entry cannot
+	// hide a defect. It checks the identifier shapes only; it does not read a
+	// credential.
 	if err := binding.Validate(); err != nil {
 		return InstanceBinding{}, err
 	}

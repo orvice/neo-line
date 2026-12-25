@@ -615,3 +615,105 @@ func TestActionFromPath(t *testing.T) {
 		}
 	}
 }
+
+// TestAdminAPIRejectsADisabledBindingWithoutAnUpstreamRequest pins finding 5 on the
+// Admin surface: a server id whose binding is present in the file but parked with
+// enabled: false must be refused locally, exactly like an absent id, and must cost
+// no upstream request.
+func TestAdminAPIRejectsADisabledBindingWithoutAnUpstreamRequest(t *testing.T) {
+	env := newTestEnv(t, func(f *cloudsigmatest.Fixture) { f.SystemDriveOnly = true })
+
+	// Rebuild the router over a registry that parks srv-1 and enables a second id.
+	gin.SetMode(gin.TestMode)
+	mock := env.mock
+	fixture := env.fixture
+	resolver, err := cloudsigma.NewEnvCredentialResolver("clark")
+	if err != nil {
+		t.Fatalf("NewEnvCredentialResolver: %v", err)
+	}
+	resolver.LookupEnv = func(key string) (string, bool) {
+		switch {
+		case strings.HasSuffix(key, "_EMAIL"):
+			return fixture.CredentialEmail, true
+		case strings.HasSuffix(key, "_PASSWORD"):
+			return fixture.CredentialPassword, true
+		default:
+			return "", false
+		}
+	}
+	bindings := `
+bindings:
+  - server_id: "srv-parked"
+    region: "crk"
+    instance_uuid: "` + fixture.ServerUUID + `"
+    credential_ref: "clark"
+    enabled: false
+  - server_id: "srv-enabled"
+    region: "crk"
+    instance_uuid: "` + fixture.OtherServerUUID + `"
+    credential_ref: "clark"
+    enabled: true
+`
+	registry, err := cloudsigma.ParseRegistry([]byte(bindings), cloudsigma.RegistryOptions{
+		Resolver:          resolver,
+		BaseURL:           mock.APIBase,
+		AllowLoopbackHTTP: true,
+	})
+	if err != nil {
+		t.Fatalf("ParseRegistry: %v", err)
+	}
+
+	audits := newAuditRecorder()
+	audits.sessions["admin-token"] = store.Session{
+		Token: "admin-token", UserID: "u-admin", Email: "admin@example.com", Role: store.RoleAdmin,
+		ExpiresAt: time.Now().Add(time.Hour),
+	}
+	router := gin.New()
+	if err := Register(router, audits, registry); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	mock.Reset()
+
+	for _, path := range []string{
+		BasePath + "/servers/srv-parked",
+		BasePath + "/servers/srv-parked/ip",
+		BasePath + "/servers/srv-parked/precheck",
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer admin-token")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("GET %s on a parked binding = %d, want 404", path, w.Code)
+		}
+	}
+	if requests := mock.Requests(); len(requests) != 0 {
+		t.Fatalf("a parked binding produced %d upstream request(s)", len(requests))
+	}
+}
+
+// TestAdminAPIRecordsActorIDOnForbidden proves the 403 audit entry carries the
+// session's user id, so a denial can be joined to the account by id and not only
+// by email.
+func TestAdminAPIRecordsActorIDOnForbidden(t *testing.T) {
+	env := newTestEnv(t, func(f *cloudsigmatest.Fixture) { f.SystemDriveOnly = true })
+
+	w := env.do(http.MethodGet, BasePath+"/servers/srv-1", "user-token")
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", w.Code)
+	}
+	entries := env.audits.Entries()
+	if len(entries) == 0 {
+		t.Fatal("the denial was not audited")
+	}
+	entry := entries[len(entries)-1]
+	if entry.StatusCode != http.StatusForbidden {
+		t.Fatalf("status_code = %d, want 403", entry.StatusCode)
+	}
+	if entry.ActorID != "u-user" {
+		t.Fatalf("actor_id = %q, want u-user", entry.ActorID)
+	}
+	if entry.ActorEmail != "user@example.com" {
+		t.Fatalf("actor_email = %q, want user@example.com", entry.ActorEmail)
+	}
+}

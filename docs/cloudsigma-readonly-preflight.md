@@ -162,10 +162,29 @@ NEOLINE_CLOUDSIGMA_CLARK_PROD_PASSWORD=<API 密码>
 - **本地介质优先**：`local`、`local_nvme`、`nvme`、`local_ssd` 等宿主本地存储即使
   上游标志为 `is_ephemeral: false` 也判为临时盘并阻断，因为数据物理上在计算节点，
   停机即丢。自相矛盾的上游数据不会被读成「可安全停机」。
+- **介质字段两处都查**：`storage_type` 可能出现在 drive 顶层、`runtime` 内或两者都有。
+  任一处命中本地介质即判为临时盘；只读 `runtime` 会让顶层声明的本地盘漏过。
+- **无运行期公网 IPv4 即不完整**：已配置公网 NIC 但 `PublicAddresses()` 为空（`stopped`
+  实例，或上游响应缺失 `nic.runtime.ip_v4` 与 `server.runtime.nics`）时判为
+  `incomplete_data`、`Bound = false`、`SubscriptionStatus = "unknown"`。没有运行地址
+  就无法与 IP 清单交叉核对归属与订阅，因此不得放行——即使绑定了
+  `expected_public_ipv4` 也一样。
+- **多公网地址从两处来源判定**：`len(publicNICs) > 1 || len(PublicAddresses()) > 1`
+  即判 `multiple_public_ipv4`。只数每张 NIC 的配置与 runtime 会漏掉「两张 dhcp NIC
+  均无 per-NIC runtime、地址只出现在服务器级 runtime」这一形态。
 - **清单是绑定权威**：实例运行地址若在 IP 清单中归属其他实例，则绑定视为未核实，
   不只信 runtime 块。
+- **清单截断不可当作「不存在」**：若 `meta.total_count` 大于返回对象数，说明清单被
+  截断，缺失项不能读成「账户没有该地址」，判为 `incomplete_data`，且**不会**回退成
+  第二次请求。
+- **归属矛盾即身份不符**：drive 的 `mounted_on` 非空且不含目标实例、或订阅的
+  `subscribed_object` 非空且不匹配目标地址，均判 `identity_mismatch`。
+- **归属证明绑定到实例**：`OwnedResources` 记录其来源实例，`GetDrive` /
+  `GetSubscription` 校验它与当前客户端的绑定实例一致；跨实例复用证明直接拒绝且零请求。
 - **防御性兜底**：若某路径既无阻断原因又不满足候选全部前置，结论强制为
   `incomplete` 且 `ChangeAllowed = false`。零值报告同样不可放行。
+- **身份核实可被后续检查推翻**：drive 或订阅阶段发现的矛盾会清除
+  `identity_verified`，不会保留早前检查的旧值。
 - **未知原因码视为阻断**：未来新增码不会静默放行。
 
 ## 5. 受控本地实例绑定配置
@@ -200,17 +219,32 @@ bindings:
 
 加载阶段（严格 YAML 解码，未知字段即报错）拒绝：
 
-- **重复 `server_id`**
+- **重复 `server_id`**（`enabled: false` 的条目同样参与查重，无法用「一个启用 + 一个停用」重复声明同一台实例）
 - **非白名单区域**（非 `crk`）
 - **空或未注册的 `credential_ref`**
 - **非规范 UUID** 的 `instance_uuid`、**非法 IPv4** 的 `expected_public_ipv4`
-- **未显式 `enabled: true`** 的条目
 - **任何明文凭据字段**：绑定项没有凭据字段；写入 `password`、`api_key`、`username`
   等会使加载失败
 - **任何自定义 URL 字段**：写入 `api_url`、`base_url`、`endpoint` 等会使加载失败
 - **顶层 `credentials` 块**：同样被严格解码拒绝
 
 错误信息只指出**违规字段名**，**不回显字段值**（值可能是误写入的凭据）。
+
+#### `enabled: false` 的语义
+
+`enabled` 控制的是**是否对外提供**，而不是**是否校验**：
+
+- **仍执行全部静态校验**。设为 `enabled: false` 的条目与启用条目接受完全相同的检查。
+  这样做的原因是：临时停用一台实例时，运维仍应立刻知道该条目写错了区域、UUID 或引用，
+  而不是等到重新启用时才发现。
+- **校验通过后保持停用**：不构造 `Client` / `ReadOnlyService`，不读取凭据，不发出任何
+  上游请求。
+- **运行时拒绝**：对该 `server_id` 的查询与未绑定 id 表现一致（Admin API 返回 `404`，
+  MCP 工具拒绝），且**零上游请求**。
+- **全部条目均停用**时，`registry.Enabled() == false`：Admin API 路由不挂载、3 个 MCP
+  工具不注册，效果等同于未配置。
+- 停用条目仍会出现在绑定摘要中（`enabled: false`），便于诊断，但摘要不含
+  `credential_ref`。
 
 ### 5.4 运行时只按 `server_id` 查表
 

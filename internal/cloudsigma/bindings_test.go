@@ -190,18 +190,94 @@ credentials:
 	}
 }
 
-// TestRegistryRejectsADisabledBinding proves an entry is not live unless it is
-// explicitly enabled.
-func TestRegistryRejectsADisabledBinding(t *testing.T) {
+// TestRegistryKeepsDisabledBindingsInert proves the enabled: false semantics:
+// the entry is still fully validated, but it never becomes reachable, and a file
+// with only disabled entries leaves the whole feature off.
+func TestRegistryKeepsDisabledBindingsInert(t *testing.T) {
 	yaml := strings.Replace(validBindingsYAML, `enabled: true`, `enabled: false`, 1)
-	if _, err := ParseRegistry([]byte(yaml), RegistryOptions{Resolver: newResolver(t, "clark")}); err == nil {
-		t.Fatal("a disabled binding was accepted into the live registry")
+	registry, err := ParseRegistry([]byte(yaml), RegistryOptions{Resolver: newResolver(t, "clark")})
+	if err != nil {
+		t.Fatalf("a disabled binding must load, not fail: %v", err)
+	}
+	// The parked entry is recorded for diagnostics but is not served. With no
+	// enabled binding left, the registry reports the feature as unconfigured, which
+	// the transport layers turn into "no route / tool not registered" — the same
+	// refusal a fully absent configuration produces.
+	if _, err := registry.Service("srv-1"); !errors.Is(err, ErrBindingsDisabled) && !errors.Is(err, ErrUnboundInstance) {
+		t.Fatalf("Service(disabled) error = %v, want a refusal", err)
+	}
+	if ids := registry.ServerIDs(); len(ids) != 0 {
+		t.Fatalf("ServerIDs() = %v, want none: a disabled binding must not be served", ids)
+	}
+	if registry.Enabled() {
+		t.Fatal("a registry with only disabled bindings must report disabled")
+	}
+	summaries := registry.Summaries()
+	if len(summaries) != 1 || summaries[0].Enabled {
+		t.Fatalf("Summaries() = %+v, want the parked entry with Enabled=false", summaries)
 	}
 
-	// An omitted flag is also not enabled.
+	// An omitted flag is also disabled, and also loads.
 	omitted := strings.Replace(validBindingsYAML, "    enabled: true\n", "", 1)
-	if _, err := ParseRegistry([]byte(omitted), RegistryOptions{Resolver: newResolver(t, "clark")}); err == nil {
-		t.Fatal("a binding without enabled: true was accepted")
+	registry, err = ParseRegistry([]byte(omitted), RegistryOptions{Resolver: newResolver(t, "clark")})
+	if err != nil {
+		t.Fatalf("a binding without enabled must load as disabled: %v", err)
+	}
+	if registry.Enabled() {
+		t.Fatal("a binding without enabled: true must not be served")
+	}
+}
+
+// TestDisabledBindingStillFailsStaticValidation proves a parked entry is not a
+// place to hide a defect: every static check still runs.
+func TestDisabledBindingStillFailsStaticValidation(t *testing.T) {
+	disabled := strings.Replace(validBindingsYAML, `enabled: true`, `enabled: false`, 1)
+
+	cases := map[string]string{
+		"illegal region":   strings.Replace(disabled, `region: "crk"`, `region: "zrh"`, 1),
+		"empty credential": strings.Replace(disabled, `credential_ref: "clark"`, `credential_ref: ""`, 1),
+		"unknown credential": strings.Replace(disabled, `credential_ref: "clark"`,
+			`credential_ref: "other"`, 1),
+		"malformed uuid": strings.Replace(disabled,
+			`instance_uuid: "4e31777b-92b5-4633-9f31-c28443a63cfd"`,
+			`instance_uuid: "not-a-uuid"`, 1),
+		"malformed expected address": strings.Replace(disabled,
+			`expected_public_ipv4: "198.51.100.24"`,
+			`expected_public_ipv4: "nope"`, 1),
+		"plaintext credential": strings.Replace(disabled, `    enabled: false`,
+			"    password: \"hunter2\"\n    enabled: false", 1),
+		"custom url": strings.Replace(disabled, `    enabled: false`,
+			"    api_url: \"https://evil.example/\"\n    enabled: false", 1),
+	}
+	for name, yaml := range cases {
+		_, err := ParseRegistry([]byte(yaml), RegistryOptions{Resolver: newResolver(t, "clark")})
+		if err == nil {
+			t.Fatalf("%s: a disabled binding skipped static validation", name)
+		}
+		if strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "evil.example") {
+			t.Fatalf("%s: the error echoed the illegal value: %v", name, err)
+		}
+	}
+}
+
+// TestDuplicateServerIDIsDetectedAcrossDisabledEntries proves duplicate detection
+// covers parked entries too, so a file cannot declare the same server twice.
+func TestDuplicateServerIDIsDetectedAcrossDisabledEntries(t *testing.T) {
+	content := `
+bindings:
+  - server_id: "srv-1"
+    region: "crk"
+    instance_uuid: "4e31777b-92b5-4633-9f31-c28443a63cfd"
+    credential_ref: "clark"
+    enabled: true
+  - server_id: "srv-1"
+    region: "crk"
+    instance_uuid: "9c1de2b0-4f7a-4a1c-9f3e-2b6d5a7c8e10"
+    credential_ref: "clark"
+    enabled: false
+`
+	if _, err := ParseRegistry([]byte(content), RegistryOptions{Resolver: newResolver(t, "clark")}); err == nil {
+		t.Fatal("a duplicate server_id across enabled and disabled entries was accepted")
 	}
 }
 

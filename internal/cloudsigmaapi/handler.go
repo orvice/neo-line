@@ -147,24 +147,24 @@ func (h *Handler) requireAdmin() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := bearerToken(c.GetHeader("Authorization"))
 		if token == "" {
-			h.auditDenied(c, "", http.StatusUnauthorized, "missing bearer token")
+			h.auditDenied(c, store.Session{}, http.StatusUnauthorized, "missing bearer token")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "missing bearer token"})
 			return
 		}
 		session, err := h.sessions.GetSession(c.Request.Context(), token)
 		if err != nil {
 			if store.IsNotFound(err) {
-				h.auditDenied(c, "", http.StatusUnauthorized, "invalid or expired token")
+				h.auditDenied(c, store.Session{}, http.StatusUnauthorized, "invalid or expired token")
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token"})
 				return
 			}
 			h.logger.ErrorContext(c.Request.Context(), "resolve session", "error", err.Error())
-			h.auditDenied(c, "", http.StatusInternalServerError, "session lookup failed")
+			h.auditDenied(c, store.Session{}, http.StatusInternalServerError, "session lookup failed")
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 			return
 		}
 		if session.Role != store.RoleAdmin {
-			h.auditDenied(c, session.Email, http.StatusForbidden, "admin role required")
+			h.auditDenied(c, session, http.StatusForbidden, "admin role required")
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "admin role required"})
 			return
 		}
@@ -315,11 +315,16 @@ func mapServiceError(err error) (int, string) {
 
 // auditDenied records a rejected authentication or authorization attempt. The
 // resource id is taken from the path so a denied attempt is still attributable.
-func (h *Handler) auditDenied(c *gin.Context, actorEmail string, status int, message string) {
+//
+// Both actor fields are recorded when known. A non-admin caller has a real
+// session, so writing only the email would leave the audit trail unable to join the
+// denial to the account by id.
+func (h *Handler) auditDenied(c *gin.Context, session store.Session, status int, message string) {
 	now := h.now()
 	h.saveAudit(store.AuditLog{
 		Source:       "api",
-		ActorEmail:   actorEmail,
+		ActorID:      session.UserID,
+		ActorEmail:   session.Email,
 		Action:       actionFromPath(c.Request.URL.Path),
 		ResourceType: ResourceType,
 		ResourceID:   strings.TrimSpace(c.Param("server_id")),

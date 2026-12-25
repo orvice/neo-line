@@ -828,3 +828,122 @@ func TestCloudSigmaAuditTypeWinsOverIPRotation(t *testing.T) {
 		}
 	}
 }
+
+// TestCloudSigmaToolsRejectADisabledBindingWithoutAnUpstreamRequest pins finding 5
+// on the MCP surface: a server id parked with enabled: false is refused by all
+// three tools with no upstream request, while an enabled sibling still works.
+func TestCloudSigmaToolsRejectADisabledBindingWithoutAnUpstreamRequest(t *testing.T) {
+	mock := cloudsigmatest.New()
+	t.Cleanup(mock.Close)
+	fixture := cloudsigmatest.DefaultFixture()
+	fixture.SystemDriveOnly = true
+	fixture.Install(mock)
+
+	resolver, err := cloudsigma.NewEnvCredentialResolver("clark")
+	if err != nil {
+		t.Fatalf("NewEnvCredentialResolver: %v", err)
+	}
+	resolver.LookupEnv = func(key string) (string, bool) {
+		switch {
+		case strings.HasSuffix(key, "_EMAIL"):
+			return fixture.CredentialEmail, true
+		case strings.HasSuffix(key, "_PASSWORD"):
+			return fixture.CredentialPassword, true
+		default:
+			return "", false
+		}
+	}
+	bindings := `
+bindings:
+  - server_id: "srv-parked"
+    region: "crk"
+    instance_uuid: "` + fixture.ServerUUID + `"
+    credential_ref: "clark"
+    enabled: false
+  - server_id: "srv-enabled"
+    region: "crk"
+    instance_uuid: "` + fixture.OtherServerUUID + `"
+    credential_ref: "clark"
+    enabled: true
+`
+	registry, err := cloudsigma.ParseRegistry([]byte(bindings), cloudsigma.RegistryOptions{
+		Resolver:          resolver,
+		BaseURL:           mock.APIBase,
+		AllowLoopbackHTTP: true,
+		Timeout:           5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("ParseRegistry: %v", err)
+	}
+	server := NewServerWithOptions(nil, nil, nil, nil, ServerOptions{CloudSigma: registry})
+	mock.Reset()
+
+	for _, name := range cloudSigmaToolNames {
+		result, err := callTool(t, server, "stored", name, map[string]any{"server_id": "srv-parked"})
+		if err == nil {
+			if result == nil || !result.IsError {
+				t.Fatalf("%s accepted a parked binding", name)
+			}
+			if body := cloudSigmaToolText(t, result); !strings.Contains(body, "no enabled CloudSigma binding") {
+				t.Fatalf("%s: body = %s, want a generic unbound message", name, body)
+			}
+		}
+	}
+	if requests := mock.Requests(); len(requests) != 0 {
+		t.Fatalf("a parked binding produced %d upstream request(s)", len(requests))
+	}
+
+	// The enabled sibling resolves to a service, which proves the registry did not
+	// reject the whole file: only the parked entry is unreachable. The mock does not
+	// serve the sibling's instance, so the read itself fails; that is a supplier
+	// fact, not a binding refusal, and it is distinguishable by the message.
+	result, err := callTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-enabled"})
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	body := cloudSigmaToolText(t, result)
+	if strings.Contains(body, "no enabled CloudSigma binding") {
+		t.Fatalf("the enabled sibling was refused as unbound: %s", body)
+	}
+}
+
+// TestCloudSigmaToolsAbsentWhenAllBindingsDisabled proves a file whose every entry
+// is parked leaves the feature off, so the tools are not advertised at all.
+func TestCloudSigmaToolsAbsentWhenAllBindingsDisabled(t *testing.T) {
+	mock := cloudsigmatest.New()
+	t.Cleanup(mock.Close)
+	fixture := cloudsigmatest.DefaultFixture()
+	fixture.Install(mock)
+
+	resolver, err := cloudsigma.NewEnvCredentialResolver("clark")
+	if err != nil {
+		t.Fatalf("NewEnvCredentialResolver: %v", err)
+	}
+	resolver.LookupEnv = func(string) (string, bool) { return "x", true }
+	bindings := `
+bindings:
+  - server_id: "srv-parked"
+    region: "crk"
+    instance_uuid: "` + fixture.ServerUUID + `"
+    credential_ref: "clark"
+    enabled: false
+`
+	registry, err := cloudsigma.ParseRegistry([]byte(bindings), cloudsigma.RegistryOptions{
+		Resolver:          resolver,
+		BaseURL:           mock.APIBase,
+		AllowLoopbackHTTP: true,
+	})
+	if err != nil {
+		t.Fatalf("ParseRegistry: %v", err)
+	}
+	if registry.Enabled() {
+		t.Fatal("a file with only disabled bindings must leave the feature off")
+	}
+
+	server := NewServerWithOptions(nil, nil, nil, nil, ServerOptions{CloudSigma: registry})
+	for _, name := range cloudSigmaToolNames {
+		if _, err := callTool(t, server, "stored", name, map[string]any{"server_id": "srv-parked"}); err == nil {
+			t.Fatalf("%s was registered although every binding is disabled", name)
+		}
+	}
+}
