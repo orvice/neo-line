@@ -72,3 +72,17 @@ redis:
 log:
   level: "info"    # debug / info / warn / error
   format: "text"   # text / json
+
+# 公网 IP 追踪（DDNS 观测）。仅记录 DNS 观测结果，不代表云端实际地址，
+# 也不会触发任何换 IP 动作。所有追踪配置与历史均存储在 MongoDB。
+# ip_history:
+#   enabled: true                  # 整个观测引擎开关，默认 true。设为 false 会停用 iphistory.Manager：后台采样停止、
+#                                  # Connect RefreshServerIP 返回 Unimplemented、MCP 三个 IP 工具不注册；
+#                                  # 仅 7 个直接读写 MongoDB 的 Connect RPC（配置/历史/授权）仍可用
+#   retention_days: 365            # server_ip_history 保留天数，默认 365 天（TTL 索引）
+#   dns_servers: []                # 覆盖递归 DNS；留空读取 /etc/resolv.conf
+#   dns_timeout_seconds: 5         # 单次解析超时，默认 5 秒
+#   min_sample_interval_seconds: 60   # DNS TTL 夹紧下限，默认 60 秒
+#   max_sample_interval_seconds: 300  # DNS TTL 夹紧上限与失败退避上限，默认 300 秒
+#   poll_interval_seconds: 5       # 后台扫描到期 tracker 的间隔，默认 5 秒
+#   lease_duration_seconds: 90     # 单副本观测租约时长，默认 90 秒

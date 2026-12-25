@@ -27,7 +27,7 @@ func TestIPRotationIsAdminOnly(t *testing.T) {
 		"viewer": {Token: "viewer", Role: "viewer", Email: "viewer@example.com", ExpiresAt: time.Now().Add(time.Hour)},
 	}}
 	r := gin.New()
-	Register(r, st, nil, nil, nil)
+	Register(r, st, nil, nil, nil, nil)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	client := neolinev1connect.NewIPRotationServiceClient(srv.Client(), srv.URL+BasePath)
@@ -72,7 +72,7 @@ func TestIPRotationFailsClosedWithoutExecutor(t *testing.T) {
 		"admin": {Token: "admin", Role: store.RoleAdmin, Email: "admin@example.com", ExpiresAt: time.Now().Add(time.Hour)},
 	}}
 	r := gin.New()
-	Register(r, st, nil, nil, nil)
+	Register(r, st, nil, nil, nil, nil)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	client := neolinev1connect.NewIPRotationServiceClient(srv.Client(), srv.URL+BasePath)
@@ -230,7 +230,7 @@ func TestUpsertIPRotationConfigRejectsInsecureAndPrivateTargets(t *testing.T) {
 	}}
 	exec := executor.New(nil, nil, nil, nil, nil, executor.Config{})
 	r := gin.New()
-	Register(r, st, nil, nil, exec)
+	Register(r, st, nil, nil, nil, exec)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	client := neolinev1connect.NewIPRotationServiceClient(srv.Client(), srv.URL+BasePath)
@@ -269,7 +269,7 @@ func TestIPRotationRolePermissionSeparation(t *testing.T) {
 		"viewer": {Token: "viewer", Role: "viewer", Email: "viewer@example.com", ExpiresAt: time.Now().Add(time.Hour)},
 	}}
 	r := gin.New()
-	Register(r, st, nil, nil, nil)
+	Register(r, st, nil, nil, nil, nil)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	client := neolinev1connect.NewIPRotationServiceClient(srv.Client(), srv.URL+BasePath)
@@ -350,7 +350,7 @@ func TestResolveIPRotationRejectsObservedIPWithMarkRecoveryFailed(t *testing.T) 
 	}}
 	exec := executor.New(nil, nil, nil, nil, nil, executor.Config{})
 	r := gin.New()
-	Register(r, st, nil, nil, exec)
+	Register(r, st, nil, nil, nil, exec)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	client := neolinev1connect.NewIPRotationServiceClient(srv.Client(), srv.URL+BasePath)

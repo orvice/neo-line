@@ -187,7 +187,7 @@ func TestMCPResolveMarkRecoveryFailed(t *testing.T) {
 // does not advertise an unusable surface.
 func TestIPRotationToolsAreAbsentWithoutExecutor(t *testing.T) {
 	ctx := context.Background()
-	srv := NewServer(nil, nil, nil, nil)
+	srv := NewServer(nil, nil, nil, nil, nil)
 	t1, t2 := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(ctx, t1, nil); err != nil {
 		t.Fatal(err)
@@ -209,7 +209,7 @@ func TestIPRotationToolsAreAbsentWithoutExecutor(t *testing.T) {
 func connectIPRotationServer(t *testing.T, st store.Store, exec *executor.Service) (*mcp.ClientSession, func()) {
 	t.Helper()
 	ctx := context.Background()
-	srv := NewServer(st, nil, nil, exec)
+	srv := NewServer(st, nil, nil, nil, exec)
 	t1, t2 := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(ctx, t1, nil); err != nil {
 		t.Fatal(err)

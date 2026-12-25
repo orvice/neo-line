@@ -30,6 +30,12 @@ func addAuditedTool[In, Out any](srv *mcp.Server, tool *mcp.Tool, st store.Store
 		if cmd := commandField(input); cmd != "" {
 			entry.Metadata["command"] = cmd
 		}
+		if tool.Name == refreshServerIPToolName {
+			// A refresh decision is the security-relevant part of the record:
+			// an allowed call, a denied read-only caller and a failed
+			// observation all land here, and none carries a credential.
+			applyIPRefreshAudit(&entry, output, err)
+		}
 		if err != nil {
 			entry.Error = err.Error()
 		}
@@ -72,6 +78,12 @@ func contextString(ctx context.Context, key mcpContextKey) string {
 
 func mcpResourceType(toolName string) string {
 	switch {
+	// The IP tracking tools are matched before the generic prefixes so a
+	// refresh is never misfiled as a plain "server" read.
+	case toolName == refreshServerIPToolName:
+		return resourceTypeIPRefresh
+	case toolName == getServerIPToolName, toolName == listServerIPHistoryToolName:
+		return resourceTypeIPHistory
 	case strings.HasPrefix(toolName, "ssh"):
 		return "ssh"
 	case strings.Contains(toolName, "ip_rotation"):
@@ -135,4 +147,53 @@ func resourceID(input any) string {
 		}
 	}
 	return ""
+}
+
+// Tool names whose audits need extra semantics. They are constants so the tool
+// registration, the resource-type mapping and the decision metadata cannot drift
+// apart.
+const (
+	getServerIPToolName         = "get_server_ip"
+	listServerIPHistoryToolName = "list_server_ip_history"
+	refreshServerIPToolName     = "refresh_server_ip"
+)
+
+// applyIPRefreshAudit annotates a refresh_server_ip audit entry with the
+// authorization outcome and, separately, the observation outcome.
+//
+// The two outcomes are independent. Authorization decides whether the caller was
+// allowed to try; the observation decides whether the DDNS lookup succeeded. A
+// failed lookup keeps the tool's err == nil contract (so the structured result
+// still carries the preserved last valid addresses and health=Error), but T3
+// requires it to be audited as a failure. So an allowed-but-failed observation is
+// recorded with auth_decision="allowed" AND Success=false plus the tracker's error
+// summary, which is exactly what the reviewer's B3 asks for.
+//
+// It reads only the structured tool output, so it never needs the request headers
+// and can never capture a credential.
+func applyIPRefreshAudit(entry *store.AuditLog, output any, err error) {
+	out, ok := output.(refreshServerIPOutput)
+	decision := "denied"
+	source := refreshGrantSourceNone
+	if ok {
+		if out.Allowed {
+			decision = "allowed"
+		}
+		if out.AuthGrantSource != "" {
+			source = out.AuthGrantSource
+		}
+	}
+	entry.Metadata["auth_decision"] = decision
+	entry.Metadata["auth_grant_source"] = source
+	if err != nil {
+		entry.Metadata["auth_error"] = "recorded"
+		return
+	}
+	// An allowed call whose observation failed is a failed refresh even though
+	// the tool returned no error.
+	if ok && out.Health == string(store.ServerIPObservationHealthError) {
+		entry.Success = false
+		entry.Error = out.LastError
+		entry.Metadata["observation"] = "failed"
+	}
 }

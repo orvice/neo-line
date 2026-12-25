@@ -94,6 +94,12 @@ func requiresAdmin(procedure string) bool {
 	case "SshService", "McpTokenService", "DataService", "CertificateAccessTokenService", "DNSProviderAccountService", "CertificateIssuerService", "ManagedCertificateService", "IPRotationService":
 		return true
 	}
+	// DDNS IP tracking is operational data that is never exposed on the public
+	// status page, so the whole service is admin-only rather than just its
+	// mutating methods.
+	if service == "ServerIPHistoryService" {
+		return true
+	}
 	return strings.HasPrefix(method, "Create") ||
 		strings.HasPrefix(method, "Update") ||
 		strings.HasPrefix(method, "Delete")
@@ -219,6 +225,9 @@ func auditAction(procedure string) string {
 		return "create"
 	case strings.HasPrefix(method, "Update"):
 		return "update"
+	// Upsert replaces a whole configuration, so it is a write, not a read.
+	case strings.HasPrefix(method, "Upsert"):
+		return "update"
 	case strings.HasPrefix(method, "Delete"), method == "Logout":
 		return "delete"
 	case method == "SubmitIPRotation", method == "ResolveIPRotationOperation":
@@ -231,6 +240,14 @@ func auditAction(procedure string) string {
 		return "export"
 	case method == "ImportConfig":
 		return "import"
+	// DDNS IP tracking actions: a refresh re-observes DNS and a grant change
+	// alters authorization, so neither may be recorded as a plain read.
+	case method == "RefreshServerIP":
+		return "refresh"
+	case strings.HasPrefix(method, "Grant"):
+		return "grant"
+	case strings.HasPrefix(method, "Revoke"):
+		return "revoke"
 	default:
 		return "read"
 	}
@@ -269,6 +286,8 @@ func auditResourceType(procedure string) string {
 		return "ip_rotation"
 	case "DataService":
 		return "config"
+	case "ServerIPHistoryService":
+		return "server_ip_history"
 	default:
 		return ""
 	}
@@ -284,6 +303,10 @@ func auditResourceID(msg any) string {
 	type managedCertificateID interface{ GetManagedCertificateId() string }
 	type serverID interface{ GetServerId() string }
 	type tokenID interface{ GetTokenId() string }
+	// mcpTokenID is the refresh-grant subject: GrantServerIPRefresh and
+	// RevokeServerIPRefresh identify their target token this way, so without it
+	// those audit rows lose their resource_id.
+	type mcpTokenID interface{ GetMcpTokenId() string }
 	type operationID interface{ GetOperationId() string }
 
 	if m, ok := msg.(monitorID); ok && m.GetMonitorId() != "" {
@@ -317,6 +340,9 @@ func auditResourceID(msg any) string {
 	}
 	if m, ok := msg.(tokenID); ok && m.GetTokenId() != "" {
 		return m.GetTokenId()
+	}
+	if m, ok := msg.(mcpTokenID); ok && m.GetMcpTokenId() != "" {
+		return m.GetMcpTokenId()
 	}
 	return ""
 }

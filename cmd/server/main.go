@@ -34,7 +34,32 @@ type runtimeConfig struct {
 	Redis      redisConfig      `yaml:"redis"`
 	Archive    archiveConfig    `yaml:"archive"`
 	SSH        sshConfig        `yaml:"ssh"`
+	IPHistory  ipHistoryConfig  `yaml:"ip_history"`
 	IPRotation ipRotationConfig `yaml:"ip_rotation"`
+}
+
+// ipHistoryConfig holds the DDNS IP tracking runtime parameters that are not
+// monitoring business configuration, so they may live in Butterfly config.
+type ipHistoryConfig struct {
+	// Enabled gates the background DDNS sampler. Nil keeps it enabled; it only
+	// queries DNS for Servers an admin explicitly configured.
+	Enabled *bool `yaml:"enabled"`
+	// RetentionDays is how long server_ip_history rows are kept. Zero keeps
+	// store.DefaultIPHistoryRetentionDays (365 days).
+	RetentionDays int `yaml:"retention_days"`
+	// DNSServers overrides the recursive resolvers. Empty reads
+	// /etc/resolv.conf.
+	DNSServers []string `yaml:"dns_servers"`
+	// DNSTimeoutSeconds bounds one lookup.
+	DNSTimeoutSeconds int `yaml:"dns_timeout_seconds"`
+	// MinSampleIntervalSeconds / MaxSampleIntervalSeconds clamp the cadence
+	// derived from the observed DNS TTL. Zero keeps 60s / 300s.
+	MinSampleIntervalSeconds int `yaml:"min_sample_interval_seconds"`
+	MaxSampleIntervalSeconds int `yaml:"max_sample_interval_seconds"`
+	// PollIntervalSeconds is how often the worker looks for due trackers.
+	PollIntervalSeconds int `yaml:"poll_interval_seconds"`
+	// LeaseDurationSeconds is how long one replica owns a tracker per attempt.
+	LeaseDurationSeconds int `yaml:"lease_duration_seconds"`
 }
 
 // ipRotationConfig tunes the manual public-IPv4 rotation executor. All fields
@@ -106,6 +131,7 @@ func main() {
 
 	var mongoStore *store.MongoStore
 	var certRuntime *bootstrap.CertificateRuntime
+	var ipHistoryRuntime *bootstrap.IPHistoryRuntime
 	var certRunnerCancel context.CancelFunc
 	var sshRunner *nlssh.Runner
 	var sshJobs *sshjob.Manager
@@ -118,6 +144,7 @@ func main() {
 	archiveDone := make(chan struct{})
 	schedDone := make(chan struct{})
 	certReconcilerDone := make(chan struct{})
+	ipHistoryCtx, cancelIPHistory := context.WithCancel(context.Background())
 	// ipRotationDone closes when the rotation executor's loop returns, so
 	// teardown can wait for an in-flight POST before closing MongoDB.
 	ipRotationDone := make(chan struct{})
@@ -132,8 +159,13 @@ func main() {
 			// Writes made through the API, config import and MCP must retire
 			// cached status overviews immediately (visibility can tighten).
 			apiStore := store.WithStatusViewInvalidation(mongoStore)
-			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner, ipRotationExec)
-			mcpserver.Register(r, apiStore, sshRunner, sshJobs, ipRotationExec)
+			// The DDNS observation manager is wired by InitFunc, which the
+			// framework runs before this Router callback. It is nil when the
+			// worker is disabled, which makes the API report Unimplemented and
+			// keeps the MCP tools unregistered.
+			ipMgr := ipHistoryRuntime.ManagerOrNil()
+			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner, ipMgr, ipRotationExec)
+			mcpserver.Register(r, apiStore, sshRunner, sshJobs, ipMgr, ipRotationExec)
 		},
 		InitFunc: []func() error{
 			func() error {
@@ -158,6 +190,9 @@ func main() {
 					return fmt.Errorf("ensure group indexes: %w", err)
 				}
 				if err := bootstrap.EnsureCertificateIndexes(ctx, mongoStore); err != nil {
+					return err
+				}
+				if err := bootstrap.EnsureServerIPHistoryIndexes(ctx, mongoStore, appCfg.IPHistory.RetentionDays); err != nil {
 					return err
 				}
 				if err := mongoStore.EnsureMcpTokenIndexes(ctx); err != nil {
@@ -212,6 +247,19 @@ func main() {
 					log.Println("async SSH jobs enabled")
 				}
 				certRuntime = bootstrap.InitCertificates(mongoStore, corelog.FromContext(context.Background()))
+				ipHistoryRuntime, err = bootstrap.InitIPHistory(bootstrap.IPHistoryConfig{
+					Enabled:                  appCfg.IPHistory.Enabled,
+					RetentionDays:            appCfg.IPHistory.RetentionDays,
+					DNSServers:               appCfg.IPHistory.DNSServers,
+					DNSTimeoutSeconds:        appCfg.IPHistory.DNSTimeoutSeconds,
+					MinSampleIntervalSeconds: appCfg.IPHistory.MinSampleIntervalSeconds,
+					MaxSampleIntervalSeconds: appCfg.IPHistory.MaxSampleIntervalSeconds,
+					PollIntervalSeconds:      appCfg.IPHistory.PollIntervalSeconds,
+					LeaseDurationSeconds:     appCfg.IPHistory.LeaseDurationSeconds,
+				}, mongoStore, corelog.FromContext(context.Background()))
+				if err != nil {
+					return err
+				}
 
 				// The IP rotation executor is the only path that can send a
 				// rotation POST. Its credential resolver reads the deployment's
@@ -255,6 +303,9 @@ func main() {
 				certCtx, cancel := context.WithCancel(schedCtx)
 				certRunnerCancel = cancel
 				certRuntime.StartBackground(certCtx, certReconcilerDone)
+				// DDNS IP tracking samples only Servers an admin explicitly
+				// configured, and never touches the monitor scheduler.
+				ipHistoryRuntime.StartBackground(ipHistoryCtx)
 				go func() {
 					archiver.Run(schedCtx)
 					close(archiveDone)
@@ -288,6 +339,23 @@ func main() {
 				cancelSched()
 				if certRunnerCancel != nil {
 					certRunnerCancel()
+				}
+				if ipHistoryRuntime != nil && ipHistoryRuntime.ManagerOrNil() != nil {
+					// Shutdown order matters. The poll loop is tracked by the
+					// worker's task WaitGroup and only exits on ctx.Done(), so it
+					// must be cancelled BEFORE waiting — otherwise the wait can
+					// never observe it finish and blocks for the whole timeout.
+					//
+					// Stop admission first, cancel the loop so it can observe
+					// Done, then wait for the loop and any in-flight attempt. Each
+					// in-flight attempt runs on a detached, lease-bounded context,
+					// so cancelling here does not abort its commit or orphan the
+					// tracker lease.
+					ipHistoryRuntime.StopClaiming()
+					cancelIPHistory()
+					ipWaitCtx, ipWaitCancel := context.WithTimeout(context.Background(), 30*time.Second)
+					ipHistoryRuntime.Teardown(ipWaitCtx)
+					ipWaitCancel()
 				}
 				if certRuntime != nil && certRuntime.Manager != nil {
 					certRuntime.Manager.SetClaimingLeases(false)
