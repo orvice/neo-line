@@ -145,6 +145,11 @@ const (
 	ReasonDryRun ReasonCode = "dry_run"
 	// ReasonAllowed: every guard passed and the action was taken.
 	ReasonAllowed ReasonCode = "allowed"
+	// ReasonAutomationAborted: the consumer stopped before acting because the
+	// policy, its explicit authorization or the alert's lifecycle changed after
+	// the decision was made. The preceding decision record carries the specific
+	// reason; this is the coarse "stopped between decision and dispatch" code.
+	ReasonAutomationAborted ReasonCode = "automation_aborted"
 )
 
 // ReasonCodes lists every reason code.
@@ -156,6 +161,7 @@ var ReasonCodes = []ReasonCode{
 	ReasonAutoAuthRevoked, ReasonAutoAuthExpired, ReasonAutoAuthRevisionMismatch,
 	ReasonIPTrackerUnhealthy, ReasonApprovalPending, ReasonApprovalExpired,
 	ReasonApprovalRejected, ReasonApprovalAlreadyExecuted, ReasonDryRun, ReasonAllowed,
+	ReasonAutomationAborted,
 }
 
 // Valid reports whether c is a known reason code. The empty code is valid and

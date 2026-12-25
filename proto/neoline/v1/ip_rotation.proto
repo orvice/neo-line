@@ -111,6 +111,12 @@ enum IPRotationErrorCode {
   IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED = 14;
   // The credential reference could not be resolved, so nothing was sent.
   IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE = 15;
+  // An automation precondition stopped holding between authorization and
+  // dispatch: the policy was disabled, paused or changed, the explicit
+  // auto-authorization was revoked or expired, the alert episode resolved, or
+  // the event went stale. The request was never sent. The specific reason is
+  // recorded on the policy decision, not here.
+  IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED = 16;
 }
 
 // IPRotationVerificationKind is one independently recorded check of a rotation.

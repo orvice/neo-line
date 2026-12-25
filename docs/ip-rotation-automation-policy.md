@@ -147,7 +147,82 @@ pending -> approved | rejected | expired | cancelled
 
 生成物：`pkg/proto/neoline/v1/ip_rotation_policy.pb.go`、`pkg/proto/neoline/v1/neolinev1connect/ip_rotation_policy.connect.go`、`front/src/gen/neoline/v1/ip_rotation_policy_pb.ts`（不手改）。
 
-## 6. 权限与入口边界（已定稿，T3 落地）
+## 6. 策略评估引擎与解耦消费管道（`internal/iprotation/policy/automation`）
+
+`automation` 包实现 T2：把已落库的告警事件变成策略决策，并只允许通过全部护栏的决策产生通知、审批单或换 IP 操作。
+
+### 6.1 与 Webhook 接收器彻底解耦
+
+接收器（`internal/grafanawebhook`）在 T2 **完全未被修改**。它落库事件后即返回 `202`，不做任何策略判定。
+
+- 消费器 `Consumer` 是独立后台 worker，按 `received_at` 游标扫描 `grafana_alert_events`，逐条交给引擎评估。
+- `WakeupSink` 实现接收器既有的 `EventSink`，**唯一行为是调用 `Wake()` 发一个非阻塞信号**：不读策略、不发通知、不写数据库、不触达 Provider，且**永不返回错误**（落库已成功，若报失败会诱导 Grafana 重投，而重投只会命中去重、不会补发通知）。
+- 信号会**合并**（容量 1 的 channel），突发投递不会堆积无界任务。
+- 游标是**性能提示，不是正确性机制**：游标丢失/回退/争用只会导致重复扫描，而重复评估同一告警生命周期是 no-op，因为权威防线是 `(server_id, episode_id)` 唯一索引。游标推进本身用 `revision` CAS，两副本不会同时推进。
+
+### 6.2 统一护栏管道（Live 与 Dry-Run 共用）
+
+`evaluate` 按**固定顺序**执行，任一项不通过即 fail-closed 并写入脱敏决策（稳定 `reason_code`）：
+
+| 顺序 | 护栏 | 拒绝原因码 |
+| --- | --- | --- |
+| 1 | 事件必须是 `IsActionableAlert()`（firing + metric_alert + resolved 映射 + 非空 server） | `alert_not_actionable` |
+| 2 | 实查周期仍为活动 firing；同机无活动 `no_data`/`collection_error` 周期（断采保护） | `episode_resolved` / `alert_not_actionable` |
+| 3 | 事件未超期（`now - received_at <= max_event_age_seconds`） | `event_stale` |
+| 4 | 策略存在、非 disabled、全局与单机均未暂停、匹配规则非空且命中 | `policy_missing` / `policy_disabled` / `global_paused` / `policy_paused` / `no_match_rules` / `alert_not_matched` |
+| 5 | 轮换基础设施就绪：Server 启用、config 启用且端点合规、当前 IP 为 `confirmed`、槽位无在途操作（含 `outcome_unknown` 锁与 `rotation_group` 同机互斥）、可选 tracker 健康门槛 | `config_not_ready` / `current_ip_unverified` / `operation_in_flight` / `ip_tracker_unhealthy` |
+| 6 | 模式授权：`automatic` 必须有有效显式自动授权 | `auto_auth_missing` / `auto_auth_revoked` / `auto_auth_expired` / `auto_auth_revision_mismatch` |
+
+`DryRun` 走**完全相同**的管道，只把 `dry_run=true` 并返回判定：**不占去重锁、不建审批单、不发通知、不建操作、不写决策、不触达 Provider**。这是刻意的——预演若用不同逻辑就毫无价值。
+
+### 6.3 至多一次
+
+所有 acting 路径**先占坑再动作**：`ClaimIPRotationPolicyEpisode` 的唯一索引决定唯一赢家，重复或并发评估同一 `(server_id, episode_id)` 得到 `deduplicated`。
+
+- 已在评估前先查一次占坑：重复评估直接返回 `deduplicated`，而不是给出误导性的「槽位被占用」（槽位正是被该生命周期自己占用的），也避免写入第二条自相矛盾的决策记录。该快路径只是优化，权威仍是下方的唯一索引。
+- 动作失败（例如操作写入遇瞬时错误）时**退还占坑**，避免一次瞬时故障永久消耗该生命周期的唯一动作。
+
+### 6.4 已恢复告警的自动清理
+
+`resolved` 事件到达时，若该 `(server_id, episode_id)` 存在 `pending` 审批单，自动置为 `cancelled` 并写入 `reason_code=episode_resolved` 的脱敏决策，防止对已恢复告警事后误批。该 CAS 要求 `status=pending`，**绝不覆盖已发生的人工裁决**。
+
+### 6.5 审批执行服务（T3 复用）
+
+`ApprovalService.Approve` 封装完整序列，T3 的 Connect handler 只需鉴权后委托：
+
+1. 审批单必须仍可裁决（pending 且未过期）；
+2. **对实时状态重跑全部护栏**（暂停、撤销、配置/策略版本变化、告警已恢复、断采、槽位、当前 IP）；
+3. 通过后才 CAS 消费审批单（`pending → approved`）；
+4. 才写入操作（`trigger=approval`、`authorized_by=审批人`）；
+5. 步骤 4 失败则用 `ReopenIPRotationApproval` 把审批单**退回 pending**，避免留下「已批准但从未执行」的孤儿状态。
+
+护栏在步骤 2 拒绝时审批单**保持 pending**：人工并未批准一个被拒绝的动作，护栏解除后仍可对同一请求再批。`Reject` 不做任何重查——拒绝永远安全。
+
+### 6.6 发前二次重查（TOCTOU 闭合）
+
+`executor.Service` 新增可选 `AutomationGuard`，在 `ClaimIPRotationDispatch` **之前**、`preconditionFailure` **之后**调用：
+
+- 关联周期仍为活动 firing；同机无新增断采；策略未暂停（全局/单机）；`automatic` 操作要求策略仍为 `automatic` 且 `policy_revision` 未变、显式授权仍有效；`approval` 操作要求审批单仍为 `approved`；事件未超期。
+- 任一项失败即以 `status=failed` + `error_code=automation_blocked` + `expected_execution_state=pending_dispatch` CAS 结束，**绝不发送 POST，也不消耗 dispatch 标记**（槽位随即释放）。
+- **nil guard 视为 fail-closed**：没有安装策略层时，自动化操作不会被派发。
+- 手动路径**完全不经过**该护栏（`trigger.IsAutomated()` 为假即跳过），行为与 T1 前逐字节一致。
+
+### 6.7 通知
+
+`NotifyGroupNotifier` 复用既有 `NotifyGroup` 与 `notify.Notifier`，载荷只含 `server_id`、`episode_id`、`event_id`、`mode`、`outcome`、`reason_code`、脱敏摘要、`approval_id`、`operation_id`、时间。**没有**端点、凭据、请求体或原始 webhook 载荷字段。
+
+投递是尽力而为：单通道失败只记日志，其余通道仍投递；投递失败**不回滚**决策（生命周期已消耗唯一动作，重试只会重复通知）。
+
+### 6.8 新增错误码
+
+- `IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED = 16`（发前重查拦截，POST 未发送）
+- `IP_ROTATION_POLICY_REASON_CODE_AUTOMATION_ABORTED = 25`（决策后、派发前中止的粗粒度原因）
+
+### 6.9 消费器游标集合
+
+`ip_rotation_policy_consumer_cursor`（固定 `_id = "consumer"`）：`received_at` 水位线、`seen_at_watermark`（同一时间戳已评估的 event id，最多 256 条）、`revision` CAS 令牌。`EnsureIPRotationPolicyCursorIndexes` 幂等。
+
+## 7. 权限与入口边界（已定稿，T3 落地）
 
 | 能力 | 权限 |
 | --- | --- |
@@ -159,9 +234,9 @@ pending -> approved | rejected | expired | cancelled
 - **MCP 只保留只读查询与只读预演**，绝不允许自批、授予或撤销自动授权。
 - 审批通过/拒绝只走 Connect Admin RPC，且必须是人类管理员会话。
 
-## 7. 验收与测试
+## 8. 验收与测试
 
-离线单元测试（`internal/iprotation/policy`、`internal/store`）：
+离线单元测试（`internal/iprotation/policy`、`internal/iprotation/policy/automation`、`internal/iprotation/executor`、`internal/store`）：
 
 - 策略默认值恒为 `disabled`；空匹配规则 fail-closed；模式与两个窗口的边界校验；非法枚举拒绝。
 - 自动授权在未授权 / 已撤销 / 已过期 / 配置版本失配四种情况下均判定无效，且撤销不影响策略的 mode 与匹配规则。
@@ -169,6 +244,12 @@ pending -> approved | rejected | expired | cancelled
 - 决策与暂停原因脱敏断言（注入 URL、Bearer、`api_key` 后输出零残留）。
 - Proto 枚举与持久化字符串双向映射完整覆盖，且枚举编号冻结。
 - 触发源闸门：手动路径不携带溯源、自动化必须带溯源且来源为 `policy`、`api`/`mcp` 不得声明自动化。
+- **T2 引擎**：四种模式完整覆盖（含无策略即 disabled）；未授权/撤销/过期/版本失配四种情况拦截且操作数 0；重复与 8 并发评估同一生命周期严格 1 次动作；已恢复（评估前、待审批中自动取消）、断采（`no_data` 事件与同机活动周期）、事件过期、槽位互斥（`accepted` / `outcome_unknown` / `rotation_group` 同机）、当前 IP `unverified`、全局与单机暂停、空匹配规则、非命中告警、tracker 门槛、配置未就绪——**每项均断言操作数 0 且假 Provider POST 命中 0**。
+- **T2 预演**：与实时评估结论一致（含拒绝原因一致），且占坑/审批/操作/通知/决策写入全部为 0、Provider 请求为 0。
+- **T2 审批服务**：11 项护栏变化逐项拦截且审批单保持 pending；地址不一致拒绝；过期/已裁决/已取消不可批；重复批准只产生 1 个操作；提交失败退回 pending 后可重试；拒绝在任意不健康状态下仍可用。
+- **T2 执行器**：`SubmitAutomated` 溯源与幂等键；nil guard 与 guard 报错均 fail-closed（POST 0）；guard 拦截时操作以 `automation_blocked` 结束且从未进入 `DISPATCHING`（槽位释放）；guard 放行时严格 1 次 POST；**手动路径完全不经过 guard**。
+- **T2 解耦**：`WakeupSink` 永不返回错误（含取消的 context 与 nil waker），只发信号不执行动作；`Wake` 合并；游标争用不丢事件。
+- **脱敏**：通知与决策摘要断言不含端点、`credential_ref`、`Bearer`、`api_key`、URL query。
 
 真实 MongoDB 集成测试（`NEOLINE_TEST_MONGO_URI`，一次性临时库）：
 
@@ -179,12 +260,14 @@ pending -> approved | rejected | expired | cancelled
 - 自动授权随配置变更即时失配、撤销即时 fail-closed、过期如实上报。
 - 删除 `NotifyGroup` 级联 `$pull` 策略引用且不损坏策略其余字段。
 - 所有策略/授权/审批/决策文档的 BSON 中不含端点、凭据或原始载荷。
+- **T2 新增**：消费器游标 CAS（8 并发严格 1 赢家）、审批取消（一次性、不覆盖人工裁决）、审批退回（仅 approved 且未执行可退回，已执行拒绝）、占坑退还后可重新占坑。
 
-## 8. 回滚
+## 9. 回滚
 
 本阶段只新增集合、索引与 Protobuf 定义，并追加两个 `Trigger` 枚举值：
 
 - 代码回滚：删除 `internal/iprotation/policy`、`internal/store/ip_rotation_policy*.go`、`proto/neoline/v1/ip_rotation_policy.proto` 及其生成物，并移除 `main.go` 中 `EnsureIPRotationPolicyIndexes` 调用即可；既有手动路径不依赖任何新增代码。
+- **T2 代码回滚**：删除 `internal/iprotation/policy/automation` 与 `executor/automation.go` 即可。`executor.New` 的可选 `ServiceOption` 参数是变参，不传即行为完全不变；未安装 guard 时自动化操作 fail-closed 而不会误派发。
 - 数据回滚：新增集合与既有集合完全独立，可直接 `drop` 而无需迁移；既有 `ip_rotation_*` 集合不受影响。
 - 枚举兼容：`IP_ROTATION_TRIGGER_AUTOMATIC(2)` / `APPROVAL(3)` 只在策略引擎写入；回滚后旧代码会把它们当作未知触发源拒绝，不会误执行。
 - 运行期兜底：如需立即停止一切自动化，先调用全局紧急暂停（`SetIPRotationGlobalPause`），它独立于任何单机配置。

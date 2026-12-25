@@ -53,6 +53,7 @@ var reasonCodeToProto = map[ReasonCode]neolinev1.IPRotationPolicyReasonCode{
 	ReasonApprovalAlreadyExecuted:  neolinev1.IPRotationPolicyReasonCode_IP_ROTATION_POLICY_REASON_CODE_APPROVAL_ALREADY_EXECUTED,
 	ReasonDryRun:                   neolinev1.IPRotationPolicyReasonCode_IP_ROTATION_POLICY_REASON_CODE_DRY_RUN,
 	ReasonAllowed:                  neolinev1.IPRotationPolicyReasonCode_IP_ROTATION_POLICY_REASON_CODE_ALLOWED,
+	ReasonAutomationAborted:        neolinev1.IPRotationPolicyReasonCode_IP_ROTATION_POLICY_REASON_CODE_AUTOMATION_ABORTED,
 }
 
 var approvalStatusToProto = map[ApprovalStatus]neolinev1.IPRotationApprovalStatus{

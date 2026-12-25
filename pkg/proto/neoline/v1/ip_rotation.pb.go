@@ -313,6 +313,12 @@ const (
 	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED IPRotationErrorCode = 14
 	// The credential reference could not be resolved, so nothing was sent.
 	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE IPRotationErrorCode = 15
+	// An automation precondition stopped holding between authorization and
+	// dispatch: the policy was disabled, paused or changed, the explicit
+	// auto-authorization was revoked or expired, the alert episode resolved, or
+	// the event went stale. The request was never sent. The specific reason is
+	// recorded on the policy decision, not here.
+	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED IPRotationErrorCode = 16
 )
 
 // Enum value maps for IPRotationErrorCode.
@@ -334,6 +340,7 @@ var (
 		13: "IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH",
 		14: "IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED",
 		15: "IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE",
+		16: "IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED",
 	}
 	IPRotationErrorCode_value = map[string]int32{
 		"IP_ROTATION_ERROR_CODE_UNSPECIFIED":               0,
@@ -352,6 +359,7 @@ var (
 		"IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH":     13,
 		"IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED":        14,
 		"IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE":    15,
+		"IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED":        16,
 	}
 )
 
@@ -2738,7 +2746,7 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	",IP_ROTATION_OPERATION_STATUS_OUTCOME_UNKNOWN\x10\x04\x120\n" +
 	",IP_ROTATION_OPERATION_STATUS_RECOVERY_FAILED\x10\x05\x12'\n" +
 	"#IP_ROTATION_OPERATION_STATUS_FAILED\x10\x06\x124\n" +
-	"0IP_ROTATION_OPERATION_STATUS_SERVICE_UNRECOVERED\x10\a*\x8b\x06\n" +
+	"0IP_ROTATION_OPERATION_STATUS_SERVICE_UNRECOVERED\x10\a*\xba\x06\n" +
 	"\x13IPRotationErrorCode\x12&\n" +
 	"\"IP_ROTATION_ERROR_CODE_UNSPECIFIED\x10\x00\x12,\n" +
 	"(IP_ROTATION_ERROR_CODE_PROVIDER_REJECTED\x10\x01\x12+\n" +
@@ -2756,7 +2764,8 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"+IP_ROTATION_ERROR_CODE_CONFIRMATION_EXPIRED\x10\f\x120\n" +
 	",IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH\x10\r\x12-\n" +
 	")IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED\x10\x0e\x121\n" +
-	"-IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE\x10\x0f*\x9c\x02\n" +
+	"-IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE\x10\x0f\x12-\n" +
+	")IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED\x10\x10*\x9c\x02\n" +
 	"\x1aIPRotationVerificationKind\x12-\n" +
 	")IP_ROTATION_VERIFICATION_KIND_UNSPECIFIED\x10\x00\x123\n" +
 	"/IP_ROTATION_VERIFICATION_KIND_PROVIDER_ACCEPTED\x10\x01\x123\n" +

@@ -48,6 +48,7 @@ var errorCodeToProto = map[ErrorCode]neolinev1.IPRotationErrorCode{
 	ErrCodeConfirmationMismatch:    neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH,
 	ErrCodeCurrentIPChanged:        neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED,
 	ErrCodeCredentialUnavailable:   neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE,
+	ErrCodeAutomationBlocked:       neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED,
 }
 
 var verificationKindToProto = map[VerificationKind]neolinev1.IPRotationVerificationKind{

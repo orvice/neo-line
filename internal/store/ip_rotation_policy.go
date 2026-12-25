@@ -195,6 +195,17 @@ func (s *MongoStore) EnsureIPRotationPolicyIndexes(ctx context.Context) error {
 	return nil
 }
 
+// EnsureIPRotationPolicyCursorIndexes creates the cursor collection's indexes.
+// The cursor is a single fixed-_id document, so only the timestamp index used by
+// operators to inspect consumer lag is created.
+func (s *MongoStore) EnsureIPRotationPolicyCursorIndexes(ctx context.Context) error {
+	_, err := s.policyCursor().Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{Key: "received_at", Value: -1}},
+		Options: options.Index().SetName("received_at_desc"),
+	})
+	return err
+}
+
 // GetIPRotationPolicy returns the Server's policy, or
 // ErrIPRotationPolicyNotFound. A missing document means the mode is disabled.
 func (s *MongoStore) GetIPRotationPolicy(ctx context.Context, serverID string) (policy.Policy, error) {
@@ -677,6 +688,22 @@ func (s *MongoStore) GetIPRotationPolicyEpisode(ctx context.Context, serverID, e
 	return c, err
 }
 
+// ReleaseIPRotationPolicyEpisodeClaim removes a claim that produced no action.
+//
+// It exists for exactly one situation: the action failed before anything was
+// recorded (for example the operation insert hit a transient store error), so the
+// episode never actually acted and must stay eligible. It is deliberately
+// narrow — it deletes by id and is only called on paths that provably acted on
+// nothing — because deleting a claim that did act would re-open the lifecycle for
+// a second action.
+func (s *MongoStore) ReleaseIPRotationPolicyEpisodeClaim(ctx context.Context, id string) error {
+	if id == "" {
+		return nil
+	}
+	_, err := s.policyEpisodes().DeleteOne(ctx, bson.M{"id": id})
+	return err
+}
+
 // ListIPRotationPolicyEpisodes returns a Server's claims newest first.
 func (s *MongoStore) ListIPRotationPolicyEpisodes(ctx context.Context, serverID string, limit int64, pageToken string) ([]policy.EpisodeClaim, string, error) {
 	query := bson.M{}
@@ -724,6 +751,12 @@ func (s *MongoStore) ListIPRotationPolicyDecisions(ctx context.Context, serverID
 	}
 	return findPage[policy.Decision](ctx, s.policyDecisions(), query, limit, pageToken,
 		bson.D{{Key: "decided_at", Value: -1}, {Key: "_id", Value: -1}})
+}
+
+// redactApprovalReason redacts and caps an operator- or system-supplied
+// approval reason before it is persisted.
+func redactApprovalReason(reason string) string {
+	return iprotation.RedactSummary(reason)
 }
 
 // GetIPRotationPolicyEngineState assembles the complete "may automation act at

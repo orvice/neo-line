@@ -213,7 +213,7 @@ Down > Critical > Warning > Unknown > Healthy
 
 ## 自动化策略与审批（Grafana 告警驱动）
 
-**状态：** 进行中：T1（领域模型、MongoDB 持久化与 Protobuf 契约）已实现；策略评估引擎、Admin API / MCP 接线、端到端验收与运维 ADR 在后续阶段交付
+**状态：** 进行中：T1（领域模型、MongoDB 持久化与 Protobuf 契约）与 T2（策略评估引擎、护栏校验、预演与解耦异步消费管道）已实现；Admin API / MCP 接线、端到端验收与运维 ADR 在后续阶段交付
 
 目标是把可信的 Grafana 告警事件关联到按 Server 配置的策略，并复用既有 IP Rotation 执行入口，使「收到告警」到「换 IP」之间有可审计、可暂停、可人工拦截的显式路径。Webhook 接收器保持与执行解耦：接收链路只落库，任何动作都由独立的后台消费者发起，绝不在 HTTP 请求里调用 Provider。
 
@@ -230,6 +230,18 @@ Down > Critical > Warning > Unknown > Healthy
 - `IPRotationTrigger` 追加 `AUTOMATIC`(2) / `APPROVAL`(3) 与授权快照的只追加溯源字段；手动路径语义完全不变，自动化共享同一槽位互斥、幂等与当前 IP 检查
 - MongoDB 新增 6 个独立集合与索引（策略、全局暂停、自动授权、审批、周期占坑、决策），启动时幂等创建；删除 `NotifyGroup` 级联 `$pull` 策略引用
 - Protobuf：`proto/neoline/v1/ip_rotation_policy.proto` 与 `IPRotationPolicyService`（含只读预演 `DryRunIPRotationPolicy`），受 `buf breaking` 约束全部为新增
+
+已落地（T2 评估引擎，`internal/iprotation/policy/automation`）：
+
+- **与 Webhook 接收器彻底解耦**：接收器（`internal/grafanawebhook`）未被修改，落库后即返回；独立后台 `Consumer` 按游标扫描已落库事件。`WakeupSink` 仅发送非阻塞 wakeup 信号，永不返回错误、永不执行动作；信号合并，突发投递不堆积。游标是性能提示，权威防线是周期唯一占坑，因此游标争用/回退只会重复扫描（no-op），绝不重复动作
+- **统一护栏管道**：固定顺序六段（事件可操作性 → 周期仍 firing 且同机无断采 → 事件未超期 → 策略启用/暂停/白名单命中 → 轮换基础设施就绪含槽位互斥与 `outcome_unknown` 锁 → 模式授权），任一项失败即 fail-closed 并写入稳定 `reason_code` 的脱敏决策
+- **预演（Dry-Run）**：与实时评估**完全相同**的管道，零副作用（不占坑、不建审批单/操作、不发通知、不写决策、不触达 Provider）
+- **至多一次**：所有 acting 路径先占坑再动作；重复评估返回 `deduplicated`；动作失败退还占坑，避免瞬时故障永久消耗生命周期唯一动作
+- **已恢复告警自动清理**：`resolved` 到达时把该周期的 `pending` 审批单 CAS 置为 `cancelled` 并记录 `episode_resolved` 审计，绝不覆盖已发生的人工裁决
+- **审批执行服务**：`Approve` 依次「重查全部护栏 → CAS 消费审批单 → 写操作」，失败用专用退回把审批单还原为 pending，杜绝「已批准但从未执行」的孤儿状态；`Reject` 不做重查（拒绝永远安全）
+- **发前二次重查（TOCTOU 闭合）**：`executor` 新增可选 `AutomationGuard`，在领取 dispatch 标记之前重查暂停/授权/策略版本/周期活动/断采/事件超期；拦截时以 `automation_blocked` 结束且从未进入 `DISPATCHING`（槽位释放）。**nil guard 为 fail-closed**；手动路径完全不经过该护栏
+- **通知**：复用 `NotifyGroup` + `notify.Notifier`，载荷仅含标识与脱敏摘要；投递尽力而为，失败不回滚决策
+- 新增 `IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED(16)`、`IP_ROTATION_POLICY_REASON_CODE_AUTOMATION_ABORTED(25)` 与消费器游标集合 `ip_rotation_policy_consumer_cursor`
 
 详见 [自动化策略与审批 — 领域模型、存储与契约](./ip-rotation-automation-policy.md)。
 

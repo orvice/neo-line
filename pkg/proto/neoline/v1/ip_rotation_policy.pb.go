@@ -221,6 +221,11 @@ const (
 	IPRotationPolicyReasonCode_IP_ROTATION_POLICY_REASON_CODE_DRY_RUN IPRotationPolicyReasonCode = 23
 	// Every guard passed; the action was taken.
 	IPRotationPolicyReasonCode_IP_ROTATION_POLICY_REASON_CODE_ALLOWED IPRotationPolicyReasonCode = 24
+	// The automation consumer stopped before acting because the policy, its
+	// explicit authorization or the alert's lifecycle changed after the decision
+	// was made. It is the coarse "stopped between decision and dispatch" reason;
+	// the preceding decision record carries the specific one.
+	IPRotationPolicyReasonCode_IP_ROTATION_POLICY_REASON_CODE_AUTOMATION_ABORTED IPRotationPolicyReasonCode = 25
 )
 
 // Enum value maps for IPRotationPolicyReasonCode.
@@ -251,6 +256,7 @@ var (
 		22: "IP_ROTATION_POLICY_REASON_CODE_APPROVAL_ALREADY_EXECUTED",
 		23: "IP_ROTATION_POLICY_REASON_CODE_DRY_RUN",
 		24: "IP_ROTATION_POLICY_REASON_CODE_ALLOWED",
+		25: "IP_ROTATION_POLICY_REASON_CODE_AUTOMATION_ABORTED",
 	}
 	IPRotationPolicyReasonCode_value = map[string]int32{
 		"IP_ROTATION_POLICY_REASON_CODE_UNSPECIFIED":                 0,
@@ -278,6 +284,7 @@ var (
 		"IP_ROTATION_POLICY_REASON_CODE_APPROVAL_ALREADY_EXECUTED":   22,
 		"IP_ROTATION_POLICY_REASON_CODE_DRY_RUN":                     23,
 		"IP_ROTATION_POLICY_REASON_CODE_ALLOWED":                     24,
+		"IP_ROTATION_POLICY_REASON_CODE_AUTOMATION_ABORTED":          25,
 	}
 )
 
@@ -3414,8 +3421,7 @@ const file_neoline_v1_ip_rotation_policy_proto_rawDesc = "" +
 	"#IP_ROTATION_POLICY_OUTCOME_EXECUTED\x10\x06\x12&\n" +
 	"\"IP_ROTATION_POLICY_OUTCOME_BLOCKED\x10\a\x12+\n" +
 	"'IP_ROTATION_POLICY_OUTCOME_DEDUPLICATED\x10\b\x12&\n" +
-	"\"IP_ROTATION_POLICY_OUTCOME_DRY_RUN\x10\t*\xd2\n" +
-	"\n" +
+	"\"IP_ROTATION_POLICY_OUTCOME_DRY_RUN\x10\t*\x89\v\n" +
 	"\x1aIPRotationPolicyReasonCode\x12.\n" +
 	"*IP_ROTATION_POLICY_REASON_CODE_UNSPECIFIED\x10\x00\x121\n" +
 	"-IP_ROTATION_POLICY_REASON_CODE_POLICY_MISSING\x10\x01\x122\n" +
@@ -3442,7 +3448,8 @@ const file_neoline_v1_ip_rotation_policy_proto_rawDesc = "" +
 	"0IP_ROTATION_POLICY_REASON_CODE_APPROVAL_REJECTED\x10\x15\x12<\n" +
 	"8IP_ROTATION_POLICY_REASON_CODE_APPROVAL_ALREADY_EXECUTED\x10\x16\x12*\n" +
 	"&IP_ROTATION_POLICY_REASON_CODE_DRY_RUN\x10\x17\x12*\n" +
-	"&IP_ROTATION_POLICY_REASON_CODE_ALLOWED\x10\x18*\x98\x02\n" +
+	"&IP_ROTATION_POLICY_REASON_CODE_ALLOWED\x10\x18\x125\n" +
+	"1IP_ROTATION_POLICY_REASON_CODE_AUTOMATION_ABORTED\x10\x19*\x98\x02\n" +
 	"\x18IPRotationApprovalStatus\x12+\n" +
 	"'IP_ROTATION_APPROVAL_STATUS_UNSPECIFIED\x10\x00\x12'\n" +
 	"#IP_ROTATION_APPROVAL_STATUS_PENDING\x10\x01\x12(\n" +

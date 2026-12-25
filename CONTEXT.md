@@ -217,6 +217,27 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 
 `summary` 与原因在写入前**强制**经 `iprotation.RedactSummary`（URL、`Bearer` 值、`api_key`/`token` 形态键值、长随机串一律替换，上限 256 字符）。**绝不**保存原始告警体、凭据或端点 URL。
 
+## IPRotationAutomationConsumer
+
+**IPRotationAutomationConsumer** 是**与 Webhook 接收器彻底解耦**的后台 worker（`internal/iprotation/policy/automation`）：按 `received_at` 游标扫描已落库的 `grafana_alert_events`，逐条交给评估引擎。
+
+要点：
+
+- 接收器**不参与**策略判定，落库即返回 `202`；唯一的耦合是可选的非阻塞 `WakeupSink`，它只发 wakeup 信号、永不返回错误、永不执行动作，且信号合并（突发投递不堆积）。
+- 游标存于 `ip_rotation_policy_consumer_cursor`（固定 `_id = "consumer"`，`revision` CAS），是**性能提示而非正确性机制**：丢失/回退/争用只会重复扫描，而重复评估同一 `(server_id, episode_id)` 是 no-op（权威防线是周期唯一占坑）。
+- 单个不可读事件只记日志并继续，避免一条 poison 事件阻塞其余告警。
+
+## IPRotationAutomationGuard
+
+**IPRotationAutomationGuard** 是 `executor` 在**领取 dispatch 标记之前**调用的发前二次重查，用于闭合「决策」到「POST」之间的 TOCTOU 窗口。
+
+要点：
+
+- 重查：关联周期仍为活动 `firing`、同机无新增断采、全局/单机暂停均未开启、`automatic` 操作要求策略仍为 `automatic` 且 `policy_revision` 未变、`approval` 操作要求审批单仍为 `approved`、事件未超期。
+- 拦截时以 `status=failed` + `error_code=automation_blocked` + `expected_execution_state=pending_dispatch` CAS 结束：**绝不发送 POST，也绝不消耗 dispatch 标记**，槽位随即释放。
+- **nil guard 为 fail-closed**：未安装策略层时自动化操作不会被派发。
+- 手动触发（`trigger.IsAutomated()` 为假）**完全不经过**该护栏，行为与引入自动化前逐字节一致。
+
 ## Visibility
 
 **Visibility** 是 Server 和 Monitor 上的状态页可见性设置，取值 `public`（默认，游客和登录用户均可见）或 `login_required`（仅登录可见）。

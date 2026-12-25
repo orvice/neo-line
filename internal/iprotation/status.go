@@ -166,6 +166,11 @@ const (
 	// ErrCodeCredentialUnavailable: the credential reference could not be
 	// resolved, so the request was never sent.
 	ErrCodeCredentialUnavailable ErrorCode = "credential_unavailable"
+	// ErrCodeAutomationBlocked: an automation precondition stopped holding
+	// between authorization and dispatch (policy disabled/paused/changed,
+	// auto-authorization revoked or expired, alert episode resolved, event
+	// stale). The request was never sent.
+	ErrCodeAutomationBlocked ErrorCode = "automation_blocked"
 )
 
 // Valid reports whether c is a known code. The empty code is valid and means
@@ -176,7 +181,8 @@ func (c ErrorCode) Valid() bool {
 		ErrCodeInvalidProviderResponse, ErrCodeIPNotChanged, ErrCodeResultUnverifiable,
 		ErrCodeRecoveryExhausted, ErrCodeExecutionNotDispatched, ErrCodeDDNSNotConverged,
 		ErrCodeServiceUnhealthy, ErrCodeConfigChanged, ErrCodeConfirmationExpired,
-		ErrCodeConfirmationMismatch, ErrCodeCurrentIPChanged, ErrCodeCredentialUnavailable:
+		ErrCodeConfirmationMismatch, ErrCodeCurrentIPChanged, ErrCodeCredentialUnavailable,
+		ErrCodeAutomationBlocked:
 		return true
 	}
 	return false
