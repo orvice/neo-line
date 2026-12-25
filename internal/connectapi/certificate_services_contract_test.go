@@ -48,7 +48,7 @@ var certServiceProcedures = []struct {
 func TestAllFiveCertificateServicesMounted(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, nil, nil, nil)
+	Register(r, nil, nil, nil, nil)
 
 	for _, svc := range certServiceProcedures {
 		req := httptest.NewRequest(http.MethodPost, BasePath+svc.procedure, nil)
@@ -147,7 +147,7 @@ func TestManagedCertificateAdminBundleSetsNoStore(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	mgr := certmanager.NewManager(certmanager.NewStore(authSt), nil)
-	Register(r, authSt, mgr, nil)
+	Register(r, authSt, mgr, nil, nil)
 
 	w := connectPost(t, r, neolinev1connect.ManagedCertificateServiceGetCertificateBundleProcedure, map[string]any{
 		"managedCertificateId": "mcert_1",

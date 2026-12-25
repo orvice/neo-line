@@ -74,13 +74,17 @@ func mcpResourceType(toolName string) string {
 	switch {
 	case strings.HasPrefix(toolName, "ssh"):
 		return "ssh"
+	// The CloudSigma read-only tools must be classified before the ip_rotation
+	// rule below, because precheck_cloudsigma_ip_rotation contains "ip_rotation"
+	// and would otherwise be filed under the rotation resource type. The two
+	// surfaces are different: this one only reads a supplier, while ip_rotation
+	// can submit a rotation. The prefix and the one precheck name are matched
+	// explicitly rather than by a loose "cloudsigma" substring, so a future
+	// CloudSigma write tool cannot inherit the read-only audit class.
 	case strings.HasPrefix(toolName, "get_cloudsigma_"), toolName == "precheck_cloudsigma_ip_rotation":
-		// The CloudSigma read-only tools audit under their own resource type so an
-		// operator can isolate supplier reads from monitoring data. The prefix and
-		// the one precheck name are matched explicitly: a loose "cloudsigma"
-		// substring rule would also capture a future write tool, which must not
-		// share the read-only audit class.
 		return "cloudsigma"
+	case strings.Contains(toolName, "ip_rotation"):
+		return "ip_rotation"
 	case strings.Contains(toolName, "notify_group"):
 		return "notify_group"
 	case strings.Contains(toolName, "monitor_group"):
@@ -133,7 +137,7 @@ func resourceID(input any) string {
 	if value.Kind() != reflect.Struct {
 		return ""
 	}
-	for _, name := range []string{"JobID", "MonitorID", "ID", "GroupID", "NotifyGroupID", "ServerID"} {
+	for _, name := range []string{"JobID", "OperationID", "MonitorID", "ID", "GroupID", "NotifyGroupID", "ServerID"} {
 		field := value.FieldByName(name)
 		if field.IsValid() && field.Kind() == reflect.String && field.String() != "" {
 			return field.String()

@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/orvice/neo-line/internal/cloudsigma"
+	"github.com/orvice/neo-line/internal/iprotation/executor"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/sshjob"
 	"github.com/orvice/neo-line/internal/statusview"
@@ -20,13 +21,17 @@ import (
 // is non-nil, SSH command tools (ssh_exec, ssh_test_connection) are registered;
 // when jobs is also non-nil, the asynchronous long-running command tools
 // (ssh_exec_start, ssh_job_get, ssh_job_cancel, ssh_job_list) are registered.
-func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager) *mcp.Server {
-	return NewServerWithOptions(st, ssh, jobs, ServerOptions{})
+// When ipRotation is non-nil, the IP rotation tools are registered.
+//
+// This is the original four-argument entry point. Callers that also want the
+// CloudSigma read-only tools use NewServerWithOptions.
+func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipRotation *executor.Service) *mcp.Server {
+	return NewServerWithOptions(st, ssh, jobs, ipRotation, ServerOptions{})
 }
 
 // ServerOptions carries the optional capabilities a caller can add to an MCP
-// server. The zero value registers exactly the tools NewServer always has, so an
-// existing caller is unaffected.
+// server beyond the ones NewServer takes as arguments. The zero value registers
+// exactly the tools NewServer always has, so an existing caller is unaffected.
 type ServerOptions struct {
 	// CloudSigma, when non-nil and enabled, registers the three read-only
 	// CloudSigma tools. A nil or disabled registry registers nothing, so an
@@ -36,9 +41,9 @@ type ServerOptions struct {
 
 // NewServerWithOptions builds an MCP server with the base tools plus any optional
 // capability the caller supplies.
-func NewServerWithOptions(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, opts ServerOptions) *mcp.Server {
+func NewServerWithOptions(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipRotation *executor.Service, opts ServerOptions) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "neo-line", Version: "v1.0.0"}, nil)
-	t := &tools{store: st, ssh: ssh, jobs: jobs}
+	t := &tools{store: st, ssh: ssh, jobs: jobs, ipRotation: ipRotation}
 
 	addAuditedTool(srv, &mcp.Tool{
 		Name:        "list_servers",
@@ -207,15 +212,20 @@ func NewServerWithOptions(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manage
 		}
 	}
 
+	if ipRotation != nil {
+		registerIPRotationTools(srv, st, t)
+	}
+
 	registerCloudSigmaTools(srv, st, opts.CloudSigma)
 
 	return srv
 }
 
 type tools struct {
-	store store.Store
-	ssh   *nlssh.Runner
-	jobs  *sshjob.Manager
+	store      store.Store
+	ssh        *nlssh.Runner
+	jobs       *sshjob.Manager
+	ipRotation *executor.Service
 }
 
 type emptyInput struct{}

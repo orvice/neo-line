@@ -48,6 +48,20 @@ func toConnectError(err error) error {
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.Is(err, certmanager.ErrCloudflareTokenInvalid):
 		return connect.NewError(connect.CodeInvalidArgument, err)
+	case errors.Is(err, store.ErrIPRotationConfirmationInvalid):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.Is(err, store.ErrIPRotationInFlight):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.Is(err, store.ErrIPRotationIdempotencyConflict):
+		return connect.NewError(connect.CodeAlreadyExists, err)
+	case errors.Is(err, store.ErrIPRotationCurrentIPUnverified), errors.Is(err, store.ErrIPRotationStaleCurrentIP):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.Is(err, store.ErrIPRotationTransition), errors.Is(err, store.ErrIPRotationConfigConflict):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.Is(err, store.ErrIPRotationConfigNotFound):
+		return connect.NewError(connect.CodeNotFound, errors.New("ip rotation is not configured for this server"))
+	case errors.Is(err, store.ErrIPRotationInvalidRequest), errors.Is(err, store.ErrIPRotationInlineSecret):
+		return connect.NewError(connect.CodeInvalidArgument, err)
 	case err.Error() == "invalid page_token":
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	default:

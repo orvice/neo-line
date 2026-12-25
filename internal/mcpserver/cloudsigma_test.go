@@ -110,11 +110,11 @@ func callTool(t *testing.T, server *mcp.Server, tokenSource, toolName string, ar
 // newServerWithCloudSigma builds an MCP server that carries the CloudSigma tools.
 func newServerWithCloudSigma(t *testing.T, env *cloudSigmaEnv) *mcp.Server {
 	t.Helper()
-	return NewServerWithOptions(nil, nil, nil, ServerOptions{CloudSigma: env.registry})
+	return NewServerWithOptions(nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
 }
 
 // toolText renders a tool result body for assertions.
-func toolText(t *testing.T, result *mcp.CallToolResult) string {
+func cloudSigmaToolText(t *testing.T, result *mcp.CallToolResult) string {
 	t.Helper()
 	if result == nil {
 		return ""
@@ -139,7 +139,7 @@ func TestCloudSigmaToolsAreNotRegisteredWhenDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadRegistry: %v", err)
 	}
-	server := NewServerWithOptions(nil, nil, nil, ServerOptions{CloudSigma: disabled})
+	server := NewServerWithOptions(nil, nil, nil, nil, ServerOptions{CloudSigma: disabled})
 
 	for _, name := range cloudSigmaToolNames {
 		_, err := callTool(t, server, "env", name, map[string]any{"server_id": "srv-1"})
@@ -201,7 +201,7 @@ func TestCloudSigmaToolsRejectAnAnonymousContext(t *testing.T) {
 			// The SDK may surface a handler error either as an error or as an
 			// IsError result; both are a refusal.
 			if result == nil || !result.IsError {
-				t.Fatalf("%s succeeded for an anonymous context: %s", name, toolText(t, result))
+				t.Fatalf("%s succeeded for an anonymous context: %s", name, cloudSigmaToolText(t, result))
 			}
 		}
 	}
@@ -286,9 +286,9 @@ func TestCloudSigmaToolsSucceedForAnAuthenticatedAdmin(t *testing.T) {
 			t.Fatalf("call: %v", err)
 		}
 		if result.IsError {
-			t.Fatalf("tool returned an error: %s", toolText(t, result))
+			t.Fatalf("tool returned an error: %s", cloudSigmaToolText(t, result))
 		}
-		body := toolText(t, result)
+		body := cloudSigmaToolText(t, result)
 		if !strings.Contains(body, env.fixture.ServerUUID) {
 			t.Fatalf("result does not describe the bound instance: %s", body)
 		}
@@ -301,9 +301,9 @@ func TestCloudSigmaToolsSucceedForAnAuthenticatedAdmin(t *testing.T) {
 			t.Fatalf("call: %v", err)
 		}
 		if result.IsError {
-			t.Fatalf("tool returned an error: %s", toolText(t, result))
+			t.Fatalf("tool returned an error: %s", cloudSigmaToolText(t, result))
 		}
-		body := toolText(t, result)
+		body := cloudSigmaToolText(t, result)
 		if !strings.Contains(body, env.fixture.DynamicIP) {
 			t.Fatalf("result does not carry the running address: %s", body)
 		}
@@ -316,9 +316,9 @@ func TestCloudSigmaToolsSucceedForAnAuthenticatedAdmin(t *testing.T) {
 			t.Fatalf("call: %v", err)
 		}
 		if result.IsError {
-			t.Fatalf("tool returned an error: %s", toolText(t, result))
+			t.Fatalf("tool returned an error: %s", cloudSigmaToolText(t, result))
 		}
-		body := toolText(t, result)
+		body := cloudSigmaToolText(t, result)
 		// The candidate semantics must reach the caller.
 		if !strings.Contains(body, "candidate") {
 			t.Fatalf("result does not carry the verdict: %s", body)
@@ -346,9 +346,9 @@ func TestCloudSigmaPrecheckReturnsABlockedVerdictAsASuccessfulCall(t *testing.T)
 		t.Fatalf("call: %v", err)
 	}
 	if result.IsError {
-		t.Fatalf("a blocked verdict must not be a tool error: %s", toolText(t, result))
+		t.Fatalf("a blocked verdict must not be a tool error: %s", cloudSigmaToolText(t, result))
 	}
-	body := toolText(t, result)
+	body := cloudSigmaToolText(t, result)
 	if !strings.Contains(body, "ephemeral_drive") {
 		t.Fatalf("result does not name the blocker: %s", body)
 	}
@@ -374,7 +374,7 @@ func TestCloudSigmaToolsRejectUnboundServerIDsWithoutAnUpstreamRequest(t *testin
 				if result == nil || !result.IsError {
 					t.Fatalf("%s accepted unbound server %q", name, serverID)
 				}
-				body := toolText(t, result)
+				body := cloudSigmaToolText(t, result)
 				if !strings.Contains(body, "no enabled CloudSigma binding") {
 					t.Fatalf("%s: body = %s, want a generic unbound message", name, body)
 				}
@@ -406,13 +406,13 @@ func TestCloudSigmaToolInputHasNoCrossInstanceFields(t *testing.T) {
 	// The call must fail at argument validation, and the message must name the
 	// rejected properties rather than accept them.
 	if err == nil && (result == nil || !result.IsError) {
-		t.Fatalf("the tool accepted cross-instance arguments: %s", toolText(t, result))
+		t.Fatalf("the tool accepted cross-instance arguments: %s", cloudSigmaToolText(t, result))
 	}
 	combined := ""
 	if err != nil {
 		combined = err.Error()
 	}
-	combined += toolText(t, result)
+	combined += cloudSigmaToolText(t, result)
 	if !strings.Contains(combined, "unexpected additional properties") {
 		t.Fatalf("the refusal did not name the schema violation: %s", combined)
 	}
@@ -429,9 +429,9 @@ func TestCloudSigmaToolInputHasNoCrossInstanceFields(t *testing.T) {
 		t.Fatalf("call: %v", err)
 	}
 	if ok.IsError {
-		t.Fatalf("tool returned an error: %s", toolText(t, ok))
+		t.Fatalf("tool returned an error: %s", cloudSigmaToolText(t, ok))
 	}
-	if body := toolText(t, ok); !strings.Contains(body, env.fixture.ServerUUID) {
+	if body := cloudSigmaToolText(t, ok); !strings.Contains(body, env.fixture.ServerUUID) {
 		t.Fatalf("result does not describe the bound instance: %s", body)
 	}
 	for _, path := range env.mock.Paths() {
@@ -474,7 +474,7 @@ func TestCloudSigmaToolsSanitizeUpstreamFailures(t *testing.T) {
 	server := newServerWithCloudSigma(t, env)
 
 	result, err := callTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
-	body := toolText(t, result)
+	body := cloudSigmaToolText(t, result)
 	if err != nil && strings.Contains(err.Error(), env.fixture.CredentialPassword) {
 		t.Fatalf("the error leaked the credential: %v", err)
 	}
@@ -597,14 +597,14 @@ func TestCloudSigmaToolResourceTypeIsAudited(t *testing.T) {
 func TestCloudSigmaToolsWriteAuditEntries(t *testing.T) {
 	env := newCloudSigmaEnv(t, func(f *cloudsigmatest.Fixture) { f.SystemDriveOnly = true })
 	audits := &memoryAuditStore{}
-	server := NewServerWithOptions(audits, nil, nil, ServerOptions{CloudSigma: env.registry})
+	server := NewServerWithOptions(audits, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
 
 	result, err := callTool(t, server, "stored", "precheck_cloudsigma_ip_rotation", map[string]any{"server_id": "srv-1"})
 	if err != nil {
 		t.Fatalf("call: %v", err)
 	}
 	if result.IsError {
-		t.Fatalf("tool returned an error: %s", toolText(t, result))
+		t.Fatalf("tool returned an error: %s", cloudSigmaToolText(t, result))
 	}
 
 	entries := audits.Entries()
@@ -696,7 +696,7 @@ func TestCloudSigmaToolsOverHTTPRejectAnAnonymousOptIn(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterWithOptions(router, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
+	RegisterWithOptions(router, nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
 
 	// Initialize a session, then call the tool in the same stream. The stateless
 	// handler accepts a standalone tools/call, so one request is enough.
@@ -737,7 +737,7 @@ func TestCloudSigmaToolsOverHTTPAcceptAToken(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterWithOptions(router, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
+	RegisterWithOptions(router, nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
 
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_cloudsigma_server","arguments":{"server_id":"srv-1"}}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/mcp", strings.NewReader(body))
@@ -764,13 +764,13 @@ func TestCloudSigmaToolsOverHTTPAcceptAToken(t *testing.T) {
 func TestMemoryAuditStoreSessionPathIsUnused(t *testing.T) {
 	env := newCloudSigmaEnv(t, func(f *cloudsigmatest.Fixture) { f.SystemDriveOnly = true })
 	// Passing nil for the store proves the tools do not touch it.
-	server := NewServerWithOptions(nil, nil, nil, ServerOptions{CloudSigma: env.registry})
+	server := NewServerWithOptions(nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
 	result, err := callTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
 	if err != nil {
 		t.Fatalf("call: %v", err)
 	}
 	if result.IsError {
-		t.Fatalf("tool returned an error with a nil store: %s", toolText(t, result))
+		t.Fatalf("tool returned an error with a nil store: %s", cloudSigmaToolText(t, result))
 	}
 }
 
@@ -784,9 +784,9 @@ func TestCloudSigmaToolsRejectAnUnauthorizedSupplier(t *testing.T) {
 	result, err := callTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
 	if err == nil {
 		if result == nil || !result.IsError {
-			t.Fatalf("a supplier 401 produced a success: %s", toolText(t, result))
+			t.Fatalf("a supplier 401 produced a success: %s", cloudSigmaToolText(t, result))
 		}
-		body := toolText(t, result)
+		body := cloudSigmaToolText(t, result)
 		if !strings.Contains(body, "rejected the configured credential") {
 			t.Fatalf("body = %s, want the sanitized unauthorized message", body)
 		}
@@ -797,3 +797,34 @@ func TestCloudSigmaToolsRejectAnUnauthorizedSupplier(t *testing.T) {
 }
 
 var _ = mongo.ErrNoDocuments
+
+// TestCloudSigmaAuditTypeWinsOverIPRotation guards a merge hazard: main's
+// ip_rotation audit rule matches any tool name containing "ip_rotation", and
+// precheck_cloudsigma_ip_rotation contains it. If the CloudSigma rule were placed
+// after it, this read-only supplier tool would be filed under the rotation resource
+// type — the type that can submit a rotation — which would misattribute reads as
+// rotation activity in the audit trail.
+func TestCloudSigmaAuditTypeWinsOverIPRotation(t *testing.T) {
+	if got := mcpResourceType("precheck_cloudsigma_ip_rotation"); got != "cloudsigma" {
+		t.Fatalf("mcpResourceType(precheck_cloudsigma_ip_rotation) = %q, want cloudsigma", got)
+	}
+	// The genuine rotation tools keep their own type.
+	for _, name := range []string{
+		"get_ip_rotation",
+		"list_ip_rotation_operations",
+		"preflight_ip_rotation",
+		"submit_ip_rotation",
+		"get_ip_rotation_operation",
+		"resolve_ip_rotation_operation",
+	} {
+		if got := mcpResourceType(name); got != "ip_rotation" {
+			t.Fatalf("mcpResourceType(%q) = %q, want ip_rotation", name, got)
+		}
+	}
+	// And the CloudSigma read-only tools are unaffected.
+	for _, name := range []string{"get_cloudsigma_server", "get_cloudsigma_ip_info"} {
+		if got := mcpResourceType(name); got != "cloudsigma" {
+			t.Fatalf("mcpResourceType(%q) = %q, want cloudsigma", name, got)
+		}
+	}
+}

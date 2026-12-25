@@ -40,7 +40,7 @@ func TestMCPStatusOverviewIsAnonymousView(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, mem, nil, nil)
+	Register(r, mem, nil, nil, nil)
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
 
