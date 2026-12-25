@@ -229,7 +229,7 @@ func TestMergeClusterUpdateReportsRotation(t *testing.T) {
 		{name: "new token", update: ClusterInput{ID: "air", AuthType: store.KubernetesAuthAPIServerToken, BearerToken: "MARKER-new"}},
 		{name: "same token", update: ClusterInput{ID: "air", AuthType: store.KubernetesAuthAPIServerToken, BearerToken: "MARKER-token"}},
 		{name: "new ca", update: ClusterInput{ID: "air", AuthType: store.KubernetesAuthAPIServerToken, CACert: "MARKER-ca"}},
-		{name: "insecure toggle", update: ClusterInput{ID: "air", AuthType: store.KubernetesAuthAPIServerToken, InsecureSkipTLSVerify: true}},
+		{name: "insecure toggle", update: ClusterInput{ID: "air", AuthType: store.KubernetesAuthAPIServerToken, InsecureSkipTLSVerify: boolPtr(true)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, rotated, err := MergeClusterUpdate(existing, tc.update)
@@ -791,4 +791,284 @@ func adminTestPrincipal() Principal {
 func verifiedLongAgo() *time.Time {
 	at := time.Now().Add(-24 * time.Hour).UTC()
 	return &at
+}
+
+// boolPtr returns a pointer to v, for the presence-carrying TLS flag.
+func boolPtr(v bool) *bool { return &v }
+
+// The cross-layer contract fixes: the presence-carrying TLS flag and a mutable
+// API server endpoint.
+//
+// Both exist because the console's metadata-only edit must stay probe-free. A
+// plain proto3 bool cannot express "leave it alone", and an endpoint the merge
+// ignored could never be corrected after a cluster moved.
+
+// TestMergeClusterUpdateTLSFlagPresence proves an omitted flag keeps the stored
+// setting and is not a rotation, while a stated difference is one.
+func TestMergeClusterUpdateTLSFlagPresence(t *testing.T) {
+	existing := store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		ServerHost: "https://air.example.test:6443", BearerToken: "MARKER-token",
+		InsecureSkipTLSVerify: true,
+	}
+	cases := []struct {
+		name        string
+		flag        *bool
+		wantValue   bool
+		wantRotated bool
+	}{
+		{name: "omitted keeps true", flag: nil, wantValue: true, wantRotated: false},
+		{name: "restated true is not a change", flag: boolPtr(true), wantValue: true, wantRotated: false},
+		{name: "explicit false is a change", flag: boolPtr(false), wantValue: false, wantRotated: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			merged, rotated, err := MergeClusterUpdate(existing, ClusterInput{
+				ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+				InsecureSkipTLSVerify: tc.flag,
+			})
+			if err != nil {
+				t.Fatalf("merge: %v", err)
+			}
+			if merged.InsecureSkipTLSVerify != tc.wantValue {
+				t.Errorf("insecure_skip_tls_verify = %v, want %v", merged.InsecureSkipTLSVerify, tc.wantValue)
+			}
+			if rotated != tc.wantRotated {
+				t.Errorf("rotated = %v, want %v", rotated, tc.wantRotated)
+			}
+		})
+	}
+
+	// The mirror case: a stored false with the flag omitted stays false.
+	storedFalse := existing
+	storedFalse.InsecureSkipTLSVerify = false
+	merged, rotated, err := MergeClusterUpdate(storedFalse, ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	if merged.InsecureSkipTLSVerify {
+		t.Error("an omitted flag must not turn verification off")
+	}
+	if rotated {
+		t.Error("an omitted flag must not be a rotation")
+	}
+}
+
+// TestManagerDisableDarkInsecureClusterSkipsProbe is the regression for the
+// user-confirmed rule: a cluster that skips TLS verification can still be disabled
+// while it is unreachable, and its TLS setting survives.
+func TestManagerDisableDarkInsecureClusterSkipsProbe(t *testing.T) {
+	// The probe fails, so any probe attempt would fail the update.
+	m, st, _ := managerFor(t, ErrClusterAPIUnavailable)
+	st.seed(store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		ServerHost: "https://air.example.test:6443", BearerToken: "MARKER-token",
+		InsecureSkipTLSVerify: true,
+		LastVerifiedAt:        verifiedLongAgo(),
+	})
+	before, _ := st.get("air")
+
+	// A metadata-only update: name and enabled, nothing credential-shaped and no
+	// TLS flag.
+	view, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+		ID: "air", Name: "Air renamed", AuthType: store.KubernetesAuthAPIServerToken, Enabled: false,
+	})
+	if err != nil {
+		t.Fatalf("disable: %v (a metadata-only update must not probe)", err)
+	}
+	if view.Enabled {
+		t.Error("enabled must be false")
+	}
+	if !view.InsecureSkipTLSVerify {
+		t.Error("the stored TLS opt-out must be preserved")
+	}
+	stored, _ := st.get("air")
+	if !stored.InsecureSkipTLSVerify {
+		t.Error("the stored record must keep insecure_skip_tls_verify=true")
+	}
+	if stored.LastVerifiedAt == nil || !stored.LastVerifiedAt.Equal(*before.LastVerifiedAt) {
+		t.Error("a metadata-only update must not refresh the verification stamp")
+	}
+}
+
+// TestManagerFlipInsecureToStrict proves an explicit false on a stored true is a TLS
+// change: it probes, and it only persists when the probe succeeds.
+func TestManagerFlipInsecureToStrict(t *testing.T) {
+	// The cluster trusts a CA bundle, so flipping to strict can succeed against the
+	// same server.
+	server := newFakeAPIServer(t, "air")
+	m, st, _ := managerFor(t, nil)
+	st.seed(store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		ServerHost: server.URL, CACert: server.caPEM(), BearerToken: "MARKER-token",
+		InsecureSkipTLSVerify: true,
+	})
+
+	// A probe failure must abort the flip.
+	m.probe = probeFunc(ErrClusterAPIUnavailable)
+	if _, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		InsecureSkipTLSVerify: boolPtr(false),
+	}); !errors.Is(err, ErrClusterVerificationFailed) {
+		t.Fatalf("flip with failing probe = %v, want ErrClusterVerificationFailed", err)
+	}
+	unchanged, _ := st.get("air")
+	if !unchanged.InsecureSkipTLSVerify {
+		t.Error("a failed flip must leave the stored setting alone")
+	}
+
+	// A successful probe persists the flip.
+	m.probe = probeFunc(nil)
+	view, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		InsecureSkipTLSVerify: boolPtr(false),
+	})
+	if err != nil {
+		t.Fatalf("flip: %v", err)
+	}
+	if view.InsecureSkipTLSVerify {
+		t.Error("the flip must persist")
+	}
+}
+
+// TestManagerUpdateServerHost proves the API server endpoint is editable: a change
+// probes and persists, a failure leaves the old record and the live client alone,
+// and an omitted value keeps the stored endpoint.
+func TestManagerUpdateServerHost(t *testing.T) {
+	oldServer := newFakeAPIServer(t, "air")
+	newServer := newFakeAPIServer(t, "air-moved")
+	m, st, reg := managerFor(t, nil)
+	st.seed(store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		ServerHost: oldServer.URL, CACert: oldServer.caPEM(), BearerToken: "MARKER-token",
+	})
+	if err := reg.Upsert(mustRecord(st, "air")); err != nil {
+		t.Fatalf("seed registry: %v", err)
+	}
+
+	// A failing probe must not move the endpoint.
+	m.probe = probeFunc(ErrClusterAPIUnavailable)
+	if _, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		ServerHost: newServer.URL,
+	}); !errors.Is(err, ErrClusterVerificationFailed) {
+		t.Fatalf("move with failing probe = %v, want ErrClusterVerificationFailed", err)
+	}
+	stale, _ := st.get("air")
+	if stale.ServerHost != oldServer.URL {
+		t.Errorf("a failed move must keep the old endpoint, got %q", stale.ServerHost)
+	}
+	// The live client still reaches the old server.
+	if _, err := reg.Get("air"); err != nil {
+		t.Errorf("the live client must survive a failed move: %v", err)
+	}
+
+	// A successful probe moves it, with the new CA supplied in the same submission.
+	m.probe = probeFunc(nil)
+	view, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		ServerHost: newServer.URL, CACert: newServer.caPEM(),
+	})
+	if err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	if view.ServerHost != newServer.URL {
+		t.Errorf("server_host = %q, want the new endpoint", view.ServerHost)
+	}
+	moved, _ := st.get("air")
+	if moved.ServerHost != newServer.URL {
+		t.Errorf("the stored endpoint = %q, want the new one", moved.ServerHost)
+	}
+
+	// An omitted endpoint keeps the stored one and is not a rotation.
+	m.probe = probeFunc(ErrClusterAPIUnavailable)
+	if _, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+		ID: "air", Name: "Renamed", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+	}); err != nil {
+		t.Fatalf("rename after move = %v (an omitted endpoint must not probe)", err)
+	}
+	kept, _ := st.get("air")
+	if kept.ServerHost != newServer.URL {
+		t.Errorf("an omitted endpoint must keep the stored one, got %q", kept.ServerHost)
+	}
+}
+
+// TestMergeClusterUpdateServerHostValidation proves a submitted endpoint is
+// validated before it can replace a working one.
+func TestMergeClusterUpdateServerHostValidation(t *testing.T) {
+	existing := store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		ServerHost: "https://air.example.test:6443", BearerToken: "MARKER-token",
+	}
+	for _, tc := range []struct {
+		name string
+		host string
+	}{
+		{name: "userinfo", host: "https://user:pass@other.example.test"},
+		{name: "no scheme", host: "other.example.test:6443"},
+		{name: "file scheme", host: "file:///etc/passwd"},
+		{name: "query", host: "https://other.example.test?x=1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := MergeClusterUpdate(existing, ClusterInput{
+				ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken,
+				ServerHost: tc.host,
+			})
+			if !errors.Is(err, ErrAPIServerInvalid) {
+				t.Fatalf("merge(%q) = %v, want ErrAPIServerInvalid", tc.host, err)
+			}
+		})
+	}
+
+	// A kubeconfig cluster takes its endpoint from the document, so a submitted one
+	// is a conflicting second source.
+	kubeconfigExisting := store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		Kubeconfig: kubeconfigDocFor("air", "https://air.example.test", "MARKER-token", "air", ""),
+	}
+	if _, _, err := MergeClusterUpdate(kubeconfigExisting, ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig,
+		ServerHost: "https://other.example.test",
+	}); !errors.Is(err, ErrAuthTypeConflict) {
+		t.Fatalf("kubeconfig with endpoint = %v, want ErrAuthTypeConflict", err)
+	}
+}
+
+// TestManagerTestConnectionEditProbesNewEndpoint proves an edit probe can test a
+// new endpoint before saving it.
+func TestManagerTestConnectionEditProbesNewEndpoint(t *testing.T) {
+	oldServer := newFakeAPIServer(t, "air")
+	newServer := newFakeAPIServer(t, "air-moved")
+	m, st, _ := managerFor(t, nil)
+	st.seed(store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		ServerHost: oldServer.URL, CACert: oldServer.caPEM(), BearerToken: "MARKER-token",
+	})
+
+	var probedSpec ConnectionSpec
+	m.probe = func(_ context.Context, spec ConnectionSpec) (ProbeResult, error) {
+		probedSpec = spec
+		return ProbeResult{Reachable: true, ServerVersion: "v1.31.0", ServerHost: spec.ServerHost}, nil
+	}
+	if _, err := m.TestConnection(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+		AuthType: store.KubernetesAuthAPIServerToken, ServerHost: newServer.URL,
+	}); err != nil {
+		t.Fatalf("test: %v", err)
+	}
+	if probedSpec.ServerHost != newServer.URL {
+		t.Errorf("probed endpoint = %q, want the override", probedSpec.ServerHost)
+	}
+	// The test must not persist the override.
+	stored, _ := st.get("air")
+	if stored.ServerHost != oldServer.URL {
+		t.Errorf("a test must not move the endpoint, got %q", stored.ServerHost)
+	}
+}
+
+// mustRecord reads a seeded record for a fixture that needs it.
+func mustRecord(st *fakeClusterStore, id string) store.KubernetesCluster {
+	record, _ := st.get(id)
+	return record
 }

@@ -1069,7 +1069,7 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 | `internal/k8s/annotations_test.go` | 8 | 注解允许列表与敏感标记二次拦截 |
 | `internal/k8s/events_test.go` | 3 | `Event.Series.Count` 不被覆写为 1（B4） |
 | `internal/k8s/upstream_error_test.go` | 7 | 上游运行期错误分类为受控 sentinel，响应/日志/审计不泄露路径（B3） |
-| `internal/k8s/cluster_manager_test.go` | 24 | 凭据留空保留与轮换原子性（失败不覆写）、auth_type 切换清理、创建/更新/删除/测试连接生命周期、admin 独占、审计脱敏 |
+| `internal/k8s/cluster_manager_test.go` | 30 | 凭据留空保留与轮换原子性（失败不覆写）、auth_type 切换清理、创建/更新/删除/测试连接生命周期、admin 独占、审计脱敏、`insecure_skip_tls_verify` presence 语义与 `api_server` 可更新 |
 | `internal/k8s/connection_test.go` | 25 | 三种认证方式构建、防 LFI/RCE 安全负向矩阵、集群 id slug 校验、`ProbeConnection`、`Registry` 热刷新与并发安全、0 集群空列表语义 |
 | `internal/k8s/manual_recovery_test.go` | 3 | 镜像/副本/Ingress 的手动恢复闭环 |
 | `internal/k8s/leak_test.go` | 3 | 错误/日志/审计/响应的凭据扫描 |
@@ -1080,7 +1080,7 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 | `internal/connectapi/kubernetes_write_service_test.go` | 6 | Connect 写入口：镜像/扩缩容/重启/Ingress、冲突 |
 | `internal/connectapi/kubernetes_write_auth_test.go` | 4 | Connect 写权限与 `resource_version` 要求 |
 | `internal/connectapi/kubernetes_audit_test.go` | 10 | Connect 单次调用恰好一行审计、`CodeAborted→409`、写方法动作映射、越权拒绝仍含目标元数据（B5） |
-| `internal/connectapi/kubernetes_cluster_service_test.go` | 28 | 集群连接管理 Admin RPC：三种认证方式创建、列表/详情脱敏、留空保留、轮换失败不覆写、auth_type 切换、测试连接三态、context 解析、非 admin 全 RPC 拒绝与审计 |
+| `internal/connectapi/kubernetes_cluster_service_test.go` | 35 | 集群连接管理 Admin RPC：三种认证方式创建、列表/详情脱敏、留空保留、轮换失败不覆写、auth_type 切换、测试连接三态、context 解析、非 admin 全 RPC 拒绝与审计、TLS presence 与端点更新 |
 | `internal/connectapi/data_service_kubernetes_isolation_test.go` | 5 | `ExportConfig` 零集群凭据、`ImportConfig` 拒绝 `kubernetes_clusters` 顶层键、导出审计与资源分类隔离 |
 | `internal/connectapi/kubernetes_audit_r1_test.go` | 7 | 拒权审计记录真实操作者与权限、未知/禁用集群恰好 1 行、`UpdateIngress`/`GetPodLogs` 目标字段补齐、handler 标记判定（R1） |
 | `internal/mcpserver/kubernetes_test.go` | 11 | MCP 集群列表、Token 默认 none、0 集群默认挂载与未接线缺失 |
@@ -1090,7 +1090,7 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 | `internal/connectapi/kubernetes_cross_entrypoint_test.go` | 5 | 跨入口安全：MCP Token 不是控制台会话、非 admin 角色无法触达集群管理、非法 kubeconfig 全矩阵拒绝、动态创建后导出零凭据、拒绝审计零凭据 |
 | `internal/k8s/fixture_test.go` 等 | — | 双集群夹具（两个独立 `httptest` TLS Server、同名 namespace 与 10 类同名资源、假 API Server 执行 PUT 并校验 `resourceVersion`） |
 
-以上共 307 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
+以上共 320 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
 
 ## 回滚
 

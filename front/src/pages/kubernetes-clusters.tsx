@@ -2,7 +2,6 @@ import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
-  AlertTriangle,
   ArrowLeft,
   CircleSlash,
   LoaderCircle,
@@ -91,16 +90,15 @@ export function KubernetesClustersPage() {
         name: input.cluster.name,
         enabled: input.enabled,
         auth_type: input.cluster.auth_type,
-        // A metadata-only change sends no credential, which the server reads as
-        // "keep the stored one". That is what makes disabling an unreachable
-        // cluster possible: no probe is attempted.
+        // A metadata-only change sends no credential and no TLS flag, which the
+        // server reads as "keep the stored values". That is what makes disabling an
+        // unreachable cluster possible: no probe is attempted.
+        //
+        // insecure_skip_tls_verify is deliberately omitted rather than echoed. The
+        // proto field is `optional`, so omitting it preserves the stored setting;
+        // echoing the stored value would count as a TLS change and force a probe,
+        // and sending false would silently re-enable verification.
         kubeconfig_context: input.cluster.kubeconfig_context,
-        // insecure_skip_tls_verify is a plain proto3 bool with no presence, so it
-        // cannot express "leave alone". It is therefore echoed from the stored
-        // record: sending false would silently re-enable verification on a cluster
-        // that was configured to skip it, which is a security change nobody asked
-        // for. The trade-off is documented in the page footer — see the note below.
-        insecure_skip_tls_verify: input.cluster.insecure_skip_tls_verify,
       }),
     onSuccess: (_result, input) => {
       invalidate()
@@ -157,22 +155,6 @@ export function KubernetesClustersPage() {
           : left.name.localeCompare(right.name)
       ),
     [clusters]
-  )
-
-  // Clusters whose TLS verification is switched off. For these, a metadata-only
-  // update is not free: the update RPC's insecure_skip_tls_verify is a plain
-  // proto3 bool with no presence, so the server cannot distinguish "unchanged"
-  // from "false". Echoing the stored true is the only way to avoid silently
-  // re-enabling verification, and that echo also counts as a credential rotation,
-  // which makes the server probe the cluster first. The note below states this so
-  // an operator whose disable fails on a dark cluster knows why.
-  const insecureClusters = useMemo(
-    () =>
-      sorted.filter(
-        (cluster) =>
-          cluster.auth_type !== "kubeconfig" && cluster.insecure_skip_tls_verify
-      ),
-    [sorted]
   )
 
   if (!isAdmin) {
@@ -396,17 +378,6 @@ export function KubernetesClustersPage() {
             <CircleSlash className="size-3.5" />
             停用集群只影响 NeoLine 的连接，不会修改远端集群；删除同理。
           </p>
-          {insecureClusters.length > 0 ? (
-            <p className="flex items-start gap-1.5">
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-              <span>
-                已关闭 TLS 校验的集群（{insecureClusters.map((c) => c.id).join("、")}）在仅修改名称或启停时，
-                服务端仍需重新探测连接才能完成保存：更新接口的 insecure_skip_tls_verify 是无存在性标记的
-                bool，无法表达「保持不变」。因此若该集群当前失联，启停操作会返回探测失败；此时请先用「编辑」
-                确认连通性或补齐凭据。
-              </span>
-            </p>
-          ) : null}
         </div>
       ) : null}
 

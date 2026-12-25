@@ -260,13 +260,18 @@ func clusterInputFromTest(msg *pb.TestKubernetesClusterConnectionRequest) k8s.Cl
 // The api_server value becomes ServerHost, the spec's redacted endpoint field: it
 // is validated and reduced to scheme://host by the connection builder, so an
 // operator-supplied path or query never reaches a stored record.
+//
+// insecure_skip_tls_verify is copied as a pointer so its presence survives: nil
+// means the caller did not mention it, which on an update keeps the stored
+// setting. Coercing it to a bool here would lose exactly the distinction the
+// proto's optional keyword exists to carry.
 func clusterInputFromConnection(conn *pb.KubernetesClusterConnection) k8s.ClusterInput {
 	if conn == nil {
 		return k8s.ClusterInput{}
 	}
 	return k8s.ClusterInput{
 		ServerHost:            strings.TrimSpace(conn.GetApiServer()),
-		InsecureSkipTLSVerify: conn.GetInsecureSkipTlsVerify(),
+		InsecureSkipTLSVerify: conn.InsecureSkipTlsVerify,
 		Kubeconfig:            conn.GetKubeconfig(),
 		CACert:                conn.GetCaCert(),
 		BearerToken:           conn.GetBearerToken(),

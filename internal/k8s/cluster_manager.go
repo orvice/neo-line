@@ -440,12 +440,16 @@ func (m *ClusterManager) testSpec(ctx context.Context, id string, in ClusterInpu
 		return ConnectionSpec{}, false, err
 	}
 	merged, _, err := MergeClusterUpdate(existing, ClusterInput{
-		ID:                    id,
-		Name:                  existing.Name,
-		AuthType:              firstNonEmpty(in.AuthType, existing.AuthType),
-		Enabled:               existing.Enabled,
+		ID:       id,
+		Name:     existing.Name,
+		AuthType: firstNonEmpty(in.AuthType, existing.AuthType),
+		Enabled:  existing.Enabled,
+		// ServerHost is carried through so an edit probe can test a new endpoint
+		// before saving it. MergeClusterUpdate treats it like any other field: empty
+		// keeps the stored one.
+		ServerHost:            in.ServerHost,
 		KubeconfigContext:     in.KubeconfigContext,
-		InsecureSkipTLSVerify: tlsOverride(in, existing),
+		InsecureSkipTLSVerify: in.InsecureSkipTLSVerify,
 		Kubeconfig:            in.Kubeconfig,
 		CACert:                in.CACert,
 		BearerToken:           in.BearerToken,
@@ -565,16 +569,6 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-// tlsOverride decides the verification opt-out for a test probe.
-//
-// A stored cluster's setting is kept unless the submission explicitly asks to skip
-// verification, because the request cannot express "leave it alone" for a bool
-// field: false is the zero value, and treating it as an explicit "verify" would
-// silently re-enable verification on a cluster that was configured to skip it.
-func tlsOverride(in ClusterInput, existing store.KubernetesCluster) bool {
-	return in.InsecureSkipTLSVerify || existing.InsecureSkipTLSVerify
 }
 
 // clusterStoreError maps a store miss onto the management sentinel.

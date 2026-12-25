@@ -225,7 +225,14 @@ type KubernetesClusterConnection struct {
 	ClientKey  string `protobuf:"bytes,6,opt,name=client_key,json=clientKey,proto3" json:"client_key,omitempty"`
 	// insecure_skip_tls_verify disables certificate verification. It is mutually
 	// exclusive with ca_cert.
-	InsecureSkipTlsVerify bool `protobuf:"varint,7,opt,name=insecure_skip_tls_verify,json=insecureSkipTlsVerify,proto3" json:"insecure_skip_tls_verify,omitempty"`
+	//
+	// It is `optional` so the field has presence: an update that omits it means
+	// "keep the stored setting", while an explicit false means "verify again". A
+	// plain proto3 bool cannot express that difference, so a metadata-only update
+	// would either have to echo the stored value (turning a rename into a TLS
+	// rotation that probes the cluster) or send false (silently re-enabling
+	// verification on a cluster configured to skip it).
+	InsecureSkipTlsVerify *bool `protobuf:"varint,7,opt,name=insecure_skip_tls_verify,json=insecureSkipTlsVerify,proto3,oneof" json:"insecure_skip_tls_verify,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -303,8 +310,8 @@ func (x *KubernetesClusterConnection) GetClientKey() string {
 }
 
 func (x *KubernetesClusterConnection) GetInsecureSkipTlsVerify() bool {
-	if x != nil {
-		return x.InsecureSkipTlsVerify
+	if x != nil && x.InsecureSkipTlsVerify != nil {
+		return *x.InsecureSkipTlsVerify
 	}
 	return false
 }
@@ -626,6 +633,10 @@ type UpdateKubernetesClusterRequest struct {
 	// connection carries the credentials to rotate. Every credential field left
 	// empty means "keep what is stored", so an operator can rename or disable a
 	// cluster whose endpoint is unreachable without re-supplying a credential.
+	//
+	// api_server is the same: an empty value keeps the stored endpoint, a changed
+	// value is an endpoint change that is validated and probed before it replaces a
+	// working connection.
 	Connection *KubernetesClusterConnection `protobuf:"bytes,5,opt,name=connection,proto3" json:"connection,omitempty"`
 	// kubeconfig_context selects a context inside the stored or supplied
 	// kubeconfig. Empty keeps the stored selection.
@@ -1168,7 +1179,7 @@ const file_neoline_v1_kubernetes_cluster_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\x91\x02\n" +
+	"updated_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xb3\x02\n" +
 	"\x1bKubernetesClusterConnection\x12\x1e\n" +
 	"\n" +
 	"kubeconfig\x18\x01 \x01(\tR\n" +
@@ -1180,8 +1191,9 @@ const file_neoline_v1_kubernetes_cluster_proto_rawDesc = "" +
 	"\vclient_cert\x18\x05 \x01(\tR\n" +
 	"clientCert\x12\x1d\n" +
 	"\n" +
-	"client_key\x18\x06 \x01(\tR\tclientKey\x127\n" +
-	"\x18insecure_skip_tls_verify\x18\a \x01(\bR\x15insecureSkipTlsVerify\"\x1f\n" +
+	"client_key\x18\x06 \x01(\tR\tclientKey\x12<\n" +
+	"\x18insecure_skip_tls_verify\x18\a \x01(\bH\x00R\x15insecureSkipTlsVerify\x88\x01\x01B\x1b\n" +
+	"\x19_insecure_skip_tls_verify\"\x1f\n" +
 	"\x1dListKubernetesClustersRequest\"a\n" +
 	"\x1eListKubernetesClustersResponse\x12?\n" +
 	"\bclusters\x18\x01 \x03(\v2#.neoline.v1.KubernetesClusterConfigR\bclusters\"<\n" +
@@ -1325,6 +1337,7 @@ func file_neoline_v1_kubernetes_cluster_proto_init() {
 	if File_neoline_v1_kubernetes_cluster_proto != nil {
 		return
 	}
+	file_neoline_v1_kubernetes_cluster_proto_msgTypes[1].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

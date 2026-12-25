@@ -590,6 +590,11 @@ function clusterConfigFromProto(
 // Only the fields belonging to auth_type are sent. The server refuses a
 // submission that carries two identities, so sending every field "just in case"
 // would turn a valid save into an InvalidArgument.
+//
+// insecureSkipTlsVerify is left `undefined` when the caller did not state it. The
+// proto field is `optional`, so an omitted value means "keep the stored setting",
+// which is what makes a metadata-only edit probe-free. Coercing it to false here
+// would silently re-enable verification on a cluster configured to skip it.
 function clusterConnectionInit(input: KubernetesClusterInput) {
   switch (input.auth_type) {
     case "kubeconfig":
@@ -600,7 +605,7 @@ function clusterConnectionInit(input: KubernetesClusterInput) {
         bearerToken: "",
         clientCert: "",
         clientKey: "",
-        insecureSkipTlsVerify: false,
+        insecureSkipTlsVerify: undefined,
       }
     case "api_server_token":
       return {
@@ -610,7 +615,7 @@ function clusterConnectionInit(input: KubernetesClusterInput) {
         bearerToken: input.bearer_token ?? "",
         clientCert: "",
         clientKey: "",
-        insecureSkipTlsVerify: input.insecure_skip_tls_verify ?? false,
+        insecureSkipTlsVerify: input.insecure_skip_tls_verify,
       }
     case "api_server_client_cert":
       return {
@@ -620,7 +625,7 @@ function clusterConnectionInit(input: KubernetesClusterInput) {
         bearerToken: "",
         clientCert: input.client_cert ?? "",
         clientKey: input.client_key ?? "",
-        insecureSkipTlsVerify: input.insecure_skip_tls_verify ?? false,
+        insecureSkipTlsVerify: input.insecure_skip_tls_verify,
       }
   }
 }

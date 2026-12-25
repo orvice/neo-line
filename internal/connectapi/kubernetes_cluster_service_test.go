@@ -1213,3 +1213,325 @@ func clusterClientPair(t *testing.T) (certPEM, keyPEM string) {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
 		string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
 }
+
+// The cross-layer contract fixes at the Connect surface: the presence-carrying TLS
+// flag and a mutable API server endpoint.
+//
+// These are the regressions the console integration exposed. Both defects shared a
+// symptom — a metadata-only edit could not be probe-free — so both are asserted
+// through the same lens: a pure rename or disable must never contact the cluster.
+
+// TestClusterAdminDisableDarkInsecureClusterSkipsProbe is the user-confirmed rule:
+// a cluster that skips TLS verification can be disabled while it is unreachable,
+// with no probe and with its TLS setting intact.
+func TestClusterAdminDisableDarkInsecureClusterSkipsProbe(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	server := newClusterTokenServer(t)
+	// Create with the opt-out so the record starts at true.
+	if _, err := env.client().CreateKubernetesCluster(context.Background(), withAuth(&pb.CreateKubernetesClusterRequest{
+		Id: "air", Name: "Air", Enabled: true,
+		AuthType: store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{
+			ApiServer:             server.URL,
+			InsecureSkipTlsVerify: boolPtr(true),
+			BearerToken:           "MARKER-token",
+		},
+	}, "admin")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	// The cluster goes dark. Any probe would now fail.
+	server.setStatus(http.StatusUnauthorized)
+	server.mu.Lock()
+	before := len(server.tokens)
+	server.mu.Unlock()
+
+	// A metadata-only update: the TLS field is omitted entirely, which is exactly
+	// what the console's enable switch sends.
+	res, err := env.client().UpdateKubernetesCluster(context.Background(), withAuth(&pb.UpdateKubernetesClusterRequest{
+		ClusterId:  "air",
+		Name:       "Air",
+		Enabled:    false,
+		AuthType:   store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{},
+	}, "admin"))
+	if err != nil {
+		t.Fatalf("disable = %v (omitting insecure_skip_tls_verify must skip the probe)", err)
+	}
+	if res.Msg.GetCluster().GetEnabled() {
+		t.Error("enabled must be false")
+	}
+	if !res.Msg.GetCluster().GetInsecureSkipTlsVerify() {
+		t.Error("the stored TLS opt-out must be preserved when the field is omitted")
+	}
+	server.mu.Lock()
+	after := len(server.tokens)
+	server.mu.Unlock()
+	if after != before {
+		t.Errorf("a metadata-only update must not probe, saw %d new request(s)", after-before)
+	}
+}
+
+// TestClusterAdminFlipInsecureToStrict proves an explicit false is a TLS change: it
+// probes, persists on success, and is refused on failure.
+func TestClusterAdminFlipInsecureToStrict(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	server := newClusterTokenServer(t)
+	// The cluster trusts a CA bundle, so strict verification can succeed.
+	if _, err := env.client().CreateKubernetesCluster(context.Background(), withAuth(&pb.CreateKubernetesClusterRequest{
+		Id: "air", Name: "Air", Enabled: true,
+		AuthType: store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{
+			ApiServer:             server.URL,
+			InsecureSkipTlsVerify: boolPtr(true),
+			BearerToken:           "MARKER-token",
+		},
+	}, "admin")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	// A failing probe must abort the flip.
+	server.setStatus(http.StatusUnauthorized)
+	_, err := env.client().UpdateKubernetesCluster(context.Background(), withAuth(&pb.UpdateKubernetesClusterRequest{
+		ClusterId: "air", Name: "Air", Enabled: true,
+		AuthType: store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{
+			CaCert:                server.caPEM(),
+			InsecureSkipTlsVerify: boolPtr(false),
+		},
+	}, "admin"))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("flip with failing probe = %v, want failed_precondition", err)
+	}
+	stored, getErr := env.store.clusters.GetKubernetesCluster(context.Background(), "air")
+	if getErr != nil {
+		t.Fatalf("get stored: %v", getErr)
+	}
+	if !stored.InsecureSkipTLSVerify {
+		t.Error("a failed flip must leave the stored setting alone")
+	}
+
+	// A successful probe persists it.
+	server.setStatus(0)
+	res, err := env.client().UpdateKubernetesCluster(context.Background(), withAuth(&pb.UpdateKubernetesClusterRequest{
+		ClusterId: "air", Name: "Air", Enabled: true,
+		AuthType: store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{
+			CaCert:                server.caPEM(),
+			InsecureSkipTlsVerify: boolPtr(false),
+		},
+	}, "admin"))
+	if err != nil {
+		t.Fatalf("flip: %v", err)
+	}
+	if res.Msg.GetCluster().GetInsecureSkipTlsVerify() {
+		t.Error("the flip must persist")
+	}
+}
+
+// TestClusterAdminTestConnectionFlipInsecureToStrict proves the edit-mode probe can
+// test a flip back to strict verification without saving it.
+func TestClusterAdminTestConnectionFlipInsecureToStrict(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	server := newClusterTokenServer(t)
+	if _, err := env.client().CreateKubernetesCluster(context.Background(), withAuth(&pb.CreateKubernetesClusterRequest{
+		Id: "air", Name: "Air", Enabled: true,
+		AuthType: store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{
+			ApiServer:             server.URL,
+			InsecureSkipTlsVerify: boolPtr(true),
+			BearerToken:           "MARKER-token",
+		},
+	}, "admin")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	// An explicit false on the probe reaches the transport as strict verification.
+	res, err := env.client().TestKubernetesClusterConnection(context.Background(), withAuth(&pb.TestKubernetesClusterConnectionRequest{
+		ClusterId: "air",
+		AuthType:  store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{
+			CaCert:                server.caPEM(),
+			InsecureSkipTlsVerify: boolPtr(false),
+		},
+	}, "admin"))
+	if err != nil {
+		t.Fatalf("test: %v", err)
+	}
+	if !res.Msg.GetReachable() {
+		t.Fatalf("reachable = false, summary = %q", res.Msg.GetErrorSummary())
+	}
+	// A probe must not persist the override.
+	stored, getErr := env.store.clusters.GetKubernetesCluster(context.Background(), "air")
+	if getErr != nil {
+		t.Fatalf("get stored: %v", getErr)
+	}
+	if !stored.InsecureSkipTLSVerify {
+		t.Error("a test must not persist the TLS override")
+	}
+}
+
+// TestClusterAdminTestConnectionOmitsTLSFlagUsesStored proves an omitted flag falls
+// back to the stored setting on an edit probe.
+func TestClusterAdminTestConnectionOmitsTLSFlagUsesStored(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	server := newClusterTokenServer(t)
+	if _, err := env.client().CreateKubernetesCluster(context.Background(), withAuth(&pb.CreateKubernetesClusterRequest{
+		Id: "air", Name: "Air", Enabled: true,
+		AuthType: store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{
+			ApiServer:             server.URL,
+			InsecureSkipTlsVerify: boolPtr(true),
+			BearerToken:           "MARKER-token",
+		},
+	}, "admin")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	// No CA and no flag: the stored opt-out must apply, or verification against the
+	// self-signed server would fail.
+	res, err := env.client().TestKubernetesClusterConnection(context.Background(), withAuth(&pb.TestKubernetesClusterConnectionRequest{
+		ClusterId:  "air",
+		AuthType:   store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{},
+	}, "admin"))
+	if err != nil {
+		t.Fatalf("test: %v", err)
+	}
+	if !res.Msg.GetReachable() {
+		t.Errorf("reachable = false, summary = %q (an omitted flag must fall back to the stored true)", res.Msg.GetErrorSummary())
+	}
+}
+
+// TestClusterAdminUpdateServerHost proves the endpoint is editable end to end.
+func TestClusterAdminUpdateServerHost(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	oldServer := newClusterTokenServer(t)
+	newServer := newClusterTokenServer(t)
+	createTokenCluster(t, env, "air", "Air", oldServer, "MARKER-token")
+
+	// A failing probe must not move the endpoint.
+	newServer.setStatus(http.StatusUnauthorized)
+	_, err := env.client().UpdateKubernetesCluster(context.Background(), withAuth(&pb.UpdateKubernetesClusterRequest{
+		ClusterId: "air", Name: "Air", Enabled: true,
+		AuthType: store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{
+			ApiServer: newServer.URL,
+			CaCert:    newServer.caPEM(),
+		},
+	}, "admin"))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("move with failing probe = %v, want failed_precondition", err)
+	}
+	stale, getErr := env.store.clusters.GetKubernetesCluster(context.Background(), "air")
+	if getErr != nil {
+		t.Fatalf("get stored: %v", getErr)
+	}
+	if stale.ServerHost != oldServer.URL {
+		t.Errorf("a failed move must keep the old endpoint, got %q", stale.ServerHost)
+	}
+
+	// A successful probe moves it.
+	newServer.setStatus(0)
+	res, err := env.client().UpdateKubernetesCluster(context.Background(), withAuth(&pb.UpdateKubernetesClusterRequest{
+		ClusterId: "air", Name: "Air", Enabled: true,
+		AuthType: store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{
+			ApiServer: newServer.URL,
+			CaCert:    newServer.caPEM(),
+		},
+	}, "admin"))
+	if err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	if got := res.Msg.GetCluster().GetServerHost(); got != newServer.URL {
+		t.Errorf("server_host = %q, want the new endpoint", got)
+	}
+
+	// The live client now reaches the new server with the same credential.
+	newServer.mu.Lock()
+	newServer.tokens = nil
+	newServer.mu.Unlock()
+	if _, err := env.manager.TestConnection(context.Background(), adminPrincipal(), "air", k8s.ClusterInput{}); err != nil {
+		t.Fatalf("test after move: %v", err)
+	}
+	seen := newServer.seenTokens()
+	if len(seen) == 0 || seen[len(seen)-1] != "Bearer MARKER-token" {
+		t.Errorf("the moved cluster presented %v on the new server", seen)
+	}
+}
+
+// TestClusterAdminUpdateOmitsServerHostKeepsEndpoint proves an omitted endpoint is
+// not a change and does not probe.
+func TestClusterAdminUpdateOmitsServerHostKeepsEndpoint(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	server := newClusterTokenServer(t)
+	createTokenCluster(t, env, "air", "Air", server, "MARKER-token")
+
+	// The cluster goes dark; a rename with no endpoint must still succeed.
+	server.setStatus(http.StatusUnauthorized)
+	server.mu.Lock()
+	before := len(server.tokens)
+	server.mu.Unlock()
+
+	res, err := env.client().UpdateKubernetesCluster(context.Background(), withAuth(&pb.UpdateKubernetesClusterRequest{
+		ClusterId:  "air",
+		Name:       "Air renamed",
+		Enabled:    true,
+		AuthType:   store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{},
+	}, "admin"))
+	if err != nil {
+		t.Fatalf("rename = %v (an omitted endpoint must not probe)", err)
+	}
+	if got := res.Msg.GetCluster().GetServerHost(); got != server.URL {
+		t.Errorf("server_host = %q, want the stored endpoint", got)
+	}
+	server.mu.Lock()
+	after := len(server.tokens)
+	server.mu.Unlock()
+	if after != before {
+		t.Errorf("a rename must not probe, saw %d new request(s)", after-before)
+	}
+}
+
+// TestClusterAdminUpdateRejectsInvalidServerHost proves a submitted endpoint is
+// validated before it can replace a working one.
+func TestClusterAdminUpdateRejectsInvalidServerHost(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	server := newClusterTokenServer(t)
+	createTokenCluster(t, env, "air", "Air", server, "MARKER-token")
+
+	for _, host := range []string{
+		"https://user:pass@other.example.test",
+		"other.example.test:6443",
+		"file:///etc/passwd",
+		"https://other.example.test?x=1",
+	} {
+		t.Run(host, func(t *testing.T) {
+			_, err := env.client().UpdateKubernetesCluster(context.Background(), withAuth(&pb.UpdateKubernetesClusterRequest{
+				ClusterId: "air", Name: "Air", Enabled: true,
+				AuthType: store.KubernetesAuthAPIServerToken,
+				Connection: &pb.KubernetesClusterConnection{
+					ApiServer:   host,
+					BearerToken: "MARKER-token",
+				},
+			}, "admin"))
+			if connect.CodeOf(err) != connect.CodeInvalidArgument {
+				t.Fatalf("update(%q) = %v, want invalid_argument", host, err)
+			}
+		})
+	}
+	// The stored endpoint is untouched.
+	stored, err := env.store.clusters.GetKubernetesCluster(context.Background(), "air")
+	if err != nil {
+		t.Fatalf("get stored: %v", err)
+	}
+	if stored.ServerHost != server.URL {
+		t.Errorf("server_host = %q, want the original", stored.ServerHost)
+	}
+}
+
+// boolPtr returns a pointer to v, for the presence-carrying TLS flag the proto now
+// declares as optional.
+func boolPtr(v bool) *bool { return &v }

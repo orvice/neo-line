@@ -301,6 +301,12 @@ export function KubernetesClusterForm({
   // The submission. Empty credential fields are omitted rather than sent as "",
   // so the server's "empty means keep the stored value" rule is what an untouched
   // edit field actually means.
+  //
+  // The endpoint and the TLS opt-out follow the same rule, but they need an extra
+  // step because they are seeded from the stored record rather than left blank:
+  // sending the seeded value would look like a change. They are therefore compared
+  // against the stored cluster and included only when the operator actually altered
+  // them, which is what keeps a pure rename or enable-toggle probe-free.
   const input = useMemo<KubernetesClusterInput>(() => {
     const base: KubernetesClusterInput = {
       id: form.id.trim(),
@@ -313,17 +319,34 @@ export function KubernetesClusterForm({
       if (form.kubeconfig.trim()) base.kubeconfig = form.kubeconfig
       return base
     }
-    if (form.apiServer.trim()) base.api_server = form.apiServer.trim()
-    if (form.caCert.trim()) base.ca_cert = form.caCert
-    base.insecure_skip_tls_verify = form.insecureSkipTlsVerify
+
+    // The endpoint is only sent when it differs from the stored one. On a create
+    // there is nothing stored, so any non-empty value is sent.
+    const trimmedServer = form.apiServer.trim()
+    const storedServer = cluster?.server_host?.trim() ?? ""
+    if (trimmedServer && trimmedServer !== storedServer) base.api_server = trimmedServer
+
+    // The TLS opt-out is only sent when it differs from the stored value. On a
+    // create, sending false is harmless (verification is the default), but sending
+    // nothing is cleaner: the server then resolves it to false.
+    if (cluster) {
+      if (form.insecureSkipTlsVerify !== cluster.insecure_skip_tls_verify) {
+        base.insecure_skip_tls_verify = form.insecureSkipTlsVerify
+      }
+    } else if (form.insecureSkipTlsVerify) {
+      base.insecure_skip_tls_verify = true
+    }
+
     if (form.authType === "api_server_token") {
       if (form.bearerToken.trim()) base.bearer_token = form.bearerToken
+      if (form.caCert.trim()) base.ca_cert = form.caCert
       return base
     }
     if (form.clientCert.trim()) base.client_cert = form.clientCert
     if (form.clientKey.trim()) base.client_key = form.clientKey
+    if (form.caCert.trim()) base.ca_cert = form.caCert
     return base
-  }, [form])
+  }, [form, cluster])
 
   // A draft test needs a complete connection; an edit test may send only the
   // fields being rotated, with the rest falling back to the stored record.
@@ -592,18 +615,12 @@ export function KubernetesClusterForm({
                     }
                     placeholder="https://10.0.0.1:6443"
                     className="font-mono"
-                    // The update path merges credential material only: the stored
-                    // api_server is never replaced, so an editable field here would
-                    // accept a change and silently ignore it. Editing the endpoint
-                    // therefore requires deleting and re-adding the cluster, which
-                    // is stated below rather than discovered after a save.
-                    readOnly={isEdit}
-                    disabled={isEdit}
                   />
                   <p className="text-muted-foreground text-xs">
+                    仅 http/https，禁止含用户名密码（userinfo）、查询参数或片段。
                     {isEdit
-                      ? "API Server 地址创建后不可修改（更新接口只接受凭据轮换）。即使切换连接方式，端点也沿用已存值；如需更换地址，请删除后重新添加。"
-                      : "仅 http/https，禁止含用户名密码（userinfo）、查询参数或片段。"}
+                      ? " 修改地址会触发一次在线探测，探测失败不会覆盖当前连接。"
+                      : ""}
                   </p>
                 </div>
                 <div className="flex flex-col gap-2">
@@ -634,16 +651,12 @@ export function KubernetesClusterForm({
                     }
                     placeholder="https://10.0.0.1:6443"
                     className="font-mono"
-                    // Same reason as the bearer-token tab: the update path does not
-                    // replace the stored endpoint, so an editable field would take
-                    // a change it cannot apply.
-                    readOnly={isEdit}
-                    disabled={isEdit}
                   />
                   <p className="text-muted-foreground text-xs">
+                    仅 http/https，禁止含用户名密码（userinfo）、查询参数或片段。
                     {isEdit
-                      ? "API Server 地址创建后不可修改（更新接口只接受凭据轮换）。即使切换连接方式，端点也沿用已存值；如需更换地址，请删除后重新添加。"
-                      : "仅 http/https，禁止含用户名密码（userinfo）、查询参数或片段。"}
+                      ? " 修改地址会触发一次在线探测，探测失败不会覆盖当前连接。"
+                      : ""}
                   </p>
                 </div>
                 <div className="flex flex-col gap-2">
@@ -723,8 +736,8 @@ export function KubernetesClusterForm({
                     </p>
                     {isEdit ? (
                       <p className="text-muted-foreground text-xs">
-                        编辑态无法表达「保持不变」：保存时总会按本开关的值写入。
-                        若该集群原本已关闭校验，请保持开关开启再保存，否则等于重新开启校验。
+                        不修改此开关即保持已存设置（不会触发重新探测）；改动它等同于一次
+                        TLS 变更，保存前会执行在线探测。
                       </p>
                     ) : null}
                     {form.insecureSkipTlsVerify ? (

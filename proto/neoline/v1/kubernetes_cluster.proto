@@ -77,7 +77,14 @@ message KubernetesClusterConnection {
   string client_key = 6;
   // insecure_skip_tls_verify disables certificate verification. It is mutually
   // exclusive with ca_cert.
-  bool insecure_skip_tls_verify = 7;
+  //
+  // It is `optional` so the field has presence: an update that omits it means
+  // "keep the stored setting", while an explicit false means "verify again". A
+  // plain proto3 bool cannot express that difference, so a metadata-only update
+  // would either have to echo the stored value (turning a rename into a TLS
+  // rotation that probes the cluster) or send false (silently re-enabling
+  // verification on a cluster configured to skip it).
+  optional bool insecure_skip_tls_verify = 7;
 }
 
 message ListKubernetesClustersRequest {}
@@ -127,6 +134,10 @@ message UpdateKubernetesClusterRequest {
   // connection carries the credentials to rotate. Every credential field left
   // empty means "keep what is stored", so an operator can rename or disable a
   // cluster whose endpoint is unreachable without re-supplying a credential.
+  //
+  // api_server is the same: an empty value keeps the stored endpoint, a changed
+  // value is an endpoint change that is validated and probed before it replaces a
+  // working connection.
   KubernetesClusterConnection connection = 5;
   // kubeconfig_context selects a context inside the stored or supplied
   // kubeconfig. Empty keeps the stored selection.
