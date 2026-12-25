@@ -691,6 +691,10 @@ export interface KubernetesWorkloadDetail {
   strategy: string
   selector: string
   rollout_status: string
+  // restarted_at is the pod template's kubectl.kubernetes.io/restartedAt value.
+  // The server reports it here because it lives on the pod template, not on the
+  // object's own annotations.
+  restarted_at?: string
 }
 
 export interface KubernetesPodDetail {

@@ -99,6 +99,22 @@ func toK8sConnectError(err error) error {
 		errors.Is(err, k8s.ErrClusterUnknown),
 		errors.Is(err, k8s.ErrClusterDisabled):
 		return connect.NewError(connect.CodePermissionDenied, errors.New("kubernetes cluster access denied"))
+	case errors.Is(err, k8s.ErrClusterAPIUnauthorized):
+		// The cluster refused the deployment's credential. Unauthenticated is the
+		// honest code: the caller's own session is fine, but the operation cannot
+		// proceed until an operator fixes the kubeconfig. The message is a constant,
+		// so nothing from the upstream error reaches the client.
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("kubernetes cluster rejected the configured credential"))
+	case errors.Is(err, k8s.ErrClusterAPIForbidden):
+		// The credential is valid but the cluster's RBAC forbids the operation.
+		// This is a deployment-permission problem, not the caller's, so it is a
+		// precondition failure rather than PermissionDenied — which would wrongly
+		// suggest the caller could be granted access.
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("kubernetes cluster denied this operation for the configured credential"))
+	case errors.Is(err, k8s.ErrClusterAPIUnavailable):
+		return connect.NewError(connect.CodeUnavailable, errors.New("kubernetes cluster is unavailable"))
+	case errors.Is(err, k8s.ErrClusterAPIRejected):
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("kubernetes cluster rejected the request"))
 	case errors.Is(err, k8s.ErrRegistryNotConfigured):
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("kubernetes is not configured"))
 	case errors.Is(err, k8s.ErrKubeconfigUnavailable),

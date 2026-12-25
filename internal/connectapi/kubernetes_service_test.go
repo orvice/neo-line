@@ -119,6 +119,14 @@ func (s *consoleK8sStore) auditEntries() []store.AuditLog {
 	return append([]store.AuditLog(nil), s.audits...)
 }
 
+// clearAudits drops the captured rows, so a test can count only the call it makes
+// after setting up state.
+func (s *consoleK8sStore) clearAudits() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.audits = nil
+}
+
 func (s *consoleK8sStore) tokenByID(id string) (store.McpToken, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -139,10 +139,13 @@ func eventView(event *corev1.Event) Event {
 		utc := event.FirstTimestamp.UTC()
 		out.FirstTimestamp = &utc
 	}
-	if event.Count == 0 && event.Series != nil {
+	if out.Count == 0 && event.Series != nil {
 		out.Count = event.Series.Count
 	}
-	if event.Count == 0 {
+	// The check reads out.Count, not event.Count: the Series fallback above may
+	// already have supplied a value, and re-testing event.Count would overwrite a
+	// real Series.Count with 1. Only a genuinely absent count is normalised.
+	if out.Count == 0 {
 		// A single occurrence reports count 0 in some API server versions.
 		out.Count = 1
 	}

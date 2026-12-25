@@ -544,3 +544,52 @@ func TestWriteAuditNeverCarriesCredential(t *testing.T) {
 		}
 	}
 }
+
+// TestWorkloadDetailReportsRestartedAt is the N3 backend half.
+//
+// The restartedAt annotation lives on the pod template, not the object's own
+// metadata, so it never appears in Resource.Annotations. The detail view must report
+// it explicitly, otherwise a client cannot show the previous value in a restart
+// confirmation and renders "—" even for a workload that was restarted.
+func TestWorkloadDetailReportsRestartedAt(t *testing.T) {
+	f := newDualClusterFixture(t)
+	svc := NewService(f.reg)
+	ctx := context.Background()
+
+	// Before any restart the value is empty.
+	before, err := svc.GetResource(ctx, readerPrincipal(), GetResourceInput{
+		ClusterID: "air", Kind: string(KindDeployment), Namespace: fixtureNamespace, Name: fixtureApp,
+	})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if before.Workload.RestartedAt != "" {
+		t.Errorf("restarted_at = %q, want empty before any restart", before.Workload.RestartedAt)
+	}
+
+	// Restart, then read the value back through the detail view.
+	version := currentVersion(t, f, "air", KindDeployment, fixtureNamespace, fixtureApp)
+	outcome, err := svc.RestartWorkload(ctx, writerPrincipal(), RestartWorkloadInput{
+		ClusterID: "air", Namespace: fixtureNamespace, Name: fixtureApp, Kind: string(KindDeployment),
+		ResourceVersion: version,
+	})
+	if err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	wrote := outcome.Changes[0].After
+
+	after, err := svc.GetResource(ctx, readerPrincipal(), GetResourceInput{
+		ClusterID: "air", Kind: string(KindDeployment), Namespace: fixtureNamespace, Name: fixtureApp,
+	})
+	if err != nil {
+		t.Fatalf("re-read: %v", err)
+	}
+	if after.Workload.RestartedAt != wrote {
+		t.Errorf("restarted_at = %q, want the value the restart wrote %q", after.Workload.RestartedAt, wrote)
+	}
+	// And it must NOT be in the top-level annotations, which is what the client
+	// previously (and wrongly) read.
+	if _, present := after.Annotations[restartedAtAnnotation]; present {
+		t.Error("the restart annotation must not appear in the object's own annotations")
+	}
+}

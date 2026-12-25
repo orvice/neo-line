@@ -350,9 +350,11 @@ Workload 详情额外返回 `related_pods`，用于从失败的 Workload 直接�
    - 扩缩容：`replicas`，旧值 → 新值（缩到 0 也会显示为 `0`，不会被当成空值）；
    - 滚动重启：`template.annotations[kubectl.kubernetes.io/restartedAt]`，旧值 → 「提交时写入当前时间」。时间戳由服务端在提交时决定，弹窗不会编造一个必然对不上的值；
    - Ingress：`spec.rules+spec.tls`，附**逐行 diff**（`−` 移除 / `+` 新增 / 未变），见下。
-3. **风险提示**：变更直接提交 Kubernetes API、用于临时验证、不是 GitOps 提交；GitOps 托管的资源可能被控制器 reconcile 回原值且本接口不会告警；滚动重启期间服务容量下降。
+3. **风险提示**：变更直接提交 Kubernetes API、用于临时验证；滚动重启期间服务容量下降。
 
 仅在操作者显式确认后才提交，并携带详情加载时的 `resource_version`。
+
+> **界面文案约定**：临时修改界面（确认弹窗、Workload/Ingress 修改面板、结果面板）**不包含任何 GitOps 提示**（不回写/reconcile、不提及 Git 提交流程）。这些界面只描述本次操作对 Kubernetes 的影响：目标、字段差异、提交确认，以及操作结果。后端行为仍是直接提交 Kubernetes API，本功能不判断资源是否由外部工具管理。
 
 ### Ingress 的整体替换语义与逐行 diff
 
@@ -437,7 +439,7 @@ Workload 详情额外返回 `related_pods`，用于从失败的 Workload 直接�
 
 - **改镜像**：`container_name` 必须存在于 Pod 模板；只改该容器的 `image`，模板其余字段逐字节保留。
 - **扩缩容**：`replicas` 取值 0–1000；DaemonSet 明确拒绝（`ErrScaleDaemonSet`），因为接受一个会被控制器忽略的值比拒绝更糟。
-- **滚动重启**：写入 `spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"]`，与 `kubectl rollout restart` 同一机制，因此 GitOps 控制器看到的是普通 spec 变更。
+- **滚动重启**：写入 `spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"]`，与 `kubectl rollout restart` 同一机制。
 - **Ingress 路由替换**：`rules` 整体替换 `spec.rules`，`tls` 整体替换 `spec.tls`。**只改这两个字段**——`ingressClassName`、`annotations`、`labels`、默认后端与 owner references 都因为仍是服务端读到的值而保留。TLS 只写 Secret **引用名**，从不读取 Secret 内容。不支持创建或删除 Ingress：对象不存在返回 `ErrResourceNotFound`。
 
 ### 并发控制（决策 3：`resource_version` 必填）
@@ -726,12 +728,14 @@ chmod 600 /etc/neo-line/kubeconfig/air
 
 ### 写入工具
 
-| 工具 | 关键参数 |
-| --- | --- |
-| `k8s_update_workload_image` | `cluster_id`、`namespace`、`name`、`kind`、`container_name`、`image`、**`resource_version`** |
-| `k8s_scale_workload` | `cluster_id`、`namespace`、`name`、`kind`、`replicas`、**`resource_version`** |
-| `k8s_restart_workload` | `cluster_id`、`namespace`、`name`、`kind`、**`resource_version`** |
-| `k8s_update_ingress` | `cluster_id`、`namespace`、`name`、`rules`、`tls`、**`resource_version`** |
+四个写工具的目标与并发字段都**嵌套在 `target` 对象内**（`target.cluster_id` / `target.namespace` / `target.name` / `target.resource_version`），其余字段在顶层。`resource_version` 在 schema 中是 `target` 的必填项，缺失会在进入 handler 前被拒绝。
+
+| 工具 | `target`（必填对象） | 顶层参数 |
+| --- | --- | --- |
+| `k8s_update_workload_image` | `cluster_id`、`namespace`、`name`、`resource_version` | `kind`、`container_name`、`image` |
+| `k8s_scale_workload` | `cluster_id`、`namespace`、`name`、`resource_version` | `kind`、`replicas` |
+| `k8s_restart_workload` | `cluster_id`、`namespace`、`name`、`resource_version` | `kind` |
+| `k8s_update_ingress` | `cluster_id`、`namespace`、`name`、`resource_version` | `rules`、`tls` |
 
 写工具**单次调用即完成**校验 → 提交 → 回读 → 审计，响应区分「API 已受理」与「回读的当前状态」，`traffic_verified` 恒为 `false`。
 
@@ -815,9 +819,12 @@ curl -sN https://neo-line.example.com/api/mcp \
   -d '{
     "jsonrpc":"2.0","id":6,"method":"tools/call",
     "params":{"name":"k8s_update_workload_image","arguments":{
-      "cluster_id":"air","namespace":"prod","name":"api","kind":"Deployment",
-      "container_name":"app","image":"ghcr.io/example/api:v2",
-      "resource_version":"<上一步读到的值>"
+      "target":{
+        "cluster_id":"air","namespace":"prod","name":"api",
+        "resource_version":"<上一步读到的值>"
+      },
+      "kind":"Deployment",
+      "container_name":"app","image":"ghcr.io/example/api:v2"
     }}
   }'
 ```
@@ -859,6 +866,7 @@ curl -sN https://neo-line.example.com/api/mcp \
 | B6 点「调整副本数」，把 3 改成 4 并确认 | 确认框显示 `replicas` 的 3 → 4；提交后回读显示 4 |
 | B7 点「滚动重启」并确认 | 确认框说明写入 `restartedAt` 注解且时间由服务端决定；提交后 Pod 逐个替换 |
 | B8 对 DaemonSet 详情页 | **没有**扩缩容控件，并说明原因 |
+| B9 检查确认弹窗、修改面板与结果面板的全部文案 | **不出现** GitOps / reconcile / Git 提交相关提示；只描述目标、字段差异、提交确认与 Kubernetes 操作结果 |
 
 ### C. Ingress 整体替换验收
 
@@ -1008,32 +1016,36 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 
 ### 测试文件清单
 
-上表按「验收要求 → 代表测试」映射；完整覆盖按文件定位如下（共 184 个测试函数）：
+上表按「验收要求 → 代表测试」映射；完整覆盖按文件定位如下：
 
 | 文件 | 测试数 | 覆盖内容 |
 | --- | --- | --- |
 | `internal/k8s/registry_test.go` | 24 | 集群注册、凭据隔离、fail-closed、集群列表过滤、Token 授权 |
 | `internal/k8s/principal_test.go` | 13 | 权限阶梯、角色映射、Principal 规范化、匿名主体 |
 | `internal/k8s/resource_read_test.go` | 14 | 10 类列表/详情路由隔离、排障链路、参数边界、读取审计 |
-| `internal/k8s/workload_write_test.go` | 13 | 三类 workload 写、冲突、隔离、审计前后值 |
-| `internal/k8s/ingress_write_test.go` | 11 | 路由/TLS 替换、字段保留、校验、审计 |
-| `internal/k8s/pod_logs_test.go` | 10 | 字节上限（读侧）、行数钳制、上次运行校验、容器解析 |
+| `internal/k8s/workload_write_test.go` | 14 | 三类 workload 写、冲突、隔离、审计前后值、`restarted_at` 回读 |
+| `internal/k8s/ingress_write_test.go` | 12 | 路由/TLS 替换、字段保留、校验、审计、`HTTP: nil` 规则不 panic（B2） |
+| `internal/k8s/pod_logs_test.go` | 11 | 字节上限（读侧）、行数钳制、上次运行校验、容器解析（含 init 容器） |
 | `internal/k8s/annotations_test.go` | 8 | 注解允许列表与敏感标记二次拦截 |
+| `internal/k8s/events_test.go` | 3 | `Event.Series.Count` 不被覆写为 1（B4） |
+| `internal/k8s/upstream_error_test.go` | 7 | 上游运行期错误分类为受控 sentinel，响应/日志/审计不泄露路径（B3） |
 | `internal/k8s/config_test.go` | 4 | 配置解析、来源互斥、`config.sample.yaml` 字段完整性 |
 | `internal/k8s/manual_recovery_test.go` | 3 | 镜像/副本/Ingress 的手动恢复闭环 |
 | `internal/k8s/leak_test.go` | 3 | 错误/日志/审计/响应的凭据扫描 |
 | `internal/k8s/acceptance_regression_test.go` | 11 | T6 跨切面回归（见上） |
-| `internal/k8s/doc_traceability_test.go` | 3 | 文档可追踪性守卫：引用的测试必须存在、清单计数必须准确、清单必须覆盖全部测试文件 |
+| `internal/k8s/doc_traceability_test.go` | 4 | 文档可追踪性守卫：引用的测试必须存在、清单计数必须准确、清单必须覆盖全部测试文件、MCP 写工具参数与 Schema 一致（B6） |
 | `internal/connectapi/kubernetes_service_test.go` | 16 | Connect 入口：集群列表、权限映射、审计、非 admin 独占 |
 | `internal/connectapi/kubernetes_read_service_test.go` | 10 | Connect 只读入口、隔离、参数错误、凭据 |
 | `internal/connectapi/kubernetes_write_service_test.go` | 6 | Connect 写入口：镜像/扩缩容/重启/Ingress、冲突 |
 | `internal/connectapi/kubernetes_write_auth_test.go` | 4 | Connect 写权限与 `resource_version` 要求 |
+| `internal/connectapi/kubernetes_audit_test.go` | 10 | Connect 单次调用恰好一行审计、`CodeAborted→409`、写方法动作映射、越权拒绝仍含目标元数据（B5） |
+| `internal/connectapi/kubernetes_audit_r1_test.go` | 7 | 拒权审计记录真实操作者与权限、未知/禁用集群恰好 1 行、`UpdateIngress`/`GetPodLogs` 目标字段补齐、handler 标记判定（R1） |
 | `internal/mcpserver/kubernetes_test.go` | 10 | MCP 集群列表、Token 默认 none、工具缺失 |
 | `internal/mcpserver/kubernetes_read_test.go` | 10 | MCP 只读工具：隔离、授权、审计、错误 |
 | `internal/mcpserver/kubernetes_write_test.go` | 11 | MCP 写工具：冲突、权限、审计、响应 |
 | `internal/k8s/fixture_test.go` 等 | — | 双集群夹具（两个独立 `httptest` TLS Server、同名 namespace 与 10 类同名资源、假 API Server 执行 PUT 并校验 `resourceVersion`） |
 
-以上共 184 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
+以上共 215 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
 
 ## 回滚
 

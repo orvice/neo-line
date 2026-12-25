@@ -7,6 +7,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 // McpTokenIDResolver resolves a plaintext MCP token to the stored token id.
@@ -119,6 +120,7 @@ func (s *MongoStore) UpdateMcpTokenK8sAccess(ctx context.Context, id, permission
 		ctx,
 		bson.M{"id": id},
 		buildK8sAccessUpdate(permission, normalized),
+		k8sAccessFindOneAndUpdateOptions(),
 	)
 	if err := res.Err(); err != nil {
 		if IsNotFound(err) {
@@ -131,6 +133,21 @@ func (s *MongoStore) UpdateMcpTokenK8sAccess(ctx context.Context, id, permission
 		return McpToken{}, err
 	}
 	return token, nil
+}
+
+// k8sAccessFindOneAndUpdateOptions returns the driver options for the token
+// Kubernetes-access update.
+//
+// SetReturnDocument(options.After) is required, not cosmetic: the driver defaults
+// to returning the document as it was *before* the update, so without it the
+// caller receives the token's previous permission and cluster list even though the
+// database was updated. Every other FindOneAndUpdate in this package sets it for
+// the same reason.
+//
+// It is a named function so a unit test can assert the option directly, which is
+// the only way to catch this without a live MongoDB.
+func k8sAccessFindOneAndUpdateOptions() *options.FindOneAndUpdateOptionsBuilder {
+	return options.FindOneAndUpdate().SetReturnDocument(options.After)
 }
 
 // buildK8sAccessUpdate builds the $set/$unset pair. An empty allowlist is unset

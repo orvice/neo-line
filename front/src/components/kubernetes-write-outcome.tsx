@@ -52,22 +52,37 @@ export function KubernetesWriteOutcomePanel({
   namespace,
   name,
   result,
+  conflict: conflictProp,
   onReload,
 }: {
   clusterId: string
   kind: KubernetesKind
   namespace: string
   name: string
-  result: KubernetesWriteResult
+  // result is absent when the write itself was refused, which is the conflict case.
+  result?: KubernetesWriteResult
+  // conflict is set when the write was refused for a stale resource_version. It
+  // renders the same ConflictNotice a failed read-back does, so a write conflict and
+  // a read conflict look identical to the operator: explain, offer reload, never
+  // retry.
+  conflict?: boolean
   // onReload discards the write result and refetches the object, which is how the
   // operator gets a fresh resource_version to try again with.
   onReload: () => void
 }) {
-  const outcome = result.outcome
+  const outcome = result?.outcome
   const namespaced = namespace !== ""
 
   // The read-back query uses the detail page's exact key, so it updates that
   // page's cache instead of creating a parallel truth.
+  //
+  // It is disabled unless there is an accepted outcome. In a pure conflict state
+  // (conflict && !outcome) nothing was written, so there is nothing to read back —
+  // and fetching would be actively harmful: the detail page's cache would refresh,
+  // its resource_version would move, and the mutation form would overwrite the
+  // operator's draft before they chose to abandon it. The ConflictNotice's reload
+  // button is the only path that refreshes, which is what makes "the operator
+  // decides when to discard the draft" true rather than aspirational.
   const liveQuery = useQuery({
     queryKey: kubernetesQueryKeys.resource(clusterId, kind, namespace, name),
     queryFn: () =>
@@ -77,14 +92,37 @@ export function KubernetesWriteOutcomePanel({
         namespace: namespaced ? namespace : undefined,
         name,
       }),
+    enabled: Boolean(outcome),
     refetchInterval: (query) =>
       shouldPollRollout(workloadRolloutView(query.state.data)) ? 4000 : false,
   })
 
-  const live: KubernetesResource | undefined = liveQuery.data ?? outcome.object
+  const live: KubernetesResource | undefined = liveQuery.data ?? outcome?.object
   const liveWorkload = live?.workload
   const liveRollout = workloadRolloutView(live)
-  const conflict = isKubernetesVersionConflict(liveQuery.error)
+  const conflict = Boolean(conflictProp) || isKubernetesVersionConflict(liveQuery.error)
+
+  // A write refused for a stale version never produced an outcome, so there is no
+  // "accepted" layer to show. Rendering only the conflict notice is the honest
+  // shape: the change did not happen, and the one offered next step is reload.
+  if (conflict && !outcome) {
+    return (
+      <Card>
+        <CardHeader className="flex-col items-start gap-1">
+          <CardTitle>本次变更未写入</CardTitle>
+          <p className="text-muted-foreground text-sm">
+            资源已被其他操作修改，提交的 resource_version 已过期。
+          </p>
+        </CardHeader>
+        <CardContent>
+          <ConflictNotice onReload={onReload} />
+        </CardContent>
+      </Card>
+    )
+  }
+
+  // Without an outcome and without a conflict there is nothing to report.
+  if (!outcome) return null
 
   return (
     <div className="flex flex-col gap-4">
@@ -124,7 +162,7 @@ export function KubernetesWriteOutcomePanel({
               {outcome.note}
             </p>
           ) : null}
-          {result.changes.length > 0 ? (
+          {result && result.changes.length > 0 ? (
             <div className="flex flex-col gap-1">
               <span className="text-muted-foreground text-xs">
                 服务端记录的字段变更

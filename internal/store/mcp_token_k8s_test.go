@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 // The MCP token Kubernetes-access primitives are exercised through the update
@@ -142,5 +143,36 @@ func TestHistoricalMcpTokenDocumentDecodesToEmptyGrant(t *testing.T) {
 	}
 	if len(token.AllowedClusters) != 0 {
 		t.Errorf("legacy clusters = %v, want none", token.AllowedClusters)
+	}
+}
+
+// TestK8sAccessUpdateReturnsTheUpdatedDocument is the B1 regression.
+//
+// The Mongo driver's FindOneAndUpdate returns the document as it was *before* the
+// update unless SetReturnDocument(options.After) is passed. Without it the token's
+// new permission and cluster list are written but the caller is handed the old
+// ones, so CreateMcpToken reports k8s_permission "none" and
+// UpdateMcpTokenK8sAccess reports the previous grant even though both succeeded.
+//
+// The option is asserted directly because this package's tests run without a live
+// MongoDB; the option is the contract the driver executes.
+func TestK8sAccessUpdateReturnsTheUpdatedDocument(t *testing.T) {
+	builder := k8sAccessFindOneAndUpdateOptions()
+	if builder == nil {
+		t.Fatal("the update options must not be nil")
+	}
+	// The builder exposes its setters as a slice, so applying them to a zero value
+	// is what the driver itself does before the call.
+	opts := &options.FindOneAndUpdateOptions{}
+	for _, apply := range builder.Opts {
+		if err := apply(opts); err != nil {
+			t.Fatalf("apply option: %v", err)
+		}
+	}
+	if opts.ReturnDocument == nil {
+		t.Fatal("ReturnDocument must be set; the driver defaults to returning the pre-update document")
+	}
+	if got := *opts.ReturnDocument; got != options.After {
+		t.Fatalf("ReturnDocument = %v, want options.After; the caller would receive the pre-update token", got)
 	}
 }

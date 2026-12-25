@@ -145,6 +145,11 @@ function resourceFromProto(resource: PbKubernetesResource): KubernetesResource {
       strategy: resource.workload.strategy,
       selector: resource.workload.selector,
       rollout_status: resource.workload.rolloutStatus,
+      // restarted_at is the pod template's restartedAt annotation, reported on the
+      // workload block because it does not live on the object's own metadata.
+      // Without this copy the browser never sees it, and the restart confirmation's
+      // "before" value renders as "—" even for a workload that was restarted.
+      restarted_at: resource.workload.restartedAt || undefined,
     }
   }
   if (resource.pod) {

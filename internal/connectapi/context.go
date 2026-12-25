@@ -25,8 +25,20 @@ type certAccessTokenHolder struct {
 // sessionHolder lets the audit interceptor (outermost) observe the session
 // resolved by the auth interceptor (inner), so failed and successful calls are
 // both attributed.
+//
+// session is recorded as soon as GetSession resolves it, before any permission
+// check. That is deliberate: a call the auth interceptor refuses is still
+// attributable to a real person, and "who tried to do this" is exactly what an audit
+// row exists to answer. Recording it only on the allowed path would leave every
+// denial with an empty actor.
+//
+// handlerReached records whether the inner handler actually ran. It is what lets the
+// audit interceptor tell its own pre-handler denial from a domain denial raised
+// inside the handler — the difference between "write the row here" and "the domain
+// service already wrote it".
 type sessionHolder struct {
-	session *store.Session
+	session        *store.Session
+	handlerReached bool
 }
 
 func withSession(ctx context.Context, s store.Session) context.Context {
@@ -34,6 +46,22 @@ func withSession(ctx context.Context, s store.Session) context.Context {
 		holder.session = &s
 	}
 	return context.WithValue(ctx, sessionCtxKey, s)
+}
+
+// recordSession attributes the call to s without marking the handler as reached.
+// The auth interceptor calls it immediately after resolving the session, so a
+// subsequent denial still carries the real actor.
+func recordSession(ctx context.Context, s store.Session) {
+	if holder, ok := ctx.Value(sessionHolderCtxKey).(*sessionHolder); ok {
+		holder.session = &s
+	}
+}
+
+// markHandlerReached records that the handler is about to run.
+func markHandlerReached(ctx context.Context) {
+	if holder, ok := ctx.Value(sessionHolderCtxKey).(*sessionHolder); ok {
+		holder.handlerReached = true
+	}
 }
 
 func withSessionHolder(ctx context.Context) (context.Context, *sessionHolder) {

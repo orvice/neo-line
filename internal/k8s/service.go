@@ -124,13 +124,63 @@ func (s *Service) saveAudit(ctx context.Context, entry store.AuditLog) {
 	}
 }
 
-// auditErrorSummary returns the message an audit row should carry for err. Only
-// sentinels reach here, so the summary is stable and free of paths.
+// auditErrorSummary returns the message an audit row should carry for err.
+//
+// The audit row's error field is persisted in MongoDB and rendered on the audit
+// page, so it is held to the same rule as a response: only a controlled sentinel's
+// text may appear. An unrecognised error is recorded as a fixed classification
+// rather than its message, because that message could carry a request URL, a
+// kubeconfig path or a response body.
+//
+// The order matters. A ConflictError's message is composed here from the sentinel
+// plus the current version, both of which are safe, so it is handled before the
+// generic sentinel walk.
 func auditErrorSummary(err error) string {
 	if err == nil {
 		return ""
 	}
-	return err.Error()
+	var conflict *ConflictError
+	if errors.As(err, &conflict) {
+		return conflict.Error()
+	}
+	for _, sentinel := range auditableSentinels {
+		if errors.Is(err, sentinel) {
+			return sentinel.Error()
+		}
+	}
+	return "kubernetes operation failed"
+}
+
+// auditableSentinels are the errors whose text may be persisted verbatim.
+//
+// Every one is a constant with no interpolated value, which is what makes the
+// guarantee structural: there is no code path that could build one of these strings
+// from an upstream error.
+var auditableSentinels = []error{
+	ErrClusterIDRequired,
+	ErrNamespaceRequired,
+	ErrNamespaceNotApplicable,
+	ErrClusterUnknown,
+	ErrClusterDisabled,
+	ErrRegistryNotConfigured,
+	ErrPermissionDenied,
+	ErrPermissionInvalid,
+	ErrKindUnsupported,
+	ErrResourceNotFound,
+	ErrContainerNotFound,
+	ErrPodLogsUnavailable,
+	ErrResourceVersionRequired,
+	ErrResourceVersionConflict,
+	ErrWriteKindUnsupported,
+	ErrContainerNotInWorkload,
+	ErrReplicasInvalid,
+	ErrScaleDaemonSet,
+	ErrIngressRouteInvalid,
+	ErrWriteFieldUnchanged,
+	ErrClusterAPIUnauthorized,
+	ErrClusterAPIForbidden,
+	ErrClusterAPIUnavailable,
+	ErrClusterAPIRejected,
 }
 
 // IsDenied reports whether err is an authorization or targeting failure. Callers
