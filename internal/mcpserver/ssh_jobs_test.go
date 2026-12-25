@@ -101,7 +101,7 @@ func (e *jobsEnv) replica(t *testing.T, instance string, cfg sshjob.Config) *cli
 	})
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, e.st, e.runner, mgr, nil)
+	Register(r, e.st, e.runner, mgr, nil, nil)
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
 
@@ -187,9 +187,9 @@ func TestAsyncSSHToolsAreRegistered(t *testing.T) {
 
 func TestAsyncSSHToolsAbsentWithoutSSHOrManager(t *testing.T) {
 	for name, srv := range map[string]*mcp.Server{
-		"ssh disabled":     NewServer(nil, nil, nil, nil),
-		"no job manager":   NewServer(nil, &nlssh.Runner{}, nil, nil),
-		"ssh disabled+mgr": NewServer(nil, nil, sshjob.NewManager(sshjob.NewMemoryStore(), &nlssh.Runner{}, sshjob.Config{}), nil),
+		"ssh disabled":     NewServer(nil, nil, nil, nil, nil),
+		"no job manager":   NewServer(nil, &nlssh.Runner{}, nil, nil, nil),
+		"ssh disabled+mgr": NewServer(nil, nil, sshjob.NewManager(sshjob.NewMemoryStore(), &nlssh.Runner{}, sshjob.Config{}), nil, nil),
 	} {
 		t1, t2 := mcp.NewInMemoryTransports()
 		if _, err := srv.Connect(t.Context(), t1, nil); err != nil {
@@ -489,7 +489,7 @@ func TestAsyncSSHToolsRequireToken(t *testing.T) {
 	r := gin.New()
 	mgr := sshjob.NewManager(e.jobStore, e.runner, sshjob.Config{})
 	t.Cleanup(func() { mgr.Shutdown(context.Background()) })
-	Register(r, e.st, e.runner, mgr, nil)
+	Register(r, e.st, e.runner, mgr, nil, nil)
 
 	body := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ssh_exec_start","arguments":{"server_id":"srv-1","command":"true"}}}`
 	for name, header := range map[string]string{"missing": "", "wrong": "Bearer nope"} {

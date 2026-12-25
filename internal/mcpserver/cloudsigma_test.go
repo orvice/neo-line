@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/orvice/neo-line/internal/cloudsigma"
 	"github.com/orvice/neo-line/internal/cloudsigma/cloudsigmatest"
+	"github.com/orvice/neo-line/internal/iphistory"
 	"github.com/orvice/neo-line/internal/store"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -82,7 +83,7 @@ bindings:
 // The token source is injected into the request context the same way the HTTP
 // middleware does it. Passing an empty source models the anonymous case exactly as
 // MCP_ALLOW_ANONYMOUS=true produces it.
-func callTool(t *testing.T, server *mcp.Server, tokenSource, toolName string, args map[string]any) (*mcp.CallToolResult, error) {
+func callCloudSigmaTool(t *testing.T, server *mcp.Server, tokenSource, toolName string, args map[string]any) (*mcp.CallToolResult, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -110,7 +111,7 @@ func callTool(t *testing.T, server *mcp.Server, tokenSource, toolName string, ar
 // newServerWithCloudSigma builds an MCP server that carries the CloudSigma tools.
 func newServerWithCloudSigma(t *testing.T, env *cloudSigmaEnv) *mcp.Server {
 	t.Helper()
-	return NewServerWithOptions(nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
+	return NewServerWithOptions(nil, nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
 }
 
 // toolText renders a tool result body for assertions.
@@ -139,10 +140,10 @@ func TestCloudSigmaToolsAreNotRegisteredWhenDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadRegistry: %v", err)
 	}
-	server := NewServerWithOptions(nil, nil, nil, nil, ServerOptions{CloudSigma: disabled})
+	server := NewServerWithOptions(nil, nil, nil, nil, nil, ServerOptions{CloudSigma: disabled})
 
 	for _, name := range cloudSigmaToolNames {
-		_, err := callTool(t, server, "env", name, map[string]any{"server_id": "srv-1"})
+		_, err := callCloudSigmaTool(t, server, "env", name, map[string]any{"server_id": "srv-1"})
 		if err == nil {
 			t.Fatalf("%s was registered on a disabled deployment", name)
 		}
@@ -196,7 +197,7 @@ func TestCloudSigmaToolsRejectAnAnonymousContext(t *testing.T) {
 	server := newServerWithCloudSigma(t, env)
 
 	for _, name := range cloudSigmaToolNames {
-		result, err := callTool(t, server, "none", name, map[string]any{"server_id": "srv-1"})
+		result, err := callCloudSigmaTool(t, server, "none", name, map[string]any{"server_id": "srv-1"})
 		if err == nil {
 			// The SDK may surface a handler error either as an error or as an
 			// IsError result; both are a refusal.
@@ -218,7 +219,7 @@ func TestCloudSigmaToolsRejectAnAbsentTokenSource(t *testing.T) {
 	server := newServerWithCloudSigma(t, env)
 
 	for _, name := range cloudSigmaToolNames {
-		result, err := callTool(t, server, "", name, map[string]any{"server_id": "srv-1"})
+		result, err := callCloudSigmaTool(t, server, "", name, map[string]any{"server_id": "srv-1"})
 		if err == nil {
 			if result == nil || !result.IsError {
 				t.Fatalf("%s succeeded without a token source", name)
@@ -237,7 +238,7 @@ func TestCloudSigmaToolsRejectAnUnknownTokenSource(t *testing.T) {
 	server := newServerWithCloudSigma(t, env)
 
 	for _, source := range []string{"anonymous", "public", "bypass", "NONE"} {
-		result, err := callTool(t, server, source, "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
+		result, err := callCloudSigmaTool(t, server, source, "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
 		if err == nil {
 			if result == nil || !result.IsError {
 				t.Fatalf("token source %q was accepted", source)
@@ -281,7 +282,7 @@ func TestCloudSigmaToolsSucceedForAnAuthenticatedAdmin(t *testing.T) {
 	server := newServerWithCloudSigma(t, env)
 
 	t.Run("server", func(t *testing.T) {
-		result, err := callTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
+		result, err := callCloudSigmaTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
 		if err != nil {
 			t.Fatalf("call: %v", err)
 		}
@@ -296,7 +297,7 @@ func TestCloudSigmaToolsSucceedForAnAuthenticatedAdmin(t *testing.T) {
 	})
 
 	t.Run("ip", func(t *testing.T) {
-		result, err := callTool(t, server, "env", "get_cloudsigma_ip_info", map[string]any{"server_id": "srv-1"})
+		result, err := callCloudSigmaTool(t, server, "env", "get_cloudsigma_ip_info", map[string]any{"server_id": "srv-1"})
 		if err != nil {
 			t.Fatalf("call: %v", err)
 		}
@@ -311,7 +312,7 @@ func TestCloudSigmaToolsSucceedForAnAuthenticatedAdmin(t *testing.T) {
 	})
 
 	t.Run("precheck", func(t *testing.T) {
-		result, err := callTool(t, server, "stored", "precheck_cloudsigma_ip_rotation", map[string]any{"server_id": "srv-1"})
+		result, err := callCloudSigmaTool(t, server, "stored", "precheck_cloudsigma_ip_rotation", map[string]any{"server_id": "srv-1"})
 		if err != nil {
 			t.Fatalf("call: %v", err)
 		}
@@ -341,7 +342,7 @@ func TestCloudSigmaPrecheckReturnsABlockedVerdictAsASuccessfulCall(t *testing.T)
 	env := newCloudSigmaEnv(t, nil)
 	server := newServerWithCloudSigma(t, env)
 
-	result, err := callTool(t, server, "stored", "precheck_cloudsigma_ip_rotation", map[string]any{"server_id": "srv-1"})
+	result, err := callCloudSigmaTool(t, server, "stored", "precheck_cloudsigma_ip_rotation", map[string]any{"server_id": "srv-1"})
 	if err != nil {
 		t.Fatalf("call: %v", err)
 	}
@@ -369,7 +370,7 @@ func TestCloudSigmaToolsRejectUnboundServerIDsWithoutAnUpstreamRequest(t *testin
 
 	for _, name := range cloudSigmaToolNames {
 		for _, serverID := range []string{"srv-2", "srv-other", "srv-1-extra"} {
-			result, err := callTool(t, server, "stored", name, map[string]any{"server_id": serverID})
+			result, err := callCloudSigmaTool(t, server, "stored", name, map[string]any{"server_id": serverID})
 			if err == nil {
 				if result == nil || !result.IsError {
 					t.Fatalf("%s accepted unbound server %q", name, serverID)
@@ -396,7 +397,7 @@ func TestCloudSigmaToolInputHasNoCrossInstanceFields(t *testing.T) {
 	server := newServerWithCloudSigma(t, env)
 
 	// Attach every override a caller might try.
-	result, err := callTool(t, server, "stored", "get_cloudsigma_server", map[string]any{
+	result, err := callCloudSigmaTool(t, server, "stored", "get_cloudsigma_server", map[string]any{
 		"server_id":      "srv-1",
 		"instance_uuid":  env.fixture.OtherServerUUID,
 		"region":         "zrh",
@@ -424,7 +425,7 @@ func TestCloudSigmaToolInputHasNoCrossInstanceFields(t *testing.T) {
 
 	// With only server_id, the bound instance is described, so the rejection is
 	// about the extra fields and not about the tool being broken.
-	ok, err := callTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
+	ok, err := callCloudSigmaTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
 	if err != nil {
 		t.Fatalf("call: %v", err)
 	}
@@ -447,7 +448,7 @@ func TestCloudSigmaToolsRejectAnEmptyServerID(t *testing.T) {
 	server := newServerWithCloudSigma(t, env)
 
 	for _, name := range cloudSigmaToolNames {
-		result, err := callTool(t, server, "stored", name, map[string]any{"server_id": "   "})
+		result, err := callCloudSigmaTool(t, server, "stored", name, map[string]any{"server_id": "   "})
 		if err == nil {
 			if result == nil || !result.IsError {
 				t.Fatalf("%s accepted an empty server_id", name)
@@ -473,7 +474,7 @@ func TestCloudSigmaToolsSanitizeUpstreamFailures(t *testing.T) {
 	})
 	server := newServerWithCloudSigma(t, env)
 
-	result, err := callTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
+	result, err := callCloudSigmaTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
 	body := cloudSigmaToolText(t, result)
 	if err != nil && strings.Contains(err.Error(), env.fixture.CredentialPassword) {
 		t.Fatalf("the error leaked the credential: %v", err)
@@ -597,9 +598,9 @@ func TestCloudSigmaToolResourceTypeIsAudited(t *testing.T) {
 func TestCloudSigmaToolsWriteAuditEntries(t *testing.T) {
 	env := newCloudSigmaEnv(t, func(f *cloudsigmatest.Fixture) { f.SystemDriveOnly = true })
 	audits := &memoryAuditStore{}
-	server := NewServerWithOptions(audits, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
+	server := NewServerWithOptions(audits, nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
 
-	result, err := callTool(t, server, "stored", "precheck_cloudsigma_ip_rotation", map[string]any{"server_id": "srv-1"})
+	result, err := callCloudSigmaTool(t, server, "stored", "precheck_cloudsigma_ip_rotation", map[string]any{"server_id": "srv-1"})
 	if err != nil {
 		t.Fatalf("call: %v", err)
 	}
@@ -696,7 +697,7 @@ func TestCloudSigmaToolsOverHTTPRejectAnAnonymousOptIn(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterWithOptions(router, nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
+	RegisterWithOptions(router, nil, nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
 
 	// Initialize a session, then call the tool in the same stream. The stateless
 	// handler accepts a standalone tools/call, so one request is enough.
@@ -737,7 +738,7 @@ func TestCloudSigmaToolsOverHTTPAcceptAToken(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterWithOptions(router, nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
+	RegisterWithOptions(router, nil, nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
 
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_cloudsigma_server","arguments":{"server_id":"srv-1"}}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/mcp", strings.NewReader(body))
@@ -764,8 +765,8 @@ func TestCloudSigmaToolsOverHTTPAcceptAToken(t *testing.T) {
 func TestMemoryAuditStoreSessionPathIsUnused(t *testing.T) {
 	env := newCloudSigmaEnv(t, func(f *cloudsigmatest.Fixture) { f.SystemDriveOnly = true })
 	// Passing nil for the store proves the tools do not touch it.
-	server := NewServerWithOptions(nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
-	result, err := callTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
+	server := NewServerWithOptions(nil, nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
+	result, err := callCloudSigmaTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
 	if err != nil {
 		t.Fatalf("call: %v", err)
 	}
@@ -781,7 +782,7 @@ func TestCloudSigmaToolsRejectAnUnauthorizedSupplier(t *testing.T) {
 	env.mock.HandleStatus("servers/"+env.fixture.ServerUUID+"/", http.StatusUnauthorized)
 	server := newServerWithCloudSigma(t, env)
 
-	result, err := callTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
+	result, err := callCloudSigmaTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
 	if err == nil {
 		if result == nil || !result.IsError {
 			t.Fatalf("a supplier 401 produced a success: %s", cloudSigmaToolText(t, result))
@@ -875,11 +876,11 @@ bindings:
 	if err != nil {
 		t.Fatalf("ParseRegistry: %v", err)
 	}
-	server := NewServerWithOptions(nil, nil, nil, nil, ServerOptions{CloudSigma: registry})
+	server := NewServerWithOptions(nil, nil, nil, nil, nil, ServerOptions{CloudSigma: registry})
 	mock.Reset()
 
 	for _, name := range cloudSigmaToolNames {
-		result, err := callTool(t, server, "stored", name, map[string]any{"server_id": "srv-parked"})
+		result, err := callCloudSigmaTool(t, server, "stored", name, map[string]any{"server_id": "srv-parked"})
 		if err == nil {
 			if result == nil || !result.IsError {
 				t.Fatalf("%s accepted a parked binding", name)
@@ -897,7 +898,7 @@ bindings:
 	// reject the whole file: only the parked entry is unreachable. The mock does not
 	// serve the sibling's instance, so the read itself fails; that is a supplier
 	// fact, not a binding refusal, and it is distinguishable by the message.
-	result, err := callTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-enabled"})
+	result, err := callCloudSigmaTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-enabled"})
 	if err != nil {
 		t.Fatalf("call: %v", err)
 	}
@@ -940,10 +941,123 @@ bindings:
 		t.Fatal("a file with only disabled bindings must leave the feature off")
 	}
 
-	server := NewServerWithOptions(nil, nil, nil, nil, ServerOptions{CloudSigma: registry})
+	server := NewServerWithOptions(nil, nil, nil, nil, nil, ServerOptions{CloudSigma: registry})
 	for _, name := range cloudSigmaToolNames {
-		if _, err := callTool(t, server, "stored", name, map[string]any{"server_id": "srv-parked"}); err == nil {
+		if _, err := callCloudSigmaTool(t, server, "stored", name, map[string]any{"server_id": "srv-parked"}); err == nil {
 			t.Fatalf("%s was registered although every binding is disabled", name)
+		}
+	}
+}
+
+// TestAllThreeIPToolFamiliesCoexist is the three-way counterpart of main's
+// TestBothIPToolFamiliesRegisterTogether. Main's test guards ip_history against
+// ip_rotation; this branch adds a third family, so the coexistence guarantee has
+// to cover all three at once and confirm the audit classification of each.
+func TestAllThreeIPToolFamiliesCoexist(t *testing.T) {
+	env := newCloudSigmaEnv(t, func(f *cloudsigmatest.Fixture) { f.SystemDriveOnly = true })
+
+	// Wire all three engines: a history manager, a rotation executor, and the
+	// CloudSigma registry.
+	historyMgr := iphistory.NewManager(newIPTestStore(), &ipResolver{}, iphistory.Config{})
+	historyMgr.SetReplicaID("replica-cloudsigma-coexistence")
+	rotationExec := executorStub()
+
+	server := NewServerWithOptions(nil, nil, nil, historyMgr, rotationExec, ServerOptions{
+		CloudSigma: env.registry,
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	defer serverSession.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil)
+	clientSession, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	defer clientSession.Close()
+
+	tools, err := clientSession.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	registered := make(map[string]bool, len(tools.Tools))
+	for _, tool := range tools.Tools {
+		registered[tool.Name] = true
+	}
+
+	families := map[string][]string{
+		"cloudsigma": {
+			"get_cloudsigma_server",
+			"get_cloudsigma_ip_info",
+			"precheck_cloudsigma_ip_rotation",
+		},
+		"ip_history": {"get_server_ip", "list_server_ip_history", "refresh_server_ip"},
+		"ip_rotation": {
+			"get_ip_rotation",
+			"list_ip_rotation_operations",
+			"preflight_ip_rotation",
+			"submit_ip_rotation",
+			"resolve_ip_rotation_operation",
+		},
+	}
+	for family, names := range families {
+		for _, name := range names {
+			if !registered[name] {
+				t.Fatalf("%s tool %q is missing although its engine is wired", family, name)
+			}
+		}
+	}
+
+	// The audit classification must separate all three families, with the
+	// CloudSigma precheck staying out of the rotation class.
+	for name := range registered {
+		want := ""
+		switch {
+		case isCloudSigmaTool(name):
+			want = "cloudsigma"
+		case name == "refresh_server_ip":
+			want = resourceTypeIPRefresh
+		case name == "get_server_ip", name == "list_server_ip_history":
+			want = resourceTypeIPHistory
+		case strings.Contains(name, "ip_rotation"):
+			want = "ip_rotation"
+		}
+		if want == "" {
+			continue
+		}
+		if got := mcpResourceType(name); got != want {
+			t.Fatalf("mcpResourceType(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// TestCloudSigmaAuditTypeIsDistinctFromAllIPTypes pins the exact classification of
+// the one tool whose name spans two families' patterns.
+func TestCloudSigmaAuditTypeIsDistinctFromAllIPTypes(t *testing.T) {
+	cases := map[string]string{
+		// CloudSigma read-only: must not be filed as rotation or history.
+		"precheck_cloudsigma_ip_rotation": "cloudsigma",
+		"get_cloudsigma_server":           "cloudsigma",
+		"get_cloudsigma_ip_info":          "cloudsigma",
+		// History family.
+		"get_server_ip":          resourceTypeIPHistory,
+		"list_server_ip_history": resourceTypeIPHistory,
+		"refresh_server_ip":      resourceTypeIPRefresh,
+		// Rotation family.
+		"get_ip_rotation":               "ip_rotation",
+		"submit_ip_rotation":            "ip_rotation",
+		"preflight_ip_rotation":         "ip_rotation",
+		"list_ip_rotation_operations":   "ip_rotation",
+		"resolve_ip_rotation_operation": "ip_rotation",
+	}
+	for name, want := range cases {
+		if got := mcpResourceType(name); got != want {
+			t.Fatalf("mcpResourceType(%q) = %q, want %q", name, got, want)
 		}
 	}
 }

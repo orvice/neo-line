@@ -29,6 +29,7 @@ import {
 import { MonitorForm } from "@/components/monitor-form"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { CertificateAccessTokenPanel } from "@/components/certificate-access-token-panel"
+import { ServerIPHistoryPanel } from "@/components/server-ip-history-panel"
 import { IPRotationPanel } from "@/components/ip-rotation-panel"
 import { TableSkeleton } from "@/components/table-skeleton"
 import { Badge } from "@/components/ui/badge"
@@ -176,6 +177,9 @@ export function ServerDetailPage() {
             证书授权 ({assignedCerts.length})
           </TabsTrigger>
           <TabsTrigger value="ssh">SSH 运维</TabsTrigger>
+          {user?.role === "admin" && (
+            <TabsTrigger value="ip-history">公网 IP 历史</TabsTrigger>
+          )}
           <TabsTrigger value="ip-rotation">IP Rotation</TabsTrigger>
         </TabsList>
 
@@ -384,6 +388,15 @@ export function ServerDetailPage() {
           <SshPanel serverId={serverId} server={server} />
         </TabsContent>
 
+        {user?.role === "admin" && (
+          <TabsContent value="ip-history">
+            <ServerIPHistoryPanel
+              serverId={serverId}
+              defaultHost={server.host}
+              isAdmin
+            />
+          </TabsContent>
+        )}
         <TabsContent value="ip-rotation">
           <IPRotationPanel
             serverId={serverId}

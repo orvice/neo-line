@@ -6,6 +6,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/orvice/neo-line/internal/certmanager"
+	"github.com/orvice/neo-line/internal/iphistory"
 	"github.com/orvice/neo-line/internal/store"
 )
 
@@ -48,6 +49,14 @@ func toConnectError(err error) error {
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.Is(err, certmanager.ErrCloudflareTokenInvalid):
 		return connect.NewError(connect.CodeInvalidArgument, err)
+	case errors.Is(err, iphistory.ErrTrackerNotFound), errors.Is(err, iphistory.ErrTrackerNotConfigured):
+		return connect.NewError(connect.CodeNotFound, errors.New("server ip tracker not found"))
+	case errors.Is(err, iphistory.ErrRefreshInProgress):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.Is(err, store.ErrInvalidDDNSHost), errors.Is(err, store.ErrInvalidServerIPInterval):
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	case errors.Is(err, store.ErrMcpTokenNotFound):
+		return connect.NewError(connect.CodeNotFound, err)
 	case errors.Is(err, store.ErrIPRotationConfirmationInvalid):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.Is(err, store.ErrIPRotationInFlight):

@@ -75,6 +75,31 @@ MongoDB collection：`certificate_access_tokens`。
 
 MongoDB collection：`managed_certificates`（active/previous **不** 拆为独立 collection）。
 
+## ServerIPTracker
+
+**ServerIPTracker** 是按 Server 追踪一个 DDNS 主机名的观测配置与状态：DDNS 主机、采样间隔、启停标志、**最后一次有效**的 IPv4/IPv6 地址集合、观测健康（`Unknown` / `Healthy` / `Error`）、连续失败次数、错误摘要、观测/成功时间、DNS TTL 与下次采样时间。
+
+要点：
+
+- 每 Server **至多一条**（`server_ip_trackers` collection，`server_id` 唯一索引）。
+- 记录的是 **DNS 观测值**，**不是**云端实际公网地址；**绝不触发换 IP**。
+- **永久保留最后有效值**：历史记录因保留期过期后，当前地址仍可读。
+- 失败观测只更新健康与错误摘要，**从不覆盖** `ipv4_addresses` / `ipv6_addresses` / `last_success_at` / `last_ttl_seconds`。
+- 多副本通过 `lease_owner` / `lease_expires_at` / `version` 做原子租约与 CAS；这些字段不对 API 暴露。
+
+与 **Server** 的关系：通过 `server_id` 单向引用，**不修改** `servers` 文档结构与 `server.proto`。删除 Server 时级联删除 tracker。
+
+## ServerIPHistoryEntry
+
+**ServerIPHistoryEntry** 是一次 DDNS 地址集合变更的不可变记录：变更前后的 IPv4/IPv6 集合、观测 TTL、观测时间、`change_source` 与只读预留的 `operation_id`。
+
+要点：
+
+- 仅在规范化后的地址集合（排序去重、忽略乱序）**首次建立或实际变化**时追加；重复采样不写行。
+- 客户端**不能**新增、修改或删除历史；`change_source` 恒为 `Unknown`（DNS 采样无外部证据），`operation_id` 采样永远为空。
+- 历史存于独立 `server_ip_history` collection，带 `observed_at` 上的 TTL 索引，**默认保留 365 天**（可配置 `ip_history.retention_days`）。
+- 删除 Server 时级联删除其历史。
+
 ## IPRotationConfig
 
 **IPRotationConfig** 是一台 Server 的公网 IPv4 轮换配置（Provider 类型、端点、凭据引用、超时、成功状态码、DDNS 名、互斥组与换 IP 后验证参数）。每台 Server 一份，以 `server_id` 关联，存于 `ip_rotation_configs`，不写入通用 `Server` 文档。
