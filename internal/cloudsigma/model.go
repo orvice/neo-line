@@ -197,6 +197,22 @@ func (s Server) PublicNICs() []NIC {
 	return out
 }
 
+// NonPrivateNICs returns every NIC that is not attached to a private VLAN,
+// including one whose ip_v4_conf is null. It exists because PublicNICs cannot
+// tell "the instance has no public NIC" apart from "a non-private NIC exists but
+// its definition is incomplete", and the preflight must treat those differently:
+// the first is unbound, the second is incomplete data.
+func (s Server) NonPrivateNICs() []NIC {
+	out := make([]NIC, 0, len(s.NICs))
+	for _, nic := range s.NICs {
+		if nic.VLAN != nil && linkUUID(nic.VLAN) != "" {
+			continue
+		}
+		out = append(out, nic)
+	}
+	return out
+}
+
 // DriveUUIDs returns the UUIDs of the drives attached to the server, in
 // attachment order.
 func (s Server) DriveUUIDs() []string {

@@ -136,19 +136,32 @@ func (c *Client) Region() Region { return c.binding.Region }
 // sanitized projection. The decoded uuid must match the binding, so a response
 // for another server is rejected rather than silently trusted.
 func (c *Client) GetServer(ctx context.Context) (Server, error) {
+	server, err := c.FetchServer(ctx)
+	if err != nil {
+		return Server{}, err
+	}
+	if err := requireUUID("get_server", c.binding.InstanceUUID, server.UUID); err != nil {
+		return Server{}, err
+	}
+	return server, nil
+}
+
+// FetchServer reads GET /servers/{uuid}/ for the bound instance and returns the
+// sanitized projection without asserting the response uuid.
+//
+// The request still targets only the bound instance's path. The difference from
+// GetServer is what happens when the body claims a different uuid: FetchServer
+// returns the object so the preflight evaluator can diagnose a precise identity
+// mismatch instead of reporting an opaque decode failure. GetServer keeps the
+// strict behaviour for every other caller, and the evaluator performs its own
+// comparison, so neither path trusts an unverified uuid.
+func (c *Client) FetchServer(ctx context.Context) (Server, error) {
 	const op = "get_server"
 	raw, err := c.get(ctx, op, "servers/"+c.binding.InstanceUUID+"/", nil)
 	if err != nil {
 		return Server{}, err
 	}
-	server, err := decodeObject[Server](op, raw)
-	if err != nil {
-		return Server{}, err
-	}
-	if err := requireUUID(op, c.binding.InstanceUUID, server.UUID); err != nil {
-		return Server{}, err
-	}
-	return server, nil
+	return decodeObject[Server](op, raw)
 }
 
 // ListIPsDetail reads GET /ips/detail/ and returns the sanitized IP objects. The

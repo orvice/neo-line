@@ -265,6 +265,29 @@ type Fixture struct {
 	// means the bound instance holds only a transient dynamic address, which is
 	// the default and the realistic shape for a DHCP instance.
 	BoundIPSubscriptionID string
+
+	// ReportedServerUUID, when set, is the uuid the server detail body claims,
+	// which differs from ServerUUID. It models an upstream that answered for a
+	// different object, so an identity check can be exercised.
+	ReportedServerUUID string
+	// NoPublicNIC drops the public NIC entirely, modelling an instance with no
+	// public IPv4.
+	NoPublicNIC bool
+	// OmitIPv4Conf sets ip_v4_conf to null on the public NIC, modelling an
+	// incomplete definition. An absent conf is never an implicit dhcp.
+	OmitIPv4Conf bool
+	// SecondPublicIPv4 adds a second public NIC that runs the given address. Two
+	// public IPv4 NICs make the target address ambiguous.
+	SecondPublicIPv4 string
+	// SystemDriveOnly drops the ephemeral drive from the attachment list, so the
+	// instance has no ephemeral dependency.
+	SystemDriveOnly bool
+	// OmitEphemeralFlag makes the ephemeral drive's runtime block report no
+	// is_ephemeral field, modelling a definition that cannot establish the
+	// property.
+	OmitEphemeralFlag bool
+	// DriveStorageType overrides the system drive's storage medium.
+	DriveStorageType string
 }
 
 var fixtureSet = Fixture{
@@ -287,50 +310,17 @@ var fixtureSet = Fixture{
 // includes sensitive fields on purpose so the client's projection is exercised:
 // vnc_password, meta, owner, permissions, tags, jobs, and pubkeys.
 func (f Fixture) ServerDetail() map[string]any {
+	reportedUUID := f.ServerUUID
+	if f.ReportedServerUUID != "" {
+		reportedUUID = f.ReportedServerUUID
+	}
 	return map[string]any{
-		"uuid":   f.ServerUUID,
-		"name":   "fixture-dynamic-dhcp",
-		"status": "running",
-		"nics": []any{
-			map[string]any{
-				"mac":        "22:b8:8c:17:fe:19",
-				"model":      "virtio",
-				"vlan":       nil,
-				"ip_v4_conf": f.ipv4Conf(),
-				"ip_v6_conf": nil,
-				"runtime": map[string]any{
-					"interface_type": "public",
-					"ip_v4":          map[string]any{"uuid": f.DynamicIP, "resource_uri": "/api/2.0/ips/" + f.DynamicIP + "/"},
-					"ip_v6":          nil,
-					"mac":            "22:b8:8c:17:fe:19",
-				},
-			},
-		},
-		"drives": []any{
-			map[string]any{
-				"boot_order":  1,
-				"device":      "virtio",
-				"dev_channel": "0:0",
-				"drive":       map[string]any{"uuid": f.SystemDriveUUID, "resource_uri": "/api/2.0/drives/" + f.SystemDriveUUID + "/"},
-			},
-			map[string]any{
-				"boot_order":  2,
-				"device":      "virtio",
-				"dev_channel": "0:1",
-				"drive":       map[string]any{"uuid": f.EphemeralDriveUUID, "resource_uri": "/api/2.0/drives/" + f.EphemeralDriveUUID + "/"},
-			},
-		},
-		"runtime": map[string]any{
-			"active_since": "2026-12-01T00:00:00+00:00",
-			"nics": []any{
-				map[string]any{
-					"interface_type": "public",
-					"mac":            "22:b8:8c:17:fe:19",
-					"ip_v4":          map[string]any{"uuid": f.DynamicIP, "resource_uri": "/api/2.0/ips/" + f.DynamicIP + "/"},
-					"ip_v6":          nil,
-				},
-			},
-		},
+		"uuid":         reportedUUID,
+		"name":         "fixture-dynamic-dhcp",
+		"status":       "running",
+		"nics":         f.nics(),
+		"drives":       f.driveAttachments(),
+		"runtime":      f.serverRuntime(),
 		"owner":        map[string]any{"uuid": "c2fc9982-cf2e-434a-bf63-e22a27b39f00", "resource_uri": "/api/2.0/user/c2fc9982-cf2e-434a-bf63-e22a27b39f00/"},
 		"permissions":  []any{},
 		"tags":         []any{},
@@ -339,6 +329,99 @@ func (f Fixture) ServerDetail() map[string]any {
 		"meta":         map[string]any{"description": f.MetaSecret},
 		"vnc_password": f.VNCPassword,
 	}
+}
+
+// nics returns the server's NIC list, honoring the public-NIC scenario knobs.
+func (f Fixture) nics() []any {
+	if f.NoPublicNIC {
+		// A private NIC only: no public IPv4 is configured.
+		return []any{map[string]any{
+			"mac":        "22:b8:8c:17:fe:19",
+			"model":      "virtio",
+			"vlan":       map[string]any{"uuid": "10619300-edda-42ba-91e0-7e3df0689d00", "resource_uri": "/api/2.0/vlans/10619300-edda-42ba-91e0-7e3df0689d00/"},
+			"ip_v4_conf": nil,
+			"ip_v6_conf": nil,
+			"runtime":    nil,
+		}}
+	}
+	var conf any = f.ipv4Conf()
+	if f.OmitIPv4Conf {
+		conf = nil
+	}
+	nics := []any{map[string]any{
+		"mac":        "22:b8:8c:17:fe:19",
+		"model":      "virtio",
+		"vlan":       nil,
+		"ip_v4_conf": conf,
+		"ip_v6_conf": nil,
+		"runtime": map[string]any{
+			"interface_type": "public",
+			"ip_v4":          map[string]any{"uuid": f.DynamicIP, "resource_uri": "/api/2.0/ips/" + f.DynamicIP + "/"},
+			"ip_v6":          nil,
+			"mac":            "22:b8:8c:17:fe:19",
+		},
+	}}
+	if f.SecondPublicIPv4 != "" {
+		nics = append(nics, map[string]any{
+			"mac":        "22:b8:8c:17:fe:20",
+			"model":      "virtio",
+			"vlan":       nil,
+			"ip_v4_conf": map[string]any{"conf": "dhcp", "ip": nil},
+			"ip_v6_conf": nil,
+			"runtime": map[string]any{
+				"interface_type": "public",
+				"ip_v4":          map[string]any{"uuid": f.SecondPublicIPv4, "resource_uri": "/api/2.0/ips/" + f.SecondPublicIPv4 + "/"},
+				"ip_v6":          nil,
+				"mac":            "22:b8:8c:17:fe:20",
+			},
+		})
+	}
+	return nics
+}
+
+// serverRuntime returns the server-level runtime block, which mirrors the public
+// NICs the definition carries.
+func (f Fixture) serverRuntime() any {
+	if f.NoPublicNIC {
+		return nil
+	}
+	nics := []any{map[string]any{
+		"interface_type": "public",
+		"mac":            "22:b8:8c:17:fe:19",
+		"ip_v4":          map[string]any{"uuid": f.DynamicIP, "resource_uri": "/api/2.0/ips/" + f.DynamicIP + "/"},
+		"ip_v6":          nil,
+	}}
+	if f.SecondPublicIPv4 != "" {
+		nics = append(nics, map[string]any{
+			"interface_type": "public",
+			"mac":            "22:b8:8c:17:fe:20",
+			"ip_v4":          map[string]any{"uuid": f.SecondPublicIPv4, "resource_uri": "/api/2.0/ips/" + f.SecondPublicIPv4 + "/"},
+			"ip_v6":          nil,
+		})
+	}
+	return map[string]any{
+		"active_since": "2026-12-01T00:00:00+00:00",
+		"nics":         nics,
+	}
+}
+
+// driveAttachments returns the drive attachment list, honoring SystemDriveOnly.
+func (f Fixture) driveAttachments() []any {
+	out := []any{map[string]any{
+		"boot_order":  1,
+		"device":      "virtio",
+		"dev_channel": "0:0",
+		"drive":       map[string]any{"uuid": f.SystemDriveUUID, "resource_uri": "/api/2.0/drives/" + f.SystemDriveUUID + "/"},
+	}}
+	if f.SystemDriveOnly {
+		return out
+	}
+	return append(out, map[string]any{
+		"boot_order":  2,
+		"device":      "virtio",
+		"dev_channel": "0:1",
+		"drive":       map[string]any{"uuid": f.EphemeralDriveUUID, "resource_uri": "/api/2.0/drives/" + f.EphemeralDriveUUID + "/"},
+	})
 }
 
 // ipv4Conf returns the bound instance's public IPv4 configuration, honoring
@@ -390,6 +473,34 @@ func (f Fixture) IPDetail(ipv4 string) map[string]any {
 // ipObjects returns the listing objects as typed maps so IPDetail can select one
 // without re-declaring the data.
 func (f Fixture) ipObjects() []map[string]any {
+	objects := f.baseIPObjects()
+	if f.NoPublicNIC {
+		// The bound instance holds no address, so its entry is removed.
+		filtered := make([]map[string]any, 0, len(objects))
+		for _, object := range objects {
+			if uuid, _ := object["uuid"].(string); uuid == f.DynamicIP {
+				continue
+			}
+			filtered = append(filtered, object)
+		}
+		objects = filtered
+	}
+	if f.SecondPublicIPv4 != "" {
+		objects = append(objects, map[string]any{
+			"uuid":         f.SecondPublicIPv4,
+			"server":       map[string]any{"uuid": f.ServerUUID, "resource_uri": "/api/2.0/servers/" + f.ServerUUID + "/"},
+			"subscription": nil,
+			"gateway":      "198.51.100.1",
+			"netmask":      24,
+			"nameservers":  []any{"198.51.100.53"},
+			"meta":         map[string]any{},
+		})
+	}
+	return objects
+}
+
+// baseIPObjects is the unmodified three-address listing.
+func (f Fixture) baseIPObjects() []map[string]any {
 	return []map[string]any{
 		{
 			"uuid":         f.DynamicIP,
@@ -440,17 +551,21 @@ func (f Fixture) IPDetailListing() map[string]any {
 // SystemDrive returns a fictional persistent drive body for the bound instance's
 // system drive.
 func (f Fixture) SystemDrive() map[string]any {
+	storageType := "dssd"
+	if f.DriveStorageType != "" {
+		storageType = f.DriveStorageType
+	}
 	return map[string]any{
 		"uuid":         f.SystemDriveUUID,
 		"name":         "fixture-system-drive",
 		"status":       "mounted",
 		"media":        "disk",
 		"size":         21474836480,
-		"storage_type": "dssd",
+		"storage_type": storageType,
 		"runtime": map[string]any{
 			"is_ephemeral":    false,
 			"is_snapshotable": true,
-			"storage_type":    "dssd",
+			"storage_type":    storageType,
 		},
 		"mounted_on": []any{
 			map[string]any{"uuid": f.ServerUUID, "resource_uri": "/api/2.0/servers/" + f.ServerUUID + "/"},
@@ -462,6 +577,16 @@ func (f Fixture) SystemDrive() map[string]any {
 // EphemeralDrive returns a fictional ephemeral (local NVMe) drive body for the
 // bound instance.
 func (f Fixture) EphemeralDrive() map[string]any {
+	runtime := map[string]any{
+		"is_ephemeral":    true,
+		"is_snapshotable": false,
+		"storage_type":    "local_nvme",
+	}
+	if f.OmitEphemeralFlag {
+		// No is_ephemeral field: the property cannot be established from the
+		// definition, which is the shape a fail-closed check must catch.
+		delete(runtime, "is_ephemeral")
+	}
 	return map[string]any{
 		"uuid":         f.EphemeralDriveUUID,
 		"name":         "fixture-ephemeral-drive",
@@ -469,11 +594,7 @@ func (f Fixture) EphemeralDrive() map[string]any {
 		"media":        "disk",
 		"size":         1073741824,
 		"storage_type": "local_nvme",
-		"runtime": map[string]any{
-			"is_ephemeral":    true,
-			"is_snapshotable": false,
-			"storage_type":    "local_nvme",
-		},
+		"runtime":      runtime,
 		"mounted_on": []any{
 			map[string]any{"uuid": f.ServerUUID, "resource_uri": "/api/2.0/servers/" + f.ServerUUID + "/"},
 		},
