@@ -342,7 +342,7 @@ func newIPEnvWithWiring(t *testing.T, wrap bool) *ipEnv {
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, handlerStore, nil, nil, mgr)
+	Register(r, handlerStore, nil, nil, mgr, nil)
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
 
@@ -896,7 +896,7 @@ func TestMCPIPHistoryToolsAbsentWhenDisabled(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, st, nil, nil, nil)
+	Register(r, st, nil, nil, nil, nil)
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
 

@@ -68,6 +68,21 @@ import {
   type CertificateAccessToken as PbCertificateAccessToken,
 } from "@/gen/neoline/v1/certificate_access_token_pb"
 import {
+  IPRotationService,
+  IPRotationProviderKind as PbIPRotationProviderKind,
+  IPRotationOperationStatus as PbIPRotationOpStatus,
+  IPRotationIPState as PbIPRotationIPState,
+  IPRotationExecutionState as PbIPRotationExecState,
+  IPRotationVerificationKind as PbIPRotationVerifKind,
+  IPRotationVerificationState as PbIPRotationVerifState,
+  IPRotationPreflightIssue as PbIPRotationIssue,
+  type IPRotationConfig as PbIPRotationConfig,
+  type IPRotationCurrentIP as PbIPRotationCurrentIP,
+  type IPRotationOperation as PbIPRotationOperation,
+  type IPRotationVerification as PbIPRotationVerification,
+  type PreflightIPRotationResponse as PbIPRotationPreflight,
+} from "@/gen/neoline/v1/ip_rotation_pb"
+import {
   type StatusGroup as PbStatusGroup,
   type StatusServer as PbStatusServer,
   type StatusMonitor as PbStatusMonitor,
@@ -119,6 +134,17 @@ import type {
   UptimeWindow,
   User,
   Visibility,
+  IPRotationConfig,
+  IPRotationCurrentIP,
+  IPRotationOperation,
+  IPRotationOperationStatus,
+  IPRotationExecutionState,
+  IPRotationIPState,
+  IPRotationVerification,
+  IPRotationVerificationKind,
+  IPRotationVerificationState,
+  IPRotationPreflight,
+  IPRotationPreflightIssue,
 } from "./types"
 
 const TOKEN_KEY = "neo-line.token"
@@ -172,6 +198,7 @@ const certAccessTokenClient = createClient(CertificateAccessTokenService, transp
 const mcpClient = createClient(McpTokenService, transport)
 const sshClient = createClient(SshService, transport)
 const auditClient = createClient(AuditLogService, transport)
+const ipRotationClient = createClient(IPRotationService, transport)
 
 function statusFromCode(code: Code): number {
   switch (code) {
@@ -944,6 +971,213 @@ function dnsProviderAccountInit(
   }
 }
 
+
+// ---- IP rotation ----
+
+function ipRotationOpStatusFromProto(v: PbIPRotationOpStatus): IPRotationOperationStatus {
+  switch (v) {
+    case PbIPRotationOpStatus.IP_ROTATION_OPERATION_STATUS_ACCEPTED:
+      return "accepted"
+    case PbIPRotationOpStatus.IP_ROTATION_OPERATION_STATUS_CHANGED:
+      return "changed"
+    case PbIPRotationOpStatus.IP_ROTATION_OPERATION_STATUS_UNCHANGED:
+      return "unchanged"
+    case PbIPRotationOpStatus.IP_ROTATION_OPERATION_STATUS_OUTCOME_UNKNOWN:
+      return "outcome_unknown"
+    case PbIPRotationOpStatus.IP_ROTATION_OPERATION_STATUS_RECOVERY_FAILED:
+      return "recovery_failed"
+    case PbIPRotationOpStatus.IP_ROTATION_OPERATION_STATUS_FAILED:
+      return "failed"
+    case PbIPRotationOpStatus.IP_ROTATION_OPERATION_STATUS_SERVICE_UNRECOVERED:
+      return "service_unrecovered"
+    default:
+      return "unspecified"
+  }
+}
+
+function ipRotationExecStateFromProto(v: PbIPRotationExecState): IPRotationExecutionState {
+  switch (v) {
+    case PbIPRotationExecState.IP_ROTATION_EXECUTION_STATE_PENDING_DISPATCH:
+      return "pending_dispatch"
+    case PbIPRotationExecState.IP_ROTATION_EXECUTION_STATE_DISPATCHING:
+      return "dispatching"
+    case PbIPRotationExecState.IP_ROTATION_EXECUTION_STATE_VERIFYING:
+      return "verifying"
+    case PbIPRotationExecState.IP_ROTATION_EXECUTION_STATE_FINISHED:
+      return "finished"
+    default:
+      return "unspecified"
+  }
+}
+
+function ipRotationIPStateFromProto(v: PbIPRotationIPState): IPRotationIPState {
+  switch (v) {
+    case PbIPRotationIPState.IP_ROTATION_IP_STATE_CONFIRMED:
+      return "confirmed"
+    case PbIPRotationIPState.IP_ROTATION_IP_STATE_UNVERIFIED:
+      return "unverified"
+    default:
+      return "unset"
+  }
+}
+
+function ipRotationVerifStateFromProto(v: PbIPRotationVerifState): IPRotationVerificationState {
+  switch (v) {
+    case PbIPRotationVerifState.IP_ROTATION_VERIFICATION_STATE_PENDING:
+      return "pending"
+    case PbIPRotationVerifState.IP_ROTATION_VERIFICATION_STATE_PASSED:
+      return "passed"
+    case PbIPRotationVerifState.IP_ROTATION_VERIFICATION_STATE_FAILED:
+      return "failed"
+    case PbIPRotationVerifState.IP_ROTATION_VERIFICATION_STATE_SKIPPED:
+      return "skipped"
+    case PbIPRotationVerifState.IP_ROTATION_VERIFICATION_STATE_INCONCLUSIVE:
+      return "inconclusive"
+    default:
+      return "unspecified"
+  }
+}
+
+function ipRotationVerifKindFromProto(v: PbIPRotationVerifKind): IPRotationVerificationKind {
+  switch (v) {
+    case PbIPRotationVerifKind.IP_ROTATION_VERIFICATION_KIND_PROVIDER_ACCEPTED:
+      return "provider_accepted"
+    case PbIPRotationVerifKind.IP_ROTATION_VERIFICATION_KIND_PUBLIC_IP_CHANGED:
+      return "public_ip_changed"
+    case PbIPRotationVerifKind.IP_ROTATION_VERIFICATION_KIND_DDNS_CONVERGED:
+      return "ddns_converged"
+    case PbIPRotationVerifKind.IP_ROTATION_VERIFICATION_KIND_SERVICE_RECOVERED:
+      return "service_recovered"
+    default:
+      return "unspecified"
+  }
+}
+
+function ipRotationIssueFromProto(v: PbIPRotationIssue): IPRotationPreflightIssue {
+  switch (v) {
+    case PbIPRotationIssue.IP_ROTATION_PREFLIGHT_ISSUE_CONFIG_MISSING:
+      return "config_missing"
+    case PbIPRotationIssue.IP_ROTATION_PREFLIGHT_ISSUE_CONFIG_DISABLED:
+      return "config_disabled"
+    case PbIPRotationIssue.IP_ROTATION_PREFLIGHT_ISSUE_CONFIG_INCOMPLETE:
+      return "config_incomplete"
+    case PbIPRotationIssue.IP_ROTATION_PREFLIGHT_ISSUE_SERVER_DISABLED:
+      return "server_disabled"
+    case PbIPRotationIssue.IP_ROTATION_PREFLIGHT_ISSUE_CURRENT_IP_UNSET:
+      return "current_ip_unset"
+    case PbIPRotationIssue.IP_ROTATION_PREFLIGHT_ISSUE_CURRENT_IP_UNVERIFIED:
+      return "current_ip_unverified"
+    case PbIPRotationIssue.IP_ROTATION_PREFLIGHT_ISSUE_OPERATION_IN_FLIGHT:
+      return "operation_in_flight"
+    case PbIPRotationIssue.IP_ROTATION_PREFLIGHT_ISSUE_CREDENTIAL_UNAVAILABLE:
+      return "credential_unavailable"
+    default:
+      return "unspecified"
+  }
+}
+
+function ipRotationConfigFromProto(c: PbIPRotationConfig): IPRotationConfig {
+  return {
+    server_id: c.serverId,
+    enabled: c.enabled,
+    provider_kind: c.providerKind === PbIPRotationProviderKind.IP_ROTATION_PROVIDER_KIND_HTTP_POST ? "http_post" : "unspecified",
+    endpoint_configured: c.endpointConfigured,
+    endpoint_host: c.endpointHost || undefined,
+    credential_ref: c.credentialRef || undefined,
+    timeout_seconds: c.timeoutSeconds,
+    success_status_codes: [...c.successStatusCodes],
+    response_ip_field: c.responseIpField || undefined,
+    ddns_hostname: c.ddnsHostname || undefined,
+    rotation_group: c.rotationGroup || undefined,
+    verify_https_configured: c.verifyHttpsConfigured,
+    verify_https_host: c.verifyHttpsHost || undefined,
+    verification_timeout_seconds: c.verificationTimeoutSeconds,
+    verification_interval_seconds: c.verificationIntervalSeconds,
+    revision: Number(c.revision),
+    created_at: iso(c.createdAt),
+    updated_at: iso(c.updatedAt),
+  }
+}
+
+function ipRotationCurrentIPFromProto(c?: PbIPRotationCurrentIP): IPRotationCurrentIP {
+  if (!c) return { server_id: "", state: "unset" }
+  return {
+    server_id: c.serverId,
+    address: c.address || undefined,
+    state: ipRotationIPStateFromProto(c.state),
+    observed_at: iso(c.observedAt),
+    last_operation_id: c.lastOperationId || undefined,
+  }
+}
+
+function ipRotationVerificationFromProto(v: PbIPRotationVerification): IPRotationVerification {
+  return {
+    kind: ipRotationVerifKindFromProto(v.kind),
+    state: ipRotationVerifStateFromProto(v.state),
+    attempts: v.attempts || undefined,
+    last_checked_at: iso(v.lastCheckedAt),
+    detail: v.detail || undefined,
+  }
+}
+
+function ipRotationOperationFromProto(op: PbIPRotationOperation): IPRotationOperation {
+  return {
+    id: op.id,
+    server_id: op.serverId,
+    idempotency_key: op.idempotencyKey,
+    status: ipRotationOpStatusFromProto(op.status),
+    execution_state: ipRotationExecStateFromProto(op.executionState),
+    authorization: {
+      actor: op.authorization?.actor ?? "",
+      authorized_by: op.authorization?.authorizedBy || undefined,
+      source: op.authorization?.source || undefined,
+      authorized_at: iso(op.authorization?.authorizedAt),
+      reason: op.authorization?.reason || undefined,
+      endpoint_host: op.authorization?.endpointHost || undefined,
+      server_host: op.authorization?.serverHost || undefined,
+      expected_current_ip: op.authorization?.expectedCurrentIp ?? "",
+      config_revision: Number(op.authorization?.configRevision ?? 0),
+      ddns_hostname: op.authorization?.ddnsHostname || undefined,
+      verify_https_host: op.authorization?.verifyHttpsHost || undefined,
+      verification_timeout_seconds: op.authorization?.verificationTimeoutSeconds || undefined,
+    },
+    previous_ip: op.previousIp,
+    result_ip: op.resultIp || undefined,
+    observed_ip: op.observedIp || undefined,
+    provider_http_status: op.providerHttpStatus || undefined,
+    error_code: op.errorCode ? op.errorCode.toString() : undefined,
+    summary: op.summary || undefined,
+    verifications: op.verifications.length
+      ? op.verifications.map(ipRotationVerificationFromProto)
+      : undefined,
+    created_at: iso(op.createdAt) ?? "",
+    updated_at: iso(op.updatedAt) ?? "",
+    finished_at: iso(op.finishedAt),
+    dispatched_at: iso(op.dispatchedAt),
+    verification_deadline_at: iso(op.verificationDeadlineAt),
+    next_verification_at: iso(op.nextVerificationAt),
+  }
+}
+
+function ipRotationPreflightFromProto(p: PbIPRotationPreflight): IPRotationPreflight {
+  return {
+    eligible: p.eligible,
+    issues: p.issues.map(ipRotationIssueFromProto),
+    current_ip: p.currentIp ? ipRotationCurrentIPFromProto(p.currentIp) : undefined,
+    config: p.config ? ipRotationConfigFromProto(p.config) : undefined,
+    in_flight_operation_id: p.inFlightOperationId || undefined,
+    checked_at: iso(p.checkedAt),
+    confirmation_id: p.confirmationId || undefined,
+    confirmation_expires_at: iso(p.confirmationExpiresAt),
+    expected_previous_ip: p.expectedPreviousIp || undefined,
+    target_endpoint_host: p.targetEndpointHost || undefined,
+    ddns_hostname: p.ddnsHostname || undefined,
+    verify_https_host: p.verifyHttpsHost || undefined,
+    verification_timeout_seconds: p.verificationTimeoutSeconds || undefined,
+    impact_summary: p.impactSummary || undefined,
+  }
+}
+
 interface ListResponse {
   next_page_token: string
 }
@@ -1545,6 +1779,134 @@ export const api = {
       return {
         results: res.results.map(checkResultFromProto),
         next_page_token: res.nextPageToken,
+      }
+    }),
+  // IP rotation
+  getIPRotation: (serverId: string) =>
+    call<{ config?: IPRotationConfig; current_ip: IPRotationCurrentIP }>(async () => {
+      const res = await ipRotationClient.getIPRotationConfig({ serverId })
+      return {
+        config: res.config ? ipRotationConfigFromProto(res.config) : undefined,
+        current_ip: ipRotationCurrentIPFromProto(res.currentIp),
+      }
+    }),
+  upsertIPRotationConfig: (body: {
+    server_id: string
+    enabled: boolean
+    credential_ref?: string
+    endpoint_url?: string
+    timeout_seconds?: number
+    success_status_codes?: number[]
+    response_ip_field?: string
+    ddns_hostname?: string
+    rotation_group?: string
+    verify_https_url?: string
+    clear_verify_https_url?: boolean
+    verification_timeout_seconds?: number
+    verification_interval_seconds?: number
+  }) =>
+    call<{ config: IPRotationConfig }>(async () => {
+      const res = await ipRotationClient.upsertIPRotationConfig({
+        config: {
+          $typeName: "neoline.v1.IPRotationConfig",
+          serverId: body.server_id,
+          enabled: body.enabled,
+          providerKind: PbIPRotationProviderKind.IP_ROTATION_PROVIDER_KIND_HTTP_POST,
+          credentialRef: body.credential_ref ?? "",
+          timeoutSeconds: body.timeout_seconds ?? 0,
+          successStatusCodes: body.success_status_codes ?? [],
+          responseIpField: body.response_ip_field ?? "",
+          ddnsHostname: body.ddns_hostname ?? "",
+          rotationGroup: body.rotation_group ?? "",
+          verificationTimeoutSeconds: body.verification_timeout_seconds ?? 0,
+          verificationIntervalSeconds: body.verification_interval_seconds ?? 0,
+          endpointConfigured: false,
+          endpointHost: "",
+          revision: 0n,
+          verifyHttpsConfigured: false,
+          verifyHttpsHost: "",
+        },
+        secrets: {
+          $typeName: "neoline.v1.IPRotationConfigSecrets",
+          endpointUrl: body.endpoint_url ?? "",
+          verifyHttpsUrl: body.verify_https_url ?? "",
+          clearVerifyHttpsUrl: body.clear_verify_https_url ?? false,
+        },
+      })
+      return { config: ipRotationConfigFromProto(res.config!) }
+    }),
+  deleteIPRotationConfig: (serverId: string) =>
+    call<void>(async () => {
+      await ipRotationClient.deleteIPRotationConfig({ serverId })
+    }),
+  setIPRotationCurrentIP: (serverId: string, address: string) =>
+    call<{ current_ip: IPRotationCurrentIP }>(async () => {
+      const res = await ipRotationClient.setIPRotationCurrentIP({ serverId, address })
+      return { current_ip: ipRotationCurrentIPFromProto(res.currentIp) }
+    }),
+  preflightIPRotation: (serverId: string) =>
+    call<{ preflight: IPRotationPreflight }>(async () => {
+      const res = await ipRotationClient.preflightIPRotation({ serverId })
+      return { preflight: ipRotationPreflightFromProto(res) }
+    }),
+  submitIPRotation: (
+    serverId: string,
+    body: {
+      idempotency_key: string
+      expected_current_ip: string
+      reason?: string
+      confirmation_id: string
+    }
+  ) =>
+    call<{ operation: IPRotationOperation; replayed: boolean }>(async () => {
+      const res = await ipRotationClient.submitIPRotation({
+        serverId,
+        idempotencyKey: body.idempotency_key,
+        expectedCurrentIp: body.expected_current_ip,
+        reason: body.reason ?? "",
+        confirmationId: body.confirmation_id,
+      })
+      return {
+        operation: ipRotationOperationFromProto(res.operation!),
+        replayed: res.replayed,
+      }
+    }),
+  listIPRotationOperations: (
+    serverId: string,
+    query?: { page_token?: string; page_size?: number }
+  ) =>
+    call<ListResponse & { operations: IPRotationOperation[] }>(async () => {
+      const res = await ipRotationClient.listIPRotationOperations({
+        serverId,
+        pageToken: query?.page_token ?? "",
+        pageSize: query?.page_size ?? 0,
+      })
+      return {
+        operations: res.operations.map(ipRotationOperationFromProto),
+        next_page_token: res.nextPageToken,
+      }
+    }),
+  getIPRotationOperation: (serverId: string, operationId: string) =>
+    call<{ operation: IPRotationOperation }>(async () => {
+      const res = await ipRotationClient.getIPRotationOperation({ serverId, operationId })
+      return { operation: ipRotationOperationFromProto(res.operation!) }
+    }),
+  resolveIPRotationOperation: (
+    serverId: string,
+    operationId: string,
+    body?: { observed_ip?: string; confirm_observed_ip?: boolean; mark_recovery_failed?: boolean }
+  ) =>
+    call<{ operation: IPRotationOperation; resolved: boolean }>(async () => {
+      const res = await ipRotationClient.resolveIPRotationOperation({
+        serverId,
+        operationId,
+        observedIp: body?.observed_ip ?? "",
+        confirmObservedIp: body?.confirm_observed_ip ?? false,
+        markRecoveryFailed: body?.mark_recovery_failed ?? false,
+      })
+      return {
+        operation: ipRotationOperationFromProto(res.operation!),
+        resolved: res.resolved,
       }
     }),
 }

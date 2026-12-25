@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -253,13 +254,15 @@ func TestDispatchFlowSurvivesChannelFailure(t *testing.T) {
 	d.deliveries.Wait()
 }
 
+// failingThenOKSender fails its first call and succeeds afterwards. Channels are
+// delivered concurrently, so the counter is atomic: the test asserts "both
+// channels were attempted", not which one happened to go first.
 type failingThenOKSender struct {
-	calls int
+	calls atomic.Int64
 }
 
 func (f *failingThenOKSender) Send(_ store.AlertChannel, _ notify.Delivery) error {
-	f.calls++
-	if f.calls == 1 {
+	if f.calls.Add(1) == 1 {
 		return errors.New("transient failure")
 	}
 	return nil
@@ -278,8 +281,8 @@ func TestDispatchFlowDoesNotBlockOnChannelFailure(t *testing.T) {
 	d.OnMonitorStatusChange(context.Background(), flowMonitor(), "Healthy", "Down", time.Now())
 	d.deliveries.Wait()
 
-	if fail.calls != 2 {
-		t.Fatalf("sender calls = %d, want 2 (both channels attempted despite first failure)", fail.calls)
+	if got := fail.calls.Load(); got != 2 {
+		t.Fatalf("sender calls = %d, want 2 (both channels attempted despite first failure)", got)
 	}
 }
 

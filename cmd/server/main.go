@@ -19,6 +19,9 @@ import (
 	"github.com/orvice/neo-line/internal/bootstrap"
 	"github.com/orvice/neo-line/internal/certmanager"
 	"github.com/orvice/neo-line/internal/connectapi"
+	"github.com/orvice/neo-line/internal/iprotation"
+	"github.com/orvice/neo-line/internal/iprotation/executor"
+	"github.com/orvice/neo-line/internal/iprotation/httppost"
 	"github.com/orvice/neo-line/internal/mcpserver"
 	"github.com/orvice/neo-line/internal/scheduler"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
@@ -27,11 +30,12 @@ import (
 )
 
 type runtimeConfig struct {
-	Mongo     mongoConfig     `yaml:"mongo"`
-	Redis     redisConfig     `yaml:"redis"`
-	Archive   archiveConfig   `yaml:"archive"`
-	SSH       sshConfig       `yaml:"ssh"`
-	IPHistory ipHistoryConfig `yaml:"ip_history"`
+	Mongo      mongoConfig      `yaml:"mongo"`
+	Redis      redisConfig      `yaml:"redis"`
+	Archive    archiveConfig    `yaml:"archive"`
+	SSH        sshConfig        `yaml:"ssh"`
+	IPHistory  ipHistoryConfig  `yaml:"ip_history"`
+	IPRotation ipRotationConfig `yaml:"ip_rotation"`
 }
 
 // ipHistoryConfig holds the DDNS IP tracking runtime parameters that are not
@@ -56,6 +60,27 @@ type ipHistoryConfig struct {
 	PollIntervalSeconds int `yaml:"poll_interval_seconds"`
 	// LeaseDurationSeconds is how long one replica owns a tracker per attempt.
 	LeaseDurationSeconds int `yaml:"lease_duration_seconds"`
+}
+
+// ipRotationConfig tunes the manual public-IPv4 rotation executor. All fields
+// are optional; the defaults are safe for a single replica and for several.
+type ipRotationConfig struct {
+	// AllowInsecureHTTP permits http:// provider endpoints. Local simulators
+	// only; production must keep it false so endpoints are https.
+	AllowInsecureHTTP bool `yaml:"allow_insecure_http"`
+	// AllowPrivateDestinations permits loopback/private provider destinations.
+	// Local simulators only.
+	AllowPrivateDestinations bool `yaml:"allow_private_destinations"`
+	// PollIntervalSeconds is how often the executor runs a pass. Default 5.
+	PollIntervalSeconds int `yaml:"poll_interval_seconds"`
+	// ConfirmationTTLSeconds is how long a preflight confirmation stays usable.
+	// Default 120.
+	ConfirmationTTLSeconds int `yaml:"confirmation_ttl_seconds"`
+	// DispatchLeaseSeconds bounds how long a dispatch marker is trusted before
+	// a takeover concludes the sender died. Default 120.
+	DispatchLeaseSeconds int `yaml:"dispatch_lease_seconds"`
+	// Disabled turns the executor off entirely; the API then fails closed.
+	Disabled bool `yaml:"disabled"`
 }
 
 type sshConfig struct {
@@ -110,6 +135,7 @@ func main() {
 	var certRunnerCancel context.CancelFunc
 	var sshRunner *nlssh.Runner
 	var sshJobs *sshjob.Manager
+	var ipRotationExec *executor.Service
 	var archiver archive.Archiver = archive.Noop{}
 	archiveEnabled := false
 	appCfg := &runtimeConfig{}
@@ -119,6 +145,9 @@ func main() {
 	schedDone := make(chan struct{})
 	certReconcilerDone := make(chan struct{})
 	ipHistoryCtx, cancelIPHistory := context.WithCancel(context.Background())
+	// ipRotationDone closes when the rotation executor's loop returns, so
+	// teardown can wait for an in-flight POST before closing MongoDB.
+	ipRotationDone := make(chan struct{})
 
 	config := &app.Config{
 		Service: "neo-line",
@@ -135,8 +164,8 @@ func main() {
 			// worker is disabled, which makes the API report Unimplemented and
 			// keeps the MCP tools unregistered.
 			ipMgr := ipHistoryRuntime.ManagerOrNil()
-			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner, ipMgr)
-			mcpserver.Register(r, apiStore, sshRunner, sshJobs, ipMgr)
+			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner, ipMgr, ipRotationExec)
+			mcpserver.Register(r, apiStore, sshRunner, sshJobs, ipMgr, ipRotationExec)
 		},
 		InitFunc: []func() error{
 			func() error {
@@ -171,6 +200,14 @@ func main() {
 				}
 				if err := mongoStore.EnsureResultIndexes(ctx); err != nil {
 					return fmt.Errorf("ensure result indexes: %w", err)
+				}
+				if err := mongoStore.EnsureIPRotationIndexes(ctx); err != nil {
+					return fmt.Errorf("ensure ip rotation indexes: %w", err)
+				}
+				if n, err := mongoStore.ScrubLegacyIPRotationSecrets(ctx); err != nil {
+					return fmt.Errorf("scrub legacy ip rotation secrets: %w", err)
+				} else if n > 0 {
+					log.Printf("ip rotation: removed legacy inline secrets from %d config(s); they are disabled until re-configured with credential_ref", n)
 				}
 				if err := bootstrapAdmin(ctx, mongoStore); err != nil {
 					return fmt.Errorf("bootstrap admin user: %w", err)
@@ -223,6 +260,43 @@ func main() {
 				if err != nil {
 					return err
 				}
+
+				// The IP rotation executor is the only path that can send a
+				// rotation POST. Its credential resolver reads the deployment's
+				// environment, never MongoDB.
+				if appCfg.IPRotation.Disabled {
+					log.Println("ip rotation executor disabled by configuration")
+				} else {
+					factory := ipRotationProviderFactory{inner: &httppost.Factory{
+						Configs:     mongoStore,
+						Credentials: httppost.EnvCredentialResolver{},
+						Policy: httppost.Policy{
+							AllowInsecureHTTP:        appCfg.IPRotation.AllowInsecureHTTP,
+							AllowPrivateDestinations: appCfg.IPRotation.AllowPrivateDestinations,
+							Logger:                   slog.Default().With("component", "ip-rotation-provider"),
+						},
+					}}
+					ipRotationExec = executor.New(
+						mongoStore,
+						factory,
+						executor.NetObserver{
+							AllowPrivateDestinations: appCfg.IPRotation.AllowPrivateDestinations,
+						},
+						func(ctx context.Context, ref string) error {
+							_, err := (httppost.EnvCredentialResolver{}).Resolve(ctx, ref)
+							return err
+						},
+						slog.Default().With("component", "ip-rotation-executor"),
+						executor.Config{
+							PollInterval:             time.Duration(appCfg.IPRotation.PollIntervalSeconds) * time.Second,
+							ConfirmationTTL:          time.Duration(appCfg.IPRotation.ConfirmationTTLSeconds) * time.Second,
+							DispatchLease:            time.Duration(appCfg.IPRotation.DispatchLeaseSeconds) * time.Second,
+							AllowInsecureHTTP:        appCfg.IPRotation.AllowInsecureHTTP,
+							AllowPrivateDestinations: appCfg.IPRotation.AllowPrivateDestinations,
+						},
+					)
+					log.Println("ip rotation executor enabled")
+				}
 				return nil
 			},
 			func() error {
@@ -242,6 +316,14 @@ func main() {
 					sched.Start(schedCtx)
 					close(schedDone)
 				}()
+				if ipRotationExec != nil {
+					go func() {
+						ipRotationExec.Run(schedCtx)
+						close(ipRotationDone)
+					}()
+				} else {
+					close(ipRotationDone)
+				}
 				return nil
 			},
 		},
@@ -293,6 +375,14 @@ func main() {
 				case <-schedDone:
 				case <-time.After(15 * time.Second):
 					log.Println("scheduler shutdown timed out")
+				}
+				// Wait for the rotation executor too: it may be inside the one
+				// POST an operation is allowed, and its result must be recorded
+				// before the client closes. A provider timeout bounds this.
+				select {
+				case <-ipRotationDone:
+				case <-time.After(70 * time.Second):
+					log.Println("ip rotation executor shutdown timed out")
 				}
 				// Wait for the archiver to drain and flush any buffered
 				// results before the process exits.
@@ -357,4 +447,19 @@ func bootstrapAdmin(ctx context.Context, st store.Store) error {
 	}
 	log.Printf("admin user ensured: %s", email)
 	return nil
+}
+
+// ipRotationProviderFactory adapts httppost.Factory to executor.ProviderFactory.
+// The factory returns a concrete *httppost.Provider so its own tests stay
+// straightforward; the executor only needs the iprotation.Provider contract.
+type ipRotationProviderFactory struct {
+	inner *httppost.Factory
+}
+
+func (f ipRotationProviderFactory) ProviderFor(ctx context.Context, serverID string, wantRevision uint64) (iprotation.Provider, error) {
+	provider, err := f.inner.ProviderFor(ctx, serverID, wantRevision)
+	if err != nil {
+		return nil, err
+	}
+	return provider, nil
 }

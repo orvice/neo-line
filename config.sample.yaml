@@ -57,6 +57,17 @@ redis:
 #   known_hosts_path: "/etc/neo-line/known_hosts"  # 启用 SSH 时必须配置
 #   insecure_skip_host_key: false             # 显式跳过主机密钥校验，仅限受信任内网/本地开发
 
+# Server 公网 IP 轮换执行器（可选）。默认启用；凭据只从环境变量读取，
+# 不写入 MongoDB 或本文件。credential_ref "tw1-token" 对应
+# NEOLINE_IP_ROTATION_CREDENTIAL_TW1_TOKEN。
+# ip_rotation:
+#   disabled: false                    # 关闭后 Admin API 与 MCP 均返回 failed_precondition
+#   poll_interval_seconds: 5           # 执行器轮询间隔
+#   confirmation_ttl_seconds: 120      # 预检确认有效期，过期需重新预检
+#   dispatch_lease_seconds: 120        # 已发送标记的信任时长，超过后由只读核查接管
+#   allow_insecure_http: false         # 仅本地模拟：允许 http:// 端点
+#   allow_private_destinations: false  # 仅本地模拟：允许回环/内网端点
+
 # 日志。
 log:
   level: "info"    # debug / info / warn / error

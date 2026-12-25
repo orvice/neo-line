@@ -30,6 +30,7 @@ import { MonitorForm } from "@/components/monitor-form"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { CertificateAccessTokenPanel } from "@/components/certificate-access-token-panel"
 import { ServerIPHistoryPanel } from "@/components/server-ip-history-panel"
+import { IPRotationPanel } from "@/components/ip-rotation-panel"
 import { TableSkeleton } from "@/components/table-skeleton"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -179,6 +180,7 @@ export function ServerDetailPage() {
           {user?.role === "admin" && (
             <TabsTrigger value="ip-history">公网 IP 历史</TabsTrigger>
           )}
+          <TabsTrigger value="ip-rotation">IP Rotation</TabsTrigger>
         </TabsList>
 
         <TabsContent value="monitors">
@@ -395,6 +397,23 @@ export function ServerDetailPage() {
             />
           </TabsContent>
         )}
+        <TabsContent value="ip-rotation">
+          <IPRotationPanel
+            serverId={serverId}
+            canView={
+              user?.role === "admin" ||
+              user?.role === "ip_rotation_viewer" ||
+              user?.role === "ip_rotation_configurator" ||
+              user?.role === "ip_rotation_operator"
+            }
+            canConfigure={
+              user?.role === "admin" || user?.role === "ip_rotation_configurator"
+            }
+            canExecute={
+              user?.role === "admin" || user?.role === "ip_rotation_operator"
+            }
+          />
+        </TabsContent>
       </Tabs>
 
       <MonitorForm

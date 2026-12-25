@@ -44,7 +44,7 @@ func newIPHistoryEnv(t *testing.T) *ipHistoryEnv {
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, st, nil, nil, mgr)
+	Register(r, st, nil, nil, mgr, nil)
 	return &ipHistoryEnv{store: st, resolver: resolver, manager: mgr, router: r}
 }
 
@@ -610,7 +610,7 @@ func TestIPHistoryNotOnPublicStatusPage(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, st, nil, nil, nil)
+	Register(r, st, nil, nil, nil, nil)
 
 	post := func(token string) *httptest.ResponseRecorder {
 		payload, err := json.Marshal(map[string]any{})
@@ -753,7 +753,7 @@ func TestIPHistoryDisabledManagerReportsUnimplemented(t *testing.T) {
 	})
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, st, nil, nil, nil)
+	Register(r, st, nil, nil, nil, nil)
 
 	payload, err := json.Marshal(map[string]any{"serverId": "srv_1"})
 	if err != nil {
@@ -781,7 +781,7 @@ func TestIPHistoryStoreWithoutHistoryCapability(t *testing.T) {
 	}
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, st, nil, nil, nil)
+	Register(r, st, nil, nil, nil, nil)
 
 	payload, _ := json.Marshal(map[string]any{"serverId": "srv_1"})
 	req := httptest.NewRequest(http.MethodPost,

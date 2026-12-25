@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/orvice/neo-line/internal/iphistory"
+	"github.com/orvice/neo-line/internal/iprotation/executor"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/sshjob"
 	"github.com/orvice/neo-line/internal/statusview"
@@ -20,9 +21,11 @@ import (
 // is non-nil, SSH command tools (ssh_exec, ssh_test_connection) are registered;
 // when jobs is also non-nil, the asynchronous long-running command tools
 // (ssh_exec_start, ssh_job_get, ssh_job_cancel, ssh_job_list) are registered.
-func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager) *mcp.Server {
+// When ipRotation is non-nil, the IP rotation tools are registered. When
+// ipHistory is nil the DDNS tracking tools are not registered at all.
+func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager, ipRotation *executor.Service) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "neo-line", Version: "v1.0.0"}, nil)
-	t := &tools{store: st, ssh: ssh, jobs: jobs, ipHistory: ipHistory}
+	t := &tools{store: st, ssh: ssh, jobs: jobs, ipHistory: ipHistory, ipRotation: ipRotation}
 
 	addAuditedTool(srv, &mcp.Tool{
 		Name:        "list_servers",
@@ -195,14 +198,19 @@ func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistor
 	// deployment with the feature disabled exposes no misleading capability.
 	t.registerIPHistoryTools(srv)
 
+	if ipRotation != nil {
+		registerIPRotationTools(srv, st, t)
+	}
+
 	return srv
 }
 
 type tools struct {
-	store     store.Store
-	ssh       *nlssh.Runner
-	jobs      *sshjob.Manager
-	ipHistory *iphistory.Manager
+	store      store.Store
+	ssh        *nlssh.Runner
+	jobs       *sshjob.Manager
+	ipHistory  *iphistory.Manager
+	ipRotation *executor.Service
 }
 
 type emptyInput struct{}

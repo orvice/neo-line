@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/orvice/neo-line/internal/certmanager"
 	"github.com/orvice/neo-line/internal/iphistory"
+	"github.com/orvice/neo-line/internal/iprotation/executor"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/store"
 	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
@@ -21,11 +22,12 @@ const BasePath = "/api/grpc"
 
 // Service implements every neoline.v1 Connect handler against the store.
 type Service struct {
-	store        store.Store
-	certManager  *certmanager.Manager
-	ssh          *nlssh.Runner
-	ipHistory    *iphistory.Manager
-	loginLimiter *loginLimiter
+	store          store.Store
+	certManager    *certmanager.Manager
+	ssh            *nlssh.Runner
+	ipHistory      *iphistory.Manager
+	ipRotationExec *executor.Service
+	loginLimiter   *loginLimiter
 }
 
 // New builds the Connect service. ipHistory may be nil when the DDNS observation
@@ -35,9 +37,19 @@ func New(st store.Store, certMgr *certmanager.Manager, ssh *nlssh.Runner, ipHist
 	return &Service{store: st, certManager: certMgr, ssh: ssh, ipHistory: ipHistory, loginLimiter: newLoginLimiter()}
 }
 
+// WithIPRotation attaches the IP rotation executor, enabling the
+// IPRotationService handlers. Without it those procedures fail closed.
+func (s *Service) WithIPRotation(exec *executor.Service) *Service {
+	s.ipRotationExec = exec
+	return s
+}
+
 // Register mounts the Connect handlers on the Gin engine under BasePath.
-func Register(r *gin.Engine, st store.Store, certMgr *certmanager.Manager, ssh *nlssh.Runner, ipHistory *iphistory.Manager) {
-	svc := New(st, certMgr, ssh, ipHistory)
+//
+// ipHistory may be nil when the DDNS observation worker is disabled. ipRotation
+// may be nil too; the IPRotationService handlers then fail closed.
+func Register(r *gin.Engine, st store.Store, certMgr *certmanager.Manager, ssh *nlssh.Runner, ipHistory *iphistory.Manager, ipRotation *executor.Service) {
+	svc := New(st, certMgr, ssh, ipHistory).WithIPRotation(ipRotation)
 	// Audit must wrap auth so rejected (unauthenticated/forbidden) calls are
 	// recorded too; auth fills the session holder for actor attribution.
 	opts := connect.WithInterceptors(svc.auditInterceptor(), svc.authInterceptor())
@@ -58,6 +70,7 @@ func Register(r *gin.Engine, st store.Store, certMgr *certmanager.Manager, ssh *
 	mux.Handle(neolinev1connect.NewMcpTokenServiceHandler(svc, opts))
 	mux.Handle(neolinev1connect.NewSshServiceHandler(svc, opts))
 	mux.Handle(neolinev1connect.NewServerIPHistoryServiceHandler(svc, opts))
+	mux.Handle(neolinev1connect.NewIPRotationServiceHandler(svc, opts))
 	mux.Handle(neolinev1connect.NewDataServiceHandler(svc, opts, connect.WithReadMaxBytes(16<<20)))
 
 	certDistSvc := &ServerCertService{parent: svc}

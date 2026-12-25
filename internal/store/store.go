@@ -778,7 +778,9 @@ func valueOr(value, fallback string) string {
 }
 
 func IsNotFound(err error) bool {
-	return errors.Is(err, mongo.ErrNoDocuments)
+	return errors.Is(err, mongo.ErrNoDocuments) ||
+		errors.Is(err, ErrIPRotationConfigNotFound) ||
+		errors.Is(err, ErrIPRotationOperationNotFound)
 }
 
 func (s *MongoStore) servers() *mongo.Collection   { return s.database.Collection("servers") }
