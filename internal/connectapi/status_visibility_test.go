@@ -38,7 +38,7 @@ func newStatusEnv(t *testing.T) *statusEnv {
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, store.WithStatusViewInvalidation(mem), nil, nil)
+	Register(r, store.WithStatusViewInvalidation(mem), nil, nil, nil, nil)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	base := srv.URL + BasePath

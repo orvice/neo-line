@@ -474,3 +474,141 @@ export interface StatusGroup {
 export interface StatusOverview {
   groups: StatusGroup[]
 }
+
+// ---- IP rotation ----
+
+export type IPRotationIPState = "unset" | "confirmed" | "unverified"
+
+export type IPRotationOperationStatus =
+  | "accepted"
+  | "changed"
+  | "unchanged"
+  | "outcome_unknown"
+  | "recovery_failed"
+  | "failed"
+  | "service_unrecovered"
+  | "unspecified"
+
+export type IPRotationExecutionState =
+  | "pending_dispatch"
+  | "dispatching"
+  | "verifying"
+  | "finished"
+  | "unspecified"
+
+export type IPRotationVerificationState =
+  | "pending"
+  | "passed"
+  | "failed"
+  | "skipped"
+  | "inconclusive"
+  | "unspecified"
+
+export type IPRotationVerificationKind =
+  | "provider_accepted"
+  | "public_ip_changed"
+  | "ddns_converged"
+  | "service_recovered"
+  | "unspecified"
+
+export type IPRotationPreflightIssue =
+  | "config_missing"
+  | "config_disabled"
+  | "config_incomplete"
+  | "server_disabled"
+  | "current_ip_unset"
+  | "current_ip_unverified"
+  | "operation_in_flight"
+  | "credential_unavailable"
+  | "unspecified"
+
+export interface IPRotationConfig {
+  server_id: string
+  enabled: boolean
+  provider_kind: string
+  endpoint_configured: boolean
+  endpoint_host?: string
+  credential_ref?: string
+  timeout_seconds: number
+  success_status_codes: number[]
+  response_ip_field?: string
+  ddns_hostname?: string
+  rotation_group?: string
+  verify_https_configured: boolean
+  verify_https_host?: string
+  verification_timeout_seconds: number
+  verification_interval_seconds: number
+  revision: number
+  created_at?: string
+  updated_at?: string
+}
+
+export interface IPRotationCurrentIP {
+  server_id: string
+  address?: string
+  state: IPRotationIPState
+  observed_at?: string
+  last_operation_id?: string
+}
+
+export interface IPRotationVerification {
+  kind: IPRotationVerificationKind
+  state: IPRotationVerificationState
+  attempts?: number
+  last_checked_at?: string
+  detail?: string
+}
+
+export interface IPRotationAuthorization {
+  actor: string
+  authorized_by?: string
+  source?: string
+  authorized_at?: string
+  reason?: string
+  endpoint_host?: string
+  server_host?: string
+  expected_current_ip: string
+  config_revision: number
+  ddns_hostname?: string
+  verify_https_host?: string
+  verification_timeout_seconds?: number
+}
+
+export interface IPRotationOperation {
+  id: string
+  server_id: string
+  idempotency_key: string
+  status: IPRotationOperationStatus
+  execution_state: IPRotationExecutionState
+  authorization: IPRotationAuthorization
+  previous_ip: string
+  result_ip?: string
+  observed_ip?: string
+  provider_http_status?: number
+  error_code?: string
+  summary?: string
+  verifications?: IPRotationVerification[]
+  created_at: string
+  updated_at: string
+  finished_at?: string
+  dispatched_at?: string
+  verification_deadline_at?: string
+  next_verification_at?: string
+}
+
+export interface IPRotationPreflight {
+  eligible: boolean
+  issues: IPRotationPreflightIssue[]
+  current_ip?: IPRotationCurrentIP
+  config?: IPRotationConfig
+  in_flight_operation_id?: string
+  checked_at?: string
+  confirmation_id?: string
+  confirmation_expires_at?: string
+  expected_previous_ip?: string
+  target_endpoint_host?: string
+  ddns_hostname?: string
+  verify_https_host?: string
+  verification_timeout_seconds?: number
+  impact_summary?: string
+}

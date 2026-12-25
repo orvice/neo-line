@@ -87,7 +87,8 @@ func (s *MongoStore) DeleteMcpToken(ctx context.Context, id string) error {
 	if res.DeletedCount == 0 {
 		return mongo.ErrNoDocuments
 	}
-	return nil
+	// A revoked token must not keep its refresh_server_ip authorization.
+	return s.deleteServerIPRefreshGrantsForToken(ctx, id)
 }
 
 // CountMcpTokens returns the number of stored MCP tokens. The MCP endpoint uses

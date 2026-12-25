@@ -1,0 +1,193 @@
+syntax = "proto3";
+
+package neoline.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+
+// ServerIPObservationHealth is the outcome of the most recent DDNS observation
+// for one Server. It never describes the Server's own health status.
+//
+// A failed observation only moves the health to ERROR: the last known good
+// IPv4/IPv6 address set is kept and no history entry is written.
+enum ServerIPObservationHealth {
+  SERVER_IP_OBSERVATION_HEALTH_UNSPECIFIED = 0;
+  // No observation has run yet for this tracker.
+  SERVER_IP_OBSERVATION_HEALTH_UNKNOWN = 1;
+  // The most recent observation resolved at least one address family.
+  SERVER_IP_OBSERVATION_HEALTH_HEALTHY = 2;
+  // The most recent observation failed. Previously observed addresses are
+  // still reported unchanged.
+  SERVER_IP_OBSERVATION_HEALTH_ERROR = 3;
+}
+
+// ChangeSource explains what recorded a history entry. Entries are written by
+// DDNS sampling, which carries no external evidence, so they are recorded as
+// CHANGE_SOURCE_UNKNOWN. Clients can never write this field.
+enum ChangeSource {
+  // Wire default. Treated the same as CHANGE_SOURCE_UNKNOWN.
+  CHANGE_SOURCE_UNSPECIFIED = 0;
+  // Observed by sampling, with no external evidence for the change.
+  CHANGE_SOURCE_UNKNOWN = 1;
+}
+
+// ServerIPTracker is the per-Server DDNS tracking configuration together with
+// the last valid observation. Exactly one tracker exists per Server.
+//
+// Addresses are DNS observations only. They are never treated as the actual
+// cloud address of the Server and never trigger a server IP rotation.
+message ServerIPTracker {
+  string server_id = 1;
+  // ddns_host is the normalized DDNS hostname being sampled. It is always a
+  // domain name: bare IPv4/IPv6 literals are rejected.
+  string ddns_host = 2;
+  // enabled gates the background sampler. Manual admin refresh works
+  // regardless of this flag.
+  bool enabled = 3;
+  // interval_seconds is the base sampling period. The effective next sample
+  // also follows the observed DNS TTL.
+  uint32 interval_seconds = 4;
+  // ipv4_addresses / ipv6_addresses are the last valid observation, sorted and
+  // deduplicated. A failed observation never clears them.
+  repeated string ipv4_addresses = 5;
+  repeated string ipv6_addresses = 6;
+  ServerIPObservationHealth health = 7;
+  // consecutive_failures resets to 0 on the first successful observation.
+  uint32 consecutive_failures = 8;
+  // last_error is the most recent failure summary, cleared on success.
+  string last_error = 9;
+  google.protobuf.Timestamp last_observed_at = 10;
+  google.protobuf.Timestamp last_success_at = 11;
+  // last_ttl_seconds is the DNS TTL observed with the last successful lookup.
+  uint32 last_ttl_seconds = 12;
+  google.protobuf.Timestamp next_sample_at = 13;
+  google.protobuf.Timestamp created_at = 14;
+  google.protobuf.Timestamp updated_at = 15;
+}
+
+// ServerIPHistoryEntry is one recorded change of the tracked address set. An
+// entry is only written when the normalized set is first established or
+// actually changes; repeated identical observations do not append rows.
+message ServerIPHistoryEntry {
+  string id = 1;
+  string server_id = 2;
+  string ddns_host = 3;
+  // previous_* is the set before this change. Empty for the first entry.
+  repeated string previous_ipv4 = 4;
+  repeated string previous_ipv6 = 5;
+  // current_* is the set recorded by this change.
+  repeated string current_ipv4 = 6;
+  repeated string current_ipv6 = 7;
+  uint32 ttl_seconds = 8;
+  google.protobuf.Timestamp observed_at = 9;
+  ChangeSource change_source = 10;
+  // operation_id is reserved for read-only correlation with a future server IP
+  // rotation operation. Sampling writes an empty value; no client may write or
+  // modify it.
+  string operation_id = 11;
+}
+
+message GetServerIPTrackerRequest {
+  string server_id = 1;
+}
+
+message GetServerIPTrackerResponse {
+  ServerIPTracker tracker = 1;
+}
+
+// UpsertServerIPTracker replaces the whole tracking configuration. Saving a
+// configuration re-arms the sampler, so the next background run picks the
+// tracker up immediately. Changing ddns_host discards the previously observed
+// addresses because they describe a different host.
+message UpsertServerIPTrackerRequest {
+  string server_id = 1;
+  string ddns_host = 2;
+  bool enabled = 3;
+  uint32 interval_seconds = 4;
+}
+
+message UpsertServerIPTrackerResponse {
+  ServerIPTracker tracker = 1;
+}
+
+// DeleteServerIPTracker stops tracking and removes the tracker. Recorded
+// history is kept until it expires.
+message DeleteServerIPTrackerRequest {
+  string server_id = 1;
+}
+
+message DeleteServerIPTrackerResponse {}
+
+message ListServerIPHistoryRequest {
+  string server_id = 1;
+  uint32 page_size = 2;
+  string page_token = 3;
+  // operation_id narrows the page to entries correlated with one operation.
+  string operation_id = 4;
+}
+
+message ListServerIPHistoryResponse {
+  repeated ServerIPHistoryEntry entries = 1;
+  string next_page_token = 2;
+}
+
+// RefreshServerIP samples the configured DDNS host once, outside the schedule.
+// It never rotates a server IP: it only re-observes DNS and reports the result.
+message RefreshServerIPRequest {
+  string server_id = 1;
+}
+
+message RefreshServerIPResponse {
+  ServerIPTracker tracker = 1;
+  // changed is true when this refresh recorded a history entry.
+  bool changed = 2;
+  // history_entry is set only when changed is true.
+  ServerIPHistoryEntry history_entry = 3;
+}
+
+// ServerIPRefreshGrant authorizes one MCP token to call the refresh_server_ip
+// MCP tool. Read-only MCP callers never inherit this grant.
+message ServerIPRefreshGrant {
+  string mcp_token_id = 1;
+  string mcp_token_name = 2;
+  string granted_by = 3;
+  google.protobuf.Timestamp created_at = 4;
+}
+
+message ListServerIPRefreshGrantsRequest {}
+
+message ListServerIPRefreshGrantsResponse {
+  repeated ServerIPRefreshGrant grants = 1;
+}
+
+message GrantServerIPRefreshRequest {
+  string mcp_token_id = 1;
+}
+
+message GrantServerIPRefreshResponse {
+  ServerIPRefreshGrant grant = 1;
+}
+
+message RevokeServerIPRefreshRequest {
+  string mcp_token_id = 1;
+}
+
+message RevokeServerIPRefreshResponse {}
+
+// ServerIPHistoryService tracks a DDNS host's IPv4/IPv6 address set per Server
+// and exposes the paginated change history. It never changes a Server, its
+// monitors or its health status, and it never rotates a server IP.
+//
+// All methods require the admin role: the data is operational and is never
+// exposed on the public status page.
+service ServerIPHistoryService {
+  rpc GetServerIPTracker(GetServerIPTrackerRequest) returns (GetServerIPTrackerResponse) {}
+  rpc UpsertServerIPTracker(UpsertServerIPTrackerRequest) returns (UpsertServerIPTrackerResponse) {}
+  rpc DeleteServerIPTracker(DeleteServerIPTrackerRequest) returns (DeleteServerIPTrackerResponse) {}
+  rpc ListServerIPHistory(ListServerIPHistoryRequest) returns (ListServerIPHistoryResponse) {}
+  rpc RefreshServerIP(RefreshServerIPRequest) returns (RefreshServerIPResponse) {}
+  rpc ListServerIPRefreshGrants(ListServerIPRefreshGrantsRequest) returns (ListServerIPRefreshGrantsResponse) {}
+  rpc GrantServerIPRefresh(GrantServerIPRefreshRequest) returns (GrantServerIPRefreshResponse) {}
+  rpc RevokeServerIPRefresh(RevokeServerIPRefreshRequest) returns (RevokeServerIPRefreshResponse) {}
+}

@@ -111,6 +111,63 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 - 严禁按 Server 名称或主机名模糊匹配，也严禁自动创建 Server。
 - 当前**无管理 API 或 MCP 工具**，需直接维护集合。
 
+## ServerIPTracker
+
+**ServerIPTracker** 是按 Server 追踪一个 DDNS 主机名的观测配置与状态：DDNS 主机、采样间隔、启停标志、**最后一次有效**的 IPv4/IPv6 地址集合、观测健康（`Unknown` / `Healthy` / `Error`）、连续失败次数、错误摘要、观测/成功时间、DNS TTL 与下次采样时间。
+
+要点：
+
+- 每 Server **至多一条**（`server_ip_trackers` collection，`server_id` 唯一索引）。
+- 记录的是 **DNS 观测值**，**不是**云端实际公网地址；**绝不触发换 IP**。
+- **永久保留最后有效值**：历史记录因保留期过期后，当前地址仍可读。
+- 失败观测只更新健康与错误摘要，**从不覆盖** `ipv4_addresses` / `ipv6_addresses` / `last_success_at` / `last_ttl_seconds`。
+- 多副本通过 `lease_owner` / `lease_expires_at` / `version` 做原子租约与 CAS；这些字段不对 API 暴露。
+
+与 **Server** 的关系：通过 `server_id` 单向引用，**不修改** `servers` 文档结构与 `server.proto`。删除 Server 时级联删除 tracker。
+
+## ServerIPHistoryEntry
+
+**ServerIPHistoryEntry** 是一次 DDNS 地址集合变更的不可变记录：变更前后的 IPv4/IPv6 集合、观测 TTL、观测时间、`change_source` 与只读预留的 `operation_id`。
+
+要点：
+
+- 仅在规范化后的地址集合（排序去重、忽略乱序）**首次建立或实际变化**时追加；重复采样不写行。
+- 客户端**不能**新增、修改或删除历史；`change_source` 恒为 `Unknown`（DNS 采样无外部证据），`operation_id` 采样永远为空。
+- 历史存于独立 `server_ip_history` collection，带 `observed_at` 上的 TTL 索引，**默认保留 365 天**（可配置 `ip_history.retention_days`）。
+- 删除 Server 时级联删除其历史。
+
+## IPRotationConfig
+
+**IPRotationConfig** 是一台 Server 的公网 IPv4 轮换配置（Provider 类型、端点、凭据引用、超时、成功状态码、DDNS 名、互斥组与换 IP 后验证参数）。每台 Server 一份，以 `server_id` 关联，存于 `ip_rotation_configs`，不写入通用 `Server` 文档。
+
+要点：
+
+- 不保存授权材料（ADR-0006）：没有内联凭据，授权只能经 `credential_ref` 从运行时 Secret 存储解析；`endpoint_url` 与 `verify_https_url` 都只是不带 userinfo / query / fragment / token 的位置，读取只返回 `endpoint_configured`、`endpoint_host`、`verify_https_configured`、`verify_https_host` 与 `credential_ref`。
+- `revision` 每次变更加一；操作在授权时记录所用 revision，执行前再比对一次。
+- 首版只有手动触发，没有自动触发开关。
+- 执行只接受已存配置绑定（`httppost.Binding`）：调用方不能提供 URL、Host 或 Header；两台 Server 各用各自的绑定与凭据。
+- `rotation_group` 把同一物理机的多个逻辑入口归到一个 **轮换槽位**，槽位是互斥的最小单位（见 [ADR-0007](./docs/adr/0007-ip-rotation-at-most-once-execution.md)）。
+
+## IPRotationOperation
+
+**IPRotationOperation** 是一次公网 IPv4 轮换尝试的脱敏历史记录，含冻结的授权快照、幂等键、前后 IP、执行状态、逐项验证与受限的错误码 / 摘要。状态为 `accepted`、`changed`、`unchanged`、`failed`、`service_unrecovered`、`outcome_unknown`、`recovery_failed`。
+
+要点：
+
+- 只有 `changed` 是成功：地址变化且所有已配置验证通过。HTTP 2xx 只是「服务商已受理」。
+- `accepted` 与 `outcome_unknown` 占用该槽位唯一的进行中位置；未解决的不明结果会阻止新的轮换。
+- `execution_state`（`pending_dispatch` / `dispatching` / `verifying` / `finished`）是至多一次投递的标记；`dispatching` 永不重发，只能只读核查。
+- 从不保存端点、凭据、请求体或原始 Provider 响应。
+- 与 **CertificateOperation** 独立：不使用 lease，也不共享状态定义。
+
+## IPRotationConfirmation
+
+**IPRotationConfirmation** 是预检产生、提交消费的短期一次性确认，绑定 Server、当前 IPv4、配置版本、轮换槽位与确认的人类管理员。存于 `ip_rotation_confirmations`，默认 120 秒有效，TTL 索引自动过期；`consumed_at` 以 compare-and-set 设置，因此同一份确认只能提交一次。MCP 提交必须携带由人类管理员创建的确认，token 不能自行授权。
+
+## IPRotationCurrentIP
+
+**IPRotationCurrentIP** 是 Server 当前记录的公网 IPv4 及可信度（`unset` / `confirmed` / `unverified`）。只有 `confirmed` 且与请求中的 `expected_current_ip` 一致时才允许提交轮换；结果不明或恢复失败后变为 `unverified`，需管理员重新确认。
+
 ## Visibility
 
 **Visibility** 是 Server 和 Monitor 上的状态页可见性设置，取值 `public`（默认，游客和登录用户均可见）或 `login_required`（仅登录可见）。
@@ -129,3 +186,6 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 - [ADR-0002：active/previous 单文档双版本模型](./docs/adr/0002-active-previous-single-document.md)
 - [ADR-0003：独立 Server 分发 Token](./docs/adr/0003-server-certificate-distribution-token.md)
 - [ADR-0004：独立 Certificate Reconciler](./docs/adr/0004-certificate-reconciler.md)
+- [ADR-0005：IP 轮换的单槽位互斥与不明结果](./docs/adr/0005-ip-rotation-single-slot-and-unknown-outcome.md)
+- [ADR-0006：IP 轮换配置不在 MongoDB 中保存授权材料](./docs/adr/0006-ip-rotation-no-authorization-in-mongodb.md)
+- [ADR-0007：IP 轮换的至多一次执行与预检确认](./docs/adr/0007-ip-rotation-at-most-once-execution.md)

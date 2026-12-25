@@ -54,7 +54,7 @@ func newAlertEnv(t *testing.T) *alertEnv {
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, sessions, nil, nil, WithGrafanaAlertQuery(mem))
+	Register(r, sessions, nil, nil, nil, nil, WithGrafanaAlertQuery(mem))
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return &alertEnv{
@@ -780,7 +780,7 @@ func TestGrafanaAlertFailsClosedWithoutQuery(t *testing.T) {
 	// No WithGrafanaAlertQuery: the procedures exist but have no backend.
 	Register(r, &sessionStore{sessions: map[string]store.Session{
 		alertAdminToken: {Token: alertAdminToken, Role: store.RoleAdmin},
-	}}, nil, nil)
+	}}, nil, nil, nil, nil)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	client := neolinev1connect.NewGrafanaAlertServiceClient(srv.Client(), srv.URL+BasePath)
@@ -802,7 +802,7 @@ func TestGrafanaAlertCallsAreAudited(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, auditor, nil, nil, WithGrafanaAlertQuery(mem))
+	Register(r, auditor, nil, nil, nil, nil, WithGrafanaAlertQuery(mem))
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	client := neolinev1connect.NewGrafanaAlertServiceClient(srv.Client(), srv.URL+BasePath)
@@ -901,7 +901,7 @@ func TestGrafanaAlertServiceAgainstMongo(t *testing.T) {
 	r := gin.New()
 	Register(r, &sessionStore{sessions: map[string]store.Session{
 		alertAdminToken: {Token: alertAdminToken, Role: store.RoleAdmin, Email: "admin@example.com"},
-	}}, nil, nil, WithGrafanaAlertQuery(alertStore))
+	}}, nil, nil, nil, nil, WithGrafanaAlertQuery(alertStore))
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	client2 := neolinev1connect.NewGrafanaAlertServiceClient(srv.Client(), srv.URL+BasePath)

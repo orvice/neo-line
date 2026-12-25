@@ -21,6 +21,9 @@ import (
 	"github.com/orvice/neo-line/internal/certmanager"
 	"github.com/orvice/neo-line/internal/connectapi"
 	"github.com/orvice/neo-line/internal/grafanawebhook"
+	"github.com/orvice/neo-line/internal/iprotation"
+	"github.com/orvice/neo-line/internal/iprotation/executor"
+	"github.com/orvice/neo-line/internal/iprotation/httppost"
 	"github.com/orvice/neo-line/internal/mcpserver"
 	"github.com/orvice/neo-line/internal/scheduler"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
@@ -33,6 +36,8 @@ type runtimeConfig struct {
 	Redis          redisConfig          `yaml:"redis"`
 	Archive        archiveConfig        `yaml:"archive"`
 	SSH            sshConfig            `yaml:"ssh"`
+	IPHistory      ipHistoryConfig      `yaml:"ip_history"`
+	IPRotation     ipRotationConfig     `yaml:"ip_rotation"`
 	GrafanaWebhook grafanaWebhookConfig `yaml:"grafana_webhook"`
 }
 
@@ -59,6 +64,51 @@ type grafanaWebhookConfig struct {
 	MaxBodyBytes int64 `yaml:"max_body_bytes"`
 	// MaxAlertsPerBatch caps alerts in one delivery. Zero uses 100.
 	MaxAlertsPerBatch int `yaml:"max_alerts_per_batch"`
+}
+
+// ipHistoryConfig holds the DDNS IP tracking runtime parameters that are not
+// monitoring business configuration, so they may live in Butterfly config.
+type ipHistoryConfig struct {
+	// Enabled gates the background DDNS sampler. Nil keeps it enabled; it only
+	// queries DNS for Servers an admin explicitly configured.
+	Enabled *bool `yaml:"enabled"`
+	// RetentionDays is how long server_ip_history rows are kept. Zero keeps
+	// store.DefaultIPHistoryRetentionDays (365 days).
+	RetentionDays int `yaml:"retention_days"`
+	// DNSServers overrides the recursive resolvers. Empty reads
+	// /etc/resolv.conf.
+	DNSServers []string `yaml:"dns_servers"`
+	// DNSTimeoutSeconds bounds one lookup.
+	DNSTimeoutSeconds int `yaml:"dns_timeout_seconds"`
+	// MinSampleIntervalSeconds / MaxSampleIntervalSeconds clamp the cadence
+	// derived from the observed DNS TTL. Zero keeps 60s / 300s.
+	MinSampleIntervalSeconds int `yaml:"min_sample_interval_seconds"`
+	MaxSampleIntervalSeconds int `yaml:"max_sample_interval_seconds"`
+	// PollIntervalSeconds is how often the worker looks for due trackers.
+	PollIntervalSeconds int `yaml:"poll_interval_seconds"`
+	// LeaseDurationSeconds is how long one replica owns a tracker per attempt.
+	LeaseDurationSeconds int `yaml:"lease_duration_seconds"`
+}
+
+// ipRotationConfig tunes the manual public-IPv4 rotation executor. All fields
+// are optional; the defaults are safe for a single replica and for several.
+type ipRotationConfig struct {
+	// AllowInsecureHTTP permits http:// provider endpoints. Local simulators
+	// only; production must keep it false so endpoints are https.
+	AllowInsecureHTTP bool `yaml:"allow_insecure_http"`
+	// AllowPrivateDestinations permits loopback/private provider destinations.
+	// Local simulators only.
+	AllowPrivateDestinations bool `yaml:"allow_private_destinations"`
+	// PollIntervalSeconds is how often the executor runs a pass. Default 5.
+	PollIntervalSeconds int `yaml:"poll_interval_seconds"`
+	// ConfirmationTTLSeconds is how long a preflight confirmation stays usable.
+	// Default 120.
+	ConfirmationTTLSeconds int `yaml:"confirmation_ttl_seconds"`
+	// DispatchLeaseSeconds bounds how long a dispatch marker is trusted before
+	// a takeover concludes the sender died. Default 120.
+	DispatchLeaseSeconds int `yaml:"dispatch_lease_seconds"`
+	// Disabled turns the executor off entirely; the API then fails closed.
+	Disabled bool `yaml:"disabled"`
 }
 
 type sshConfig struct {
@@ -109,9 +159,11 @@ func main() {
 
 	var mongoStore *store.MongoStore
 	var certRuntime *bootstrap.CertificateRuntime
+	var ipHistoryRuntime *bootstrap.IPHistoryRuntime
 	var certRunnerCancel context.CancelFunc
 	var sshRunner *nlssh.Runner
 	var sshJobs *sshjob.Manager
+	var ipRotationExec *executor.Service
 	var archiver archive.Archiver = archive.Noop{}
 	var webhookHandler *grafanawebhook.Handler
 	// grafanaAlertQuery backs the read-only admin RPC and MCP alert tools. It is
@@ -126,6 +178,10 @@ func main() {
 	archiveDone := make(chan struct{})
 	schedDone := make(chan struct{})
 	certReconcilerDone := make(chan struct{})
+	ipHistoryCtx, cancelIPHistory := context.WithCancel(context.Background())
+	// ipRotationDone closes when the rotation executor's loop returns, so
+	// teardown can wait for an in-flight POST before closing MongoDB.
+	ipRotationDone := make(chan struct{})
 
 	config := &app.Config{
 		Service: "neo-line",
@@ -137,11 +193,16 @@ func main() {
 			// Writes made through the API, config import and MCP must retire
 			// cached status overviews immediately (visibility can tighten).
 			apiStore := store.WithStatusViewInvalidation(mongoStore)
+			// The DDNS observation manager is wired by InitFunc, which the
+			// framework runs before this Router callback. It is nil when the
+			// worker is disabled, which makes the API report Unimplemented and
+			// keeps the MCP tools unregistered.
+			ipMgr := ipHistoryRuntime.ManagerOrNil()
 			// The alert query surface is read-only and admin-only on the Connect
 			// side; it can never write, rotate an IP, or call a provider.
-			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner,
+			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner, ipMgr, ipRotationExec,
 				connectapi.WithGrafanaAlertQuery(grafanaAlertQuery))
-			mcpserver.Register(r, apiStore, sshRunner, sshJobs,
+			mcpserver.Register(r, apiStore, sshRunner, sshJobs, ipMgr, ipRotationExec,
 				mcpserver.WithGrafanaAlertQuery(grafanaAlertQuery))
 			// Grafana alert webhook receiver. Mounted only when a secret is
 			// configured: an endpoint that can only reject is not mounted, so
@@ -176,11 +237,22 @@ func main() {
 				if err := bootstrap.EnsureCertificateIndexes(ctx, mongoStore); err != nil {
 					return err
 				}
+				if err := bootstrap.EnsureServerIPHistoryIndexes(ctx, mongoStore, appCfg.IPHistory.RetentionDays); err != nil {
+					return err
+				}
 				if err := mongoStore.EnsureMcpTokenIndexes(ctx); err != nil {
 					return fmt.Errorf("ensure mcp token indexes: %w", err)
 				}
 				if err := mongoStore.EnsureResultIndexes(ctx); err != nil {
 					return fmt.Errorf("ensure result indexes: %w", err)
+				}
+				if err := mongoStore.EnsureIPRotationIndexes(ctx); err != nil {
+					return fmt.Errorf("ensure ip rotation indexes: %w", err)
+				}
+				if n, err := mongoStore.ScrubLegacyIPRotationSecrets(ctx); err != nil {
+					return fmt.Errorf("scrub legacy ip rotation secrets: %w", err)
+				} else if n > 0 {
+					log.Printf("ip rotation: removed legacy inline secrets from %d config(s); they are disabled until re-configured with credential_ref", n)
 				}
 				if err := bootstrapAdmin(ctx, mongoStore); err != nil {
 					return fmt.Errorf("bootstrap admin user: %w", err)
@@ -228,12 +300,65 @@ func main() {
 					grafanaAlertQuery = grafanawebhook.NewMongoStore(db)
 				}
 				certRuntime = bootstrap.InitCertificates(mongoStore, corelog.FromContext(context.Background()))
+				ipHistoryRuntime, err = bootstrap.InitIPHistory(bootstrap.IPHistoryConfig{
+					Enabled:                  appCfg.IPHistory.Enabled,
+					RetentionDays:            appCfg.IPHistory.RetentionDays,
+					DNSServers:               appCfg.IPHistory.DNSServers,
+					DNSTimeoutSeconds:        appCfg.IPHistory.DNSTimeoutSeconds,
+					MinSampleIntervalSeconds: appCfg.IPHistory.MinSampleIntervalSeconds,
+					MaxSampleIntervalSeconds: appCfg.IPHistory.MaxSampleIntervalSeconds,
+					PollIntervalSeconds:      appCfg.IPHistory.PollIntervalSeconds,
+					LeaseDurationSeconds:     appCfg.IPHistory.LeaseDurationSeconds,
+				}, mongoStore, corelog.FromContext(context.Background()))
+				if err != nil {
+					return err
+				}
+
+				// The IP rotation executor is the only path that can send a
+				// rotation POST. Its credential resolver reads the deployment's
+				// environment, never MongoDB.
+				if appCfg.IPRotation.Disabled {
+					log.Println("ip rotation executor disabled by configuration")
+				} else {
+					factory := ipRotationProviderFactory{inner: &httppost.Factory{
+						Configs:     mongoStore,
+						Credentials: httppost.EnvCredentialResolver{},
+						Policy: httppost.Policy{
+							AllowInsecureHTTP:        appCfg.IPRotation.AllowInsecureHTTP,
+							AllowPrivateDestinations: appCfg.IPRotation.AllowPrivateDestinations,
+							Logger:                   slog.Default().With("component", "ip-rotation-provider"),
+						},
+					}}
+					ipRotationExec = executor.New(
+						mongoStore,
+						factory,
+						executor.NetObserver{
+							AllowPrivateDestinations: appCfg.IPRotation.AllowPrivateDestinations,
+						},
+						func(ctx context.Context, ref string) error {
+							_, err := (httppost.EnvCredentialResolver{}).Resolve(ctx, ref)
+							return err
+						},
+						slog.Default().With("component", "ip-rotation-executor"),
+						executor.Config{
+							PollInterval:             time.Duration(appCfg.IPRotation.PollIntervalSeconds) * time.Second,
+							ConfirmationTTL:          time.Duration(appCfg.IPRotation.ConfirmationTTLSeconds) * time.Second,
+							DispatchLease:            time.Duration(appCfg.IPRotation.DispatchLeaseSeconds) * time.Second,
+							AllowInsecureHTTP:        appCfg.IPRotation.AllowInsecureHTTP,
+							AllowPrivateDestinations: appCfg.IPRotation.AllowPrivateDestinations,
+						},
+					)
+					log.Println("ip rotation executor enabled")
+				}
 				return nil
 			},
 			func() error {
 				certCtx, cancel := context.WithCancel(schedCtx)
 				certRunnerCancel = cancel
 				certRuntime.StartBackground(certCtx, certReconcilerDone)
+				// DDNS IP tracking samples only Servers an admin explicitly
+				// configured, and never touches the monitor scheduler.
+				ipHistoryRuntime.StartBackground(ipHistoryCtx)
 				go func() {
 					archiver.Run(schedCtx)
 					close(archiveDone)
@@ -244,6 +369,14 @@ func main() {
 					sched.Start(schedCtx)
 					close(schedDone)
 				}()
+				if ipRotationExec != nil {
+					go func() {
+						ipRotationExec.Run(schedCtx)
+						close(ipRotationDone)
+					}()
+				} else {
+					close(ipRotationDone)
+				}
 				return nil
 			},
 		},
@@ -259,6 +392,23 @@ func main() {
 				cancelSched()
 				if certRunnerCancel != nil {
 					certRunnerCancel()
+				}
+				if ipHistoryRuntime != nil && ipHistoryRuntime.ManagerOrNil() != nil {
+					// Shutdown order matters. The poll loop is tracked by the
+					// worker's task WaitGroup and only exits on ctx.Done(), so it
+					// must be cancelled BEFORE waiting — otherwise the wait can
+					// never observe it finish and blocks for the whole timeout.
+					//
+					// Stop admission first, cancel the loop so it can observe
+					// Done, then wait for the loop and any in-flight attempt. Each
+					// in-flight attempt runs on a detached, lease-bounded context,
+					// so cancelling here does not abort its commit or orphan the
+					// tracker lease.
+					ipHistoryRuntime.StopClaiming()
+					cancelIPHistory()
+					ipWaitCtx, ipWaitCancel := context.WithTimeout(context.Background(), 30*time.Second)
+					ipHistoryRuntime.Teardown(ipWaitCtx)
+					ipWaitCancel()
 				}
 				if certRuntime != nil && certRuntime.Manager != nil {
 					certRuntime.Manager.SetClaimingLeases(false)
@@ -278,6 +428,14 @@ func main() {
 				case <-schedDone:
 				case <-time.After(15 * time.Second):
 					log.Println("scheduler shutdown timed out")
+				}
+				// Wait for the rotation executor too: it may be inside the one
+				// POST an operation is allowed, and its result must be recorded
+				// before the client closes. A provider timeout bounds this.
+				select {
+				case <-ipRotationDone:
+				case <-time.After(70 * time.Second):
+					log.Println("ip rotation executor shutdown timed out")
 				}
 				// Wait for the archiver to drain and flush any buffered
 				// results before the process exits.
@@ -409,4 +567,19 @@ func initGrafanaWebhook(ctx context.Context, cfg grafanaWebhookConfig, mongoStor
 	*out = handler
 	log.Println("grafana webhook receiver enabled at " + grafanawebhook.WebhookPath)
 	return nil
+}
+
+// ipRotationProviderFactory adapts httppost.Factory to executor.ProviderFactory.
+// The factory returns a concrete *httppost.Provider so its own tests stay
+// straightforward; the executor only needs the iprotation.Provider contract.
+type ipRotationProviderFactory struct {
+	inner *httppost.Factory
+}
+
+func (f ipRotationProviderFactory) ProviderFor(ctx context.Context, serverID string, wantRevision uint64) (iprotation.Provider, error) {
+	provider, err := f.inner.ProviderFor(ctx, serverID, wantRevision)
+	if err != nil {
+		return nil, err
+	}
+	return provider, nil
 }

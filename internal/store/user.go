@@ -20,6 +20,13 @@ import (
 const (
 	RoleAdmin = "admin"
 
+	// Scoped IP rotation roles let deployments separate read-only visibility,
+	// configuration management, and rotation execution without granting full
+	// admin rights. RoleAdmin implicitly holds all three capabilities.
+	RoleIPRotationViewer       = "ip_rotation_viewer"
+	RoleIPRotationConfigurator = "ip_rotation_configurator"
+	RoleIPRotationOperator     = "ip_rotation_operator"
+
 	// SessionTTL is how long an issued login token stays valid.
 	SessionTTL = 24 * time.Hour
 

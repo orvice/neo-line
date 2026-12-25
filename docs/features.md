@@ -185,6 +185,32 @@ Down > Critical > Warning > Unknown > Healthy
 
 每台 server 可以关联多个 monitor。一个 monitor 对应一个具体端口或 endpoint 探测。
 
+## Server IP 轮换
+
+**状态：** 已实现（T1–T6）：数据模型与契约、HTTP POST Provider、异步执行与恢复、Admin API、管理界面、MCP 工具与文档
+
+支持对单台 Server 手动更换公网 IPv4（首版仅 TW1、VN1，共用 HTTP POST Provider，各自独立配置）。**不** 支持自动触发，也不接 Grafana、CloudSigma 或通用工作流。
+
+用户目标：管理员在 Server 详情页发起一次 **经确认** 的换 IP，查看真实进度、结果和脱敏历史，并且能区分「服务商已受理」「公网 IP 已变化」「业务已恢复」。同一台物理服务器的多个逻辑入口不会重复触发。
+
+已落地：
+
+- `IPRotationService` Protobuf 契约（配置、预检、提交、进度、历史、人工核查）与 Go / TypeScript 绑定；全部 RPC 仅 Admin 可调用
+- MongoDB collection：`ip_rotation_configs`（只存合规端点与 `credential_ref`）、`ip_rotation_states`（当前 IP 及可信度）、`ip_rotation_operations`（脱敏历史、授权快照与逐项验证）、`ip_rotation_confirmations`（短期、一次性确认，TTL 索引自动过期）
+- 操作状态：`accepted`、`changed`、`unchanged`、`failed`、`service_unrecovered`、`outcome_unknown`、`recovery_failed`。只有 `changed` 表示 **成功**；HTTP 2xx 仅是「服务商已受理」
+- 存储约束：幂等键按 Server 唯一；每个 **轮换槽位**（Server，或同一 `rotation_group` 的全部逻辑入口）同时最多一个进行中操作
+- 异步执行（`internal/iprotation/executor`）：发送前以 compare-and-set 持久化执行意图（`pending_dispatch → dispatching`），因此并发提交、重复点击、多副本与租约接管都不会产生第二次 POST；崩溃或超时后只做只读核查，禁止重发，未解除不确定状态前阻止新操作
+- 验证可重试、换 IP 请求不可重试：分别记录「服务商受理」「公网 IP 变化」「DDNS 收敛」「业务 HTTPS/TLS 恢复」，全部通过才报告 `changed`；地址已变但验证未通过则为 `service_unrecovered`
+- 脱敏：读取接口不返回端点 URL 或业务校验 URL；MongoDB 不保存内联凭据或带授权的 URL（[ADR-0006](./adr/0006-ip-rotation-no-authorization-in-mongodb.md)）；操作历史、审计元数据不含端点、凭据、请求体或原始响应
+- HTTP POST Provider（`internal/iprotation/httppost`）：两台 Server 共用实现、各自独立绑定；只按已存配置构造，调用方不能传入 URL
+  - 默认策略：仅 `https`、TLS 1.2+ 且始终校验证书；拒绝回环、内网、链路本地、CGNAT 等目的地址（在拨号时按解析后的 IP 检查）；不跟随重定向；不使用代理
+  - 超时默认 15 秒（1–60 秒）、响应最多读取 64 KiB；每次 `Submit` 只发送 **一次** POST，不重试，连接建立后的任何失败一律视为 `outcome_unknown`
+  - 凭据 **只** 能以 `credential_ref`（环境变量 `NEOLINE_IP_ROTATION_CREDENTIAL_<REF>`）引用；内联凭据被拒绝，含 userinfo / query / fragment / token 形 path 的端点被拒绝；启动时清理遗留的内联凭据与带授权的端点；端点与凭据在日志、错误、JSON、`fmt` 输出中一律显示为 `[redacted]`
+- 管理界面：Server 详情页新增「IP Rotation」页签，展示配置状态、当前 IP、进度、逐项验证与历史；提交前展示目标端点、旧 IP 与验证要求；覆盖无权限、未配置、重复提交、确认失效、结果未知与服务未恢复
+- MCP 工具：`get_ip_rotation`、`list_ip_rotation_operations`、`preflight_ip_rotation`、`submit_ip_rotation`、`get_ip_rotation_operation`、`resolve_ip_rotation_operation`。与 Admin API 共用同一授权与验证逻辑；`preflight_ip_rotation` / `submit_ip_rotation` 必须给出确认换 IP 的 **人类管理员**（`confirmed_by`），MCP token 不能自行授权
+
+详见 [Server IP 轮换 — 契约、执行与运维](./server-ip-rotation.md)。
+
 ## 端口探测
 
 ### Monitor 通用模型
@@ -910,6 +936,8 @@ neo-line 基于官方 `github.com/modelcontextprotocol/go-sdk` 暴露一个 MCP�
 - `list_monitors_by_group`：列出指定分组下的 monitor（跨 server）。
 - `list_notify_groups`：列出所有通知组及其通道。
 - `get_notify_group`：按 `notify_group_id` 查询单个通知组。
+- `get_server_ip`：查询 server 的 DDNS IP 追踪状态（追踪主机、最后有效 IPv4/IPv6、观测健康与失败次数、观测/成功时间、DNS TTL）。仅 DNS 观测值，不代表云端实际地址。未配置追踪时返回 `tracked=false` 而非报错。
+- `list_server_ip_history`：分页列出 server 的 DDNS 地址集合变更历史（最新在前），支持可选 `operation_id` 过滤。仅在集合首次建立或实际变化时写行。
 
 写入工具：
 
@@ -917,6 +945,7 @@ neo-line 基于官方 `github.com/modelcontextprotocol/go-sdk` 暴露一个 MCP�
 - `create_monitor` / `update_monitor` / `delete_monitor`：在指定 server 下创建、更新、删除 monitor。
 - `create_monitor_group` / `update_monitor_group` / `delete_monitor_group`：管理 monitor 分组及其 `alert_policy`（含 `notify_group_ids`）。
 - `create_notify_group` / `update_notify_group` / `delete_notify_group`：管理可复用的通知组及其通道。
+- `refresh_server_ip`：重新观测指定 server 已配置的 DDNS 主机一次（调度外）。**需要独立刷新授权**：只读 MCP token、通用 `MCP_AUTH_TOKEN` 与匿名调用者一律被拒绝。授权来源为 `server_ip_refresh_grants` 按 token 显式登记，或独立 `MCP_IP_REFRESH_TOKEN` + 请求头 `X-IP-Refresh-Token`（必须与 `MCP_AUTH_TOKEN` 取不同值）。解析失败保留最后有效地址，**绝不改变 server 的实际 IP**。详见 [公网 IP 追踪与历史](./server-ip-history.md)。
 
 SSH MCP 工具（仅当配置了全局 `ssh.key_path` 时才注册）：
 
@@ -938,6 +967,7 @@ MCP 端点使用 header token 鉴权，支持多个持久化 token：
   - 环境变量 `MCP_AUTH_TOKEN` 配置的静态 token（向后兼容，可选）。
 - 匿名访问默认**拒绝**：未携带有效 token 时返回 `401`。仅当显式设置环境变量 `MCP_ALLOW_ANONYMOUS=true`、且 `MCP_AUTH_TOKEN` 为空、且 `mcp_tokens` 集合中没有任何 token 时，`/api/mcp` 才不做鉴权（仅适用于本地开发；MCP 端点可执行远程 SSH 命令，生产环境不要开启）。
 - 写入工具与读取工具共用同一组 token，没有更细粒度的权限区分；在生产环境务必配置 token。
+  - **唯一例外是 `refresh_server_ip`**：它要求独立刷新授权（`server_ip_refresh_grants` 按 token 显式登记，或独立 `MCP_IP_REFRESH_TOKEN` + `X-IP-Refresh-Token`），**默认 fail-closed 拒绝只读调用者与匿名调用者**，并在 `audit_logs` 中以 `ResourceType="server_ip_refresh"` 独立记录授权决策。反向代理部署必须透传 `X-IP-Refresh-Token`，且 `MCP_IP_REFRESH_TOKEN` 不得与 `MCP_AUTH_TOKEN` 相同（相同则凭据路径被主动禁用）。详见 [公网 IP 追踪与历史](./server-ip-history.md)。
 
 `mcp_tokens` 集合的字段：
 
@@ -1478,6 +1508,35 @@ ManagedCertificate 通过 `notify_group_ids` 引用 NotifyGroup；创建/更新�
 - 明确 [首版 out-of-scope 边界](./certificate-management-out-of-scope.md)（无 REST 文件端点、无 Server agent/CLI、无 MCP 证书 tools、无公开状态页证书字段、无 TLS Monitor 自动关联等）。
 - 领域 glossary：[CONTEXT.md](../CONTEXT.md)；架构决策：[docs/adr/](./adr/)。
 - 跨模块 lifecycle smoke 测试与 Connect 五服务契约测试覆盖完整签发、续期、分发、吊销与删除路径（fake ACME/DNS/notifier/clock）。
+
+## 公网 IP 追踪与历史（只读）
+
+**状态：** 已实现（KON-298 / ZOO-12）
+
+按 Server 追踪一个 DDNS 主机名的 IPv4/IPv6 地址集合，在 Server 详情页展示当前地址、观测健康与分页变更历史。
+
+功能边界（重要）：
+
+- 只记录 **DNS `A` / `AAAA` 观测值**，**不代表**云端实际公网地址。
+- **绝不触发换 IP**，与 ZOO-11 换 IP 功能完全独立，不修改 `servers` 文档结构或 `server.proto`。
+- 首版**只读**：历史不可由客户端新增、修改或删除。
+
+核心能力：
+
+- **DDNS 追踪配置**：每 Server 1:1 配置 DDNS 主机名、采样间隔（60–86400 秒，默认 300）与启停；主机名校验拒绝纯 IPv4/IPv6 与非法域名。
+- **当前观测**：最后有效 IPv4/IPv6 集合、观测健康（`Unknown` / `Healthy` / `Error`）、连续失败次数、错误摘要、最近观测/成功时间、观测 TTL、下次采样时间。
+- **变更历史**：仅在地址集合首次建立或实际变化时追加；支持分页与按 `operation_id` 过滤；`change_source` 恒为 `Unknown`（DNS 采样无外部证据）。
+- **管理员手动刷新**：仅对已配置 DDNS 的 Server 重新观测一次，与后台多副本采样 lease 互斥；**失败保留最后有效值且不写历史**，不误报换 IP。
+- **多副本安全**：MongoDB 每 Server 原子租约 + CAS 版本，同一 Server 不会被两个副本同时观测。
+- **MCP 三工具**：只读 `get_server_ip` / `list_server_ip_history`；写操作 `refresh_server_ip` 需**独立操作授权**（`server_ip_refresh_grants` 按 token 授权，或独立 `MCP_IP_REFRESH_TOKEN` + `X-IP-Refresh-Token`），**默认 fail-closed 拒绝只读与匿名调用者**，且落独立审计 `ResourceType="server_ip_refresh"`。
+
+MongoDB 集合：`server_ip_trackers`（`server_id` 唯一）、`server_ip_history`（TTL 索引 `ttl_observed_at`，**默认保留 365 天**，可配置 `ip_history.retention_days`）、`server_ip_refresh_grants`（`mcp_token_id` 唯一）。
+
+调度默认值：DNS TTL 夹紧到 **60–300 秒**；失败退避从 60 秒起翻倍、上限 300 秒；`server_ip_trackers` **永久保留**最后有效值，不因历史过期丢失。
+
+可见性：公开状态页（`StatusService.GetStatusOverview`）**零暴露**；Connect `ServerIPHistoryService` 全量 8 个方法**仅 Admin**；前端面板对非 admin 不渲染且不发出请求。
+
+详见 [公网 IP 追踪与历史](./server-ip-history.md)。
 
 ## 未来增强
 

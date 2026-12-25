@@ -78,7 +78,7 @@ func newAlertEnv(t *testing.T) *alertEnv {
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, st, nil, nil, WithGrafanaAlertQuery(mem))
+	Register(r, st, nil, nil, nil, nil, WithGrafanaAlertQuery(mem))
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
 	return &alertEnv{st: st, alerts: mem, url: ts.URL + "/api/mcp"}
@@ -176,7 +176,7 @@ func TestAlertToolsAreAbsentWithoutQuery(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, &alertStore{}, nil, nil)
+	Register(r, &alertStore{}, nil, nil, nil, nil)
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
 
@@ -651,7 +651,7 @@ func TestMCPAlertToolsRejectUnauthenticated(t *testing.T) {
 	// production by re-serving through the test server's handler.
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, e.st, nil, nil, WithGrafanaAlertQuery(e.alerts))
+	Register(r, e.st, nil, nil, nil, nil, WithGrafanaAlertQuery(e.alerts))
 	r.ServeHTTP(w, req)
 
 	if w.Code != http.StatusUnauthorized {
@@ -674,7 +674,7 @@ func TestMCPAlertToolsRejectWrongToken(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, e.st, nil, nil, WithGrafanaAlertQuery(e.alerts))
+	Register(r, e.st, nil, nil, nil, nil, WithGrafanaAlertQuery(e.alerts))
 	r.ServeHTTP(w, req)
 
 	if w.Code != http.StatusUnauthorized {
