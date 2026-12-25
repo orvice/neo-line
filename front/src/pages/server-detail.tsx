@@ -29,6 +29,7 @@ import {
 import { MonitorForm } from "@/components/monitor-form"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { CertificateAccessTokenPanel } from "@/components/certificate-access-token-panel"
+import { IPRotationPanel } from "@/components/ip-rotation-panel"
 import { TableSkeleton } from "@/components/table-skeleton"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -175,6 +176,7 @@ export function ServerDetailPage() {
             证书授权 ({assignedCerts.length})
           </TabsTrigger>
           <TabsTrigger value="ssh">SSH 运维</TabsTrigger>
+          <TabsTrigger value="ip-rotation">IP Rotation</TabsTrigger>
         </TabsList>
 
         <TabsContent value="monitors">
@@ -380,6 +382,24 @@ export function ServerDetailPage() {
 
         <TabsContent value="ssh">
           <SshPanel serverId={serverId} server={server} />
+        </TabsContent>
+
+        <TabsContent value="ip-rotation">
+          <IPRotationPanel
+            serverId={serverId}
+            canView={
+              user?.role === "admin" ||
+              user?.role === "ip_rotation_viewer" ||
+              user?.role === "ip_rotation_configurator" ||
+              user?.role === "ip_rotation_operator"
+            }
+            canConfigure={
+              user?.role === "admin" || user?.role === "ip_rotation_configurator"
+            }
+            canExecute={
+              user?.role === "admin" || user?.role === "ip_rotation_operator"
+            }
+          />
         </TabsContent>
       </Tabs>
 

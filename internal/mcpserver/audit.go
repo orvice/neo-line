@@ -74,6 +74,8 @@ func mcpResourceType(toolName string) string {
 	switch {
 	case strings.HasPrefix(toolName, "ssh"):
 		return "ssh"
+	case strings.Contains(toolName, "ip_rotation"):
+		return "ip_rotation"
 	case strings.Contains(toolName, "notify_group"):
 		return "notify_group"
 	case strings.Contains(toolName, "monitor_group"):
@@ -126,7 +128,7 @@ func resourceID(input any) string {
 	if value.Kind() != reflect.Struct {
 		return ""
 	}
-	for _, name := range []string{"JobID", "MonitorID", "ID", "GroupID", "NotifyGroupID", "ServerID"} {
+	for _, name := range []string{"JobID", "OperationID", "MonitorID", "ID", "GroupID", "NotifyGroupID", "ServerID"} {
 		field := value.FieldByName(name)
 		if field.IsValid() && field.Kind() == reflect.String && field.String() != "" {
 			return field.String()
