@@ -56,6 +56,22 @@ func (s *statusViewInvalidator) ServerIPHistory() ServerIPHistoryStore {
 	return ip
 }
 
+// IPRotationPolicy exposes the narrow automation policy store behind the
+// wrapper. Like ServerIPHistory this capability is discovered by type
+// assertion, so without the forward the Connect API and the read-only MCP tools
+// would report the whole automation surface as unconfigured in production,
+// where every handler is wired through this wrapper.
+//
+// The forwarded store is the same object, so the write methods it exposes stay
+// reachable only to the callers that ask for IPRotationPolicyStore by name: the
+// MCP layer is handed a read-only view of it instead.
+func (s *statusViewInvalidator) IPRotationPolicy() IPRotationPolicyStore {
+	if p, ok := s.Store.(IPRotationPolicyStore); ok {
+		return p
+	}
+	return nil
+}
+
 // ResolveMcpTokenID forwards to the wrapped store. Like SaveAuditLog this is an
 // optional capability discovered by type assertion rather than part of Store, so
 // without this forward the wrapper would hide it and the MCP refresh
@@ -88,6 +104,11 @@ func (s *statusViewInvalidator) ResolveMcpTokenIdentity(ctx context.Context, pla
 var (
 	_ McpTokenIDResolver       = (*statusViewInvalidator)(nil)
 	_ McpTokenIdentityResolver = (*statusViewInvalidator)(nil)
+	// The automation policy store is reached through IPRotationPolicyStoreOf,
+	// which needs this accessor to see through the wrapper.
+	_ interface {
+		IPRotationPolicy() IPRotationPolicyStore
+	} = (*statusViewInvalidator)(nil)
 )
 
 func (s *statusViewInvalidator) invalidate(ctx context.Context) {

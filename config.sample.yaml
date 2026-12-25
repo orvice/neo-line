@@ -121,6 +121,41 @@ redis:
 #   allow_insecure_http: false         # 仅本地模拟：允许 http:// 端点
 #   allow_private_destinations: false  # 仅本地模拟：允许回环/内网端点
 
+# 自动化策略（Grafana 告警驱动换 IP，可选）。默认关闭。
+#
+# 本段只控制**运行时开关与扫描节奏**：每个 Server 用哪种模式
+# （disabled / notify_only / require_approval / automatic）、匹配规则、
+# 事件有效期、审批 TTL、通知组、暂停状态与显式自动授权全部是 MongoDB 业务
+# 配置（通过 Admin Connect API 管理），绝不写入本文件。
+#
+# 关闭语义（fail-closed，逐项明确）：
+#   - disabled: true 时 Connect 的 IPRotationPolicyService 全部方法返回
+#     failed_precondition；MCP 不注册 5 个只读策略工具；后台消费器不启动。
+#   - 执行器未启用（ip_rotation.disabled: true）时自动化同样不会启动：
+#     没有执行器的自动化只会记录无人派发的操作，因此被视为不可用。
+#   - 关闭本段**不影响**手动换 IP（ip_rotation）与 Grafana 告警接收：三者互相独立。
+#
+# 默认关闭的三层保证（缺一不动作，故本段可安全省略）：
+#   1. 无策略文档即 disabled —— 每台 Server 必须显式配置策略；
+#   2. mode=automatic 还需绑定当前配置 revision 的有效显式自动授权（仅人类 admin 可授予）；
+#   3. 全局与单机暂停随时可压过一切策略。
+#
+# 安全边界（不可通过配置放宽）：
+#   - 自动化只能通过 executor 的同一条受控提交路径发请求；发 POST 前会二次
+#     重查策略、显式授权、暂停与告警生命周期（TOCTOU 关闭）。
+#   - MCP 仅暴露只读查询与只读预演，绝不提供写策略、授/撤自动授权、审批或
+#     直接提交换 IP 的工具；旧 submit_ip_rotation 仍必须携带人类管理员会话
+#     签发的 confirmation_id，automatic 策略不会替它免除人工确认。
+#   - Grafana Webhook 接收端只做「已落库事件」的非阻塞唤醒信号，绝不在 HTTP
+#     链路里执行策略、发通知或调用 Provider，因此不会拖慢或改变 202 响应。
+#   - 全局紧急暂停与自动授权授予/撤销仅限 admin 角色。
+#   - 严禁在此写入任何凭据、端点 URL 或服务器列表。
+# ip_rotation_policy:
+#   disabled: false                # 关闭整个自动化面（opt-out：不写本段则自动化面可用，但每台 Server
+#                                  # 仍需自己的策略文档才会动作；无策略文档即 disabled，见下行说明）
+#   poll_interval_seconds: 30      # 无唤醒信号时的扫描间隔，默认 30 秒
+#   batch_size: 50                 # 单次扫描评估的事件上限，默认 50
+
 # 日志。
 log:
   level: "info"    # debug / info / warn / error

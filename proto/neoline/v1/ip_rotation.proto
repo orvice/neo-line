@@ -14,11 +14,21 @@ enum IPRotationProviderKind {
   IP_ROTATION_PROVIDER_KIND_HTTP_POST = 1;
 }
 
-// IPRotationTrigger records what started an operation. The first version only
-// supports manual triggering; there is deliberately no automatic value.
+// IPRotationTrigger records what started an operation.
+//
+// MANUAL is the only value a human-driven preflight/submit path can produce.
+// AUTOMATIC and APPROVAL are produced exclusively by the automation policy
+// engine (see IPRotationPolicyService): AUTOMATIC requires a live explicit
+// auto-authorization, APPROVAL requires a consumed approval request. Neither
+// value relaxes any manual invariant: the slot, idempotency, current-IP and
+// confirmation checks are identical for every trigger.
 enum IPRotationTrigger {
   IP_ROTATION_TRIGGER_UNSPECIFIED = 0;
   IP_ROTATION_TRIGGER_MANUAL = 1;
+  // Started by the policy engine under a live explicit auto-authorization.
+  IP_ROTATION_TRIGGER_AUTOMATIC = 2;
+  // Started by the policy engine after a human approved the approval request.
+  IP_ROTATION_TRIGGER_APPROVAL = 3;
 }
 
 // IPRotationIPState says how far the recorded current IP can be trusted.
@@ -101,6 +111,12 @@ enum IPRotationErrorCode {
   IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED = 14;
   // The credential reference could not be resolved, so nothing was sent.
   IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE = 15;
+  // An automation precondition stopped holding between authorization and
+  // dispatch: the policy was disabled, paused or changed, the explicit
+  // auto-authorization was revoked or expired, the alert episode resolved, or
+  // the event went stale. The request was never sent. The specific reason is
+  // recorded on the policy decision, not here.
+  IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED = 16;
 }
 
 // IPRotationVerificationKind is one independently recorded check of a rotation.
@@ -262,6 +278,17 @@ message IPRotationAuthorization {
   string verify_https_host = 14;
   // Verification window that applied to this operation.
   uint32 verification_timeout_seconds = 15;
+
+  // Policy provenance, frozen at authorization time. All four are empty or
+  // zero for a manual operation, so a manual record is byte-for-byte unchanged.
+  // policy_revision is the IPRotationPolicy revision the decision was made
+  // under; alert_episode_id / alert_event_id identify the Grafana alert
+  // lifecycle and transition that triggered the decision; approval_id names
+  // the approval request an APPROVAL-triggered operation consumed.
+  uint64 policy_revision = 16;
+  string alert_episode_id = 17;
+  string alert_event_id = 18;
+  string approval_id = 19;
 }
 
 // IPRotationVerification is one independently recorded check of a rotation.

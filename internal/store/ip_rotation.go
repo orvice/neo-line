@@ -213,7 +213,7 @@ type IPRotationAuthorization struct {
 	// this operation. It equals Actor for an admin-session submit; for MCP it is
 	// the human who confirmed, since a token cannot authorize itself.
 	AuthorizedBy string `bson:"authorized_by,omitempty" json:"authorized_by,omitempty"`
-	// Source is "api" or "mcp".
+	// Source is "api", "mcp" or "policy". See iprotation.SubmitSource.
 	Source string `bson:"source,omitempty" json:"source,omitempty"`
 	// ConfirmationID is the consumed preflight confirmation.
 	ConfirmationID string `bson:"confirmation_id,omitempty" json:"confirmation_id,omitempty"`
@@ -226,6 +226,17 @@ type IPRotationAuthorization struct {
 	VerifyHTTPSHost string `bson:"verify_https_host,omitempty" json:"verify_https_host,omitempty"`
 	// VerificationTimeoutSeconds is the window that applied to this operation.
 	VerificationTimeoutSeconds uint32 `bson:"verification_timeout_seconds,omitempty" json:"verification_timeout_seconds,omitempty"`
+
+	// Policy provenance, frozen at authorization time. All four are empty or
+	// zero for a manual operation, so a manual record is unchanged by the
+	// automation feature. PolicyRevision is the IPRotationPolicy revision the
+	// decision was made under; AlertEpisodeID and AlertEventID identify the
+	// Grafana alert lifecycle and transition; ApprovalID names the approval
+	// request an approval-triggered operation consumed.
+	PolicyRevision uint64 `bson:"policy_revision,omitempty" json:"policy_revision,omitempty"`
+	AlertEpisodeID string `bson:"alert_episode_id,omitempty" json:"alert_episode_id,omitempty"`
+	AlertEventID   string `bson:"alert_event_id,omitempty" json:"alert_event_id,omitempty"`
+	ApprovalID     string `bson:"approval_id,omitempty" json:"approval_id,omitempty"`
 }
 
 // IPRotationVerification is one independently recorded check.
@@ -506,6 +517,25 @@ func (s *MongoStore) BackfillIPRotationSlotKeys(ctx context.Context) error {
 
 func invalidIPRotation(errs ...error) error {
 	return errors.Join(append([]error{ErrIPRotationInvalidRequest}, errs...)...)
+}
+
+// validProvenanceID accepts the identifier shape the alert contract produces
+// (gaep_/gaev_ prefixed hashes) and the approval id shape, and nothing else. It
+// is deliberately stricter than a non-empty check so a caller cannot smuggle
+// free-form text into the frozen authorization snapshot.
+func validProvenanceID(s string) bool {
+	if len(s) < 8 || len(s) > 128 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '_' || r == '-' || r == ':' || r == '.':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (s *MongoStore) serverExists(ctx context.Context, serverID string) (bool, error) {
@@ -841,8 +871,30 @@ func prepareIPRotationOperation(op IPRotationOperation, now time.Time) (IPRotati
 	if a.Trigger == "" {
 		a.Trigger = string(iprotation.TriggerManual)
 	}
-	if iprotation.Trigger(a.Trigger) != iprotation.TriggerManual {
-		return IPRotationOperation{}, invalidIPRotation(errors.New("only the manual trigger is supported"))
+	trigger := iprotation.Trigger(a.Trigger)
+	switch trigger {
+	case iprotation.TriggerManual:
+		// Unchanged manual path: a human-driven submit is the only one that may
+		// use the api/mcp sources, and it never carries automation provenance.
+		if a.PolicyRevision != 0 || a.AlertEpisodeID != "" || a.AlertEventID != "" || a.ApprovalID != "" {
+			return IPRotationOperation{}, invalidIPRotation(errors.New("manual operations must not carry automation provenance"))
+		}
+	case iprotation.TriggerAutomatic, iprotation.TriggerApproval:
+		// The automated trigger is only valid with the internal policy source
+		// and the frozen provenance the policy engine always has. This keeps the
+		// public submit paths (api/mcp) from ever naming an automated trigger,
+		// and keeps an automated operation from existing without an audit trail.
+		if a.PolicyRevision == 0 {
+			return IPRotationOperation{}, invalidIPRotation(errors.New("policy_revision is required for an automated trigger"))
+		}
+		if !validProvenanceID(a.AlertEpisodeID) || !validProvenanceID(a.AlertEventID) {
+			return IPRotationOperation{}, invalidIPRotation(errors.New("alert_episode_id and alert_event_id are required for an automated trigger"))
+		}
+		if trigger == iprotation.TriggerApproval && !validProvenanceID(a.ApprovalID) {
+			return IPRotationOperation{}, invalidIPRotation(errors.New("approval_id is required for the approval trigger"))
+		}
+	default:
+		return IPRotationOperation{}, invalidIPRotation(errors.New("unsupported trigger"))
 	}
 	if !iprotation.ProviderKind(a.ProviderKind).Valid() {
 		return IPRotationOperation{}, invalidIPRotation(iprotation.ErrInvalidProviderKind)
@@ -863,10 +915,23 @@ func prepareIPRotationOperation(op IPRotationOperation, now time.Time) (IPRotati
 		return IPRotationOperation{}, invalidIPRotation(errors.New("authorized_by is required"))
 	}
 	if a.Source == "" {
-		a.Source = "api"
+		if trigger.IsAutomated() {
+			a.Source = string(iprotation.SourcePolicy)
+		} else {
+			a.Source = string(iprotation.SourceAPI)
+		}
 	}
-	if a.Source != "api" && a.Source != "mcp" {
-		return IPRotationOperation{}, invalidIPRotation(errors.New("source must be api or mcp"))
+	switch iprotation.SubmitSource(a.Source) {
+	case iprotation.SourceAPI, iprotation.SourceMCP:
+		if trigger.IsAutomated() {
+			return IPRotationOperation{}, invalidIPRotation(errors.New("an automated trigger requires the policy source"))
+		}
+	case iprotation.SourcePolicy:
+		if !trigger.IsAutomated() {
+			return IPRotationOperation{}, invalidIPRotation(errors.New("the policy source requires an automated trigger"))
+		}
+	default:
+		return IPRotationOperation{}, invalidIPRotation(errors.New("source must be api, mcp or policy"))
 	}
 	if a.DDNSHostname != "" {
 		if err := iprotation.ValidateHostname(a.DDNSHostname); err != nil {

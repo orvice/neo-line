@@ -84,10 +84,16 @@ type Service struct {
 	// passes concurrently. Cross-replica safety comes from the store's
 	// compare-and-set, not from this mutex.
 	dispatchMu sync.Mutex
+
+	// automationGuard re-checks the policy preconditions of an automated
+	// operation immediately before its POST. Nil for a purely manual deployment,
+	// in which case automated operations are refused at dispatch rather than
+	// sent unguarded.
+	automationGuard AutomationGuard
 }
 
 // New builds a Service.
-func New(st Store, providers ProviderFactory, observer Observer, creds CredentialResolver, logger *slog.Logger, cfg Config) *Service {
+func New(st Store, providers ProviderFactory, observer Observer, creds CredentialResolver, logger *slog.Logger, cfg Config, opts ...ServiceOption) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -106,7 +112,13 @@ func New(st Store, providers ProviderFactory, observer Observer, creds Credentia
 	if cfg.Clock == nil {
 		cfg.Clock = func() time.Time { return time.Now().UTC() }
 	}
-	return &Service{store: st, providers: providers, observer: observer, creds: creds, log: logger, cfg: cfg}
+	s := &Service{store: st, providers: providers, observer: observer, creds: creds, log: logger, cfg: cfg}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s
 }
 
 func (s *Service) now() time.Time { return s.cfg.Clock().UTC() }
@@ -229,6 +241,38 @@ func (s *Service) execute(ctx context.Context, c store.IPRotationDispatchCandida
 			return ErrNotExecutable
 		}
 		return err
+	}
+
+	// An automated operation carries authorization that can be withdrawn between
+	// the decision and this moment: the policy may be paused, the explicit
+	// auto-authorization revoked, the alert resolved. Re-check it here, still
+	// before the dispatch marker is claimed, so a refusal never consumes the
+	// at-most-once slot and never reaches the provider.
+	if iprotation.Trigger(op.Authorization.Trigger).IsAutomated() {
+		if reason, code, err := s.automationPreconditionFailure(ctx, op, now); err != nil {
+			return err
+		} else if reason != "" {
+			_, cerr := s.store.CompleteIPRotationOperation(ctx, store.IPRotationCompletion{
+				OperationID:            op.ID,
+				ServerID:               op.ServerID,
+				To:                     iprotation.StatusFailed,
+				ExpectedExecutionState: iprotation.ExecutionPendingDispatch,
+				ErrorCode:              code,
+				Summary:                reason,
+				Now:                    now,
+				Verifications:          s.allSkipped(op, "not dispatched"),
+			})
+			if errors.Is(cerr, store.ErrIPRotationTransition) {
+				return ErrNotExecutable
+			}
+			if cerr != nil {
+				return cerr
+			}
+			s.log.Warn("automated ip rotation blocked before dispatch",
+				"server_id", op.ServerID, "operation_id", op.ID,
+				"trigger", op.Authorization.Trigger)
+			return nil
+		}
 	}
 
 	// Claim the dispatch marker. This is the at-most-once gate: exactly one
@@ -388,6 +432,31 @@ func (s *Service) preconditionFailure(ctx context.Context, op store.IPRotationOp
 		return "recorded current address changed after authorization; request not sent", iprotation.ErrCodeCurrentIPChanged
 	}
 	return "", ""
+}
+
+// automationPreconditionFailure re-checks the automation authorization of an
+// operation immediately before dispatch. It returns a redacted reason and the
+// error code to record when the POST must not be sent.
+//
+// A nil guard is fail-closed: an automated operation whose policy layer is not
+// installed must not be dispatched, because nothing can prove the authorization
+// is still live.
+func (s *Service) automationPreconditionFailure(ctx context.Context, op store.IPRotationOperation, now time.Time) (string, iprotation.ErrorCode, error) {
+	if s.automationGuard == nil {
+		return "automation guard is not configured; request not sent", iprotation.ErrCodeAutomationBlocked, nil
+	}
+	reason, allowed, err := s.automationGuard.CheckAutomation(ctx, op, now)
+	if err != nil {
+		// An unreadable guard is not permission to send.
+		return "automation preconditions could not be read reliably; request not sent", iprotation.ErrCodeAutomationBlocked, nil
+	}
+	if allowed {
+		return "", "", nil
+	}
+	if reason == "" {
+		reason = "automation preconditions no longer hold; request not sent"
+	}
+	return iprotation.RedactSummary(reason), iprotation.ErrCodeAutomationBlocked, nil
 }
 
 func (s *Service) completeProviderCallError(ctx context.Context, op store.IPRotationOperation, summary string) error {

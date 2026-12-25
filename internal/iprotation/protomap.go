@@ -23,7 +23,9 @@ var ipStateToProto = map[IPState]neolinev1.IPRotationIPState{
 }
 
 var triggerToProto = map[Trigger]neolinev1.IPRotationTrigger{
-	TriggerManual: neolinev1.IPRotationTrigger_IP_ROTATION_TRIGGER_MANUAL,
+	TriggerManual:    neolinev1.IPRotationTrigger_IP_ROTATION_TRIGGER_MANUAL,
+	TriggerAutomatic: neolinev1.IPRotationTrigger_IP_ROTATION_TRIGGER_AUTOMATIC,
+	TriggerApproval:  neolinev1.IPRotationTrigger_IP_ROTATION_TRIGGER_APPROVAL,
 }
 
 var providerKindToProto = map[ProviderKind]neolinev1.IPRotationProviderKind{
@@ -46,6 +48,7 @@ var errorCodeToProto = map[ErrorCode]neolinev1.IPRotationErrorCode{
 	ErrCodeConfirmationMismatch:    neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH,
 	ErrCodeCurrentIPChanged:        neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED,
 	ErrCodeCredentialUnavailable:   neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE,
+	ErrCodeAutomationBlocked:       neolinev1.IPRotationErrorCode_IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED,
 }
 
 var verificationKindToProto = map[VerificationKind]neolinev1.IPRotationVerificationKind{

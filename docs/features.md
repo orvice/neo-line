@@ -211,6 +211,48 @@ Down > Critical > Warning > Unknown > Healthy
 
 详见 [Server IP 轮换 — 契约、执行与运维](./server-ip-rotation.md)。
 
+## 自动化策略与审批（Grafana 告警驱动）
+
+**状态：** 进行中：T1（领域模型、MongoDB 持久化与 Protobuf 契约）、T2（策略评估引擎、护栏校验、预演与解耦异步消费管道）、T3（Admin Connect API、审批操作、权限审计、MCP 只读对齐与运行时装配）与 T4（端到端验收矩阵）已实现；中文运维文档与 ADR 在 T5 交付
+
+目标是把可信的 Grafana 告警事件关联到按 Server 配置的策略，并复用既有 IP Rotation 执行入口，使「收到告警」到「换 IP」之间有可审计、可暂停、可人工拦截的显式路径。Webhook 接收器保持与执行解耦：接收链路只落库，任何动作都由独立的后台消费者发起，绝不在 HTTP 请求里调用 Provider。
+
+已落地（T1 契约层）：
+
+- 领域包 `internal/iprotation/policy`：四种模式 `disabled`（默认）/ `notify_only` / `require_approval` / `automatic`；**无策略文档等价于 disabled**，TW1 / VN1 / PH1 默认关闭
+- 告警白名单匹配（`alert_names` / `rule_uids` / `match_labels`）：**空规则集永不匹配**（fail-closed），已配置类别必须全部命中
+- 护栏默认值：`max_event_age_seconds` 默认 **300**（60–3600）、`approval_ttl_seconds` 默认 **900**（60–86400）；可选 `require_ip_tracker_healthy` 默认关闭
+- 暂停：单机暂停是策略字段（暂停不丢失 mode 与匹配规则，恢复后行为完全一致）+ 独立单文档 **全局紧急暂停**
+- 显式自动授权（`AutoAuthorization`）：独立存储、绑定 `IPRotationConfig.revision`、可选过期时间，与 `mode=automatic` **正交**；撤销后立即 fail-closed 阻断执行，且不影响已配告警匹配规则；状态为派生值，配置变更即失配
+- 审批单状态机 `pending → approved | rejected | expired | cancelled`，终态不可逆；创建时冻结配置版本、期望 IP 与脱敏摘要；到期未裁决在读取时 CAS 落为 `expired`
+- 周期去重键 **`(server_id, episode_id)`**，以唯一索引作为数据库层权威防线，保证同一告警生命周期至多一次决策/审批/执行
+- 脱敏决策审计：只存白名单字段，摘要与原因强制经 `iprotation.RedactSummary`，绝不保存原始告警体、凭据或端点 URL
+- `IPRotationTrigger` 追加 `AUTOMATIC`(2) / `APPROVAL`(3) 与授权快照的只追加溯源字段；手动路径语义完全不变，自动化共享同一槽位互斥、幂等与当前 IP 检查
+- MongoDB 新增 6 个独立集合与索引（策略、全局暂停、自动授权、审批、周期占坑、决策），启动时幂等创建；删除 `NotifyGroup` 级联 `$pull` 策略引用
+- Protobuf：`proto/neoline/v1/ip_rotation_policy.proto` 与 `IPRotationPolicyService`（含只读预演 `DryRunIPRotationPolicy`），受 `buf breaking` 约束全部为新增
+
+已落地（T2 评估引擎，`internal/iprotation/policy/automation`）：
+
+- **与 Webhook 接收器彻底解耦**：接收器（`internal/grafanawebhook`）未被修改，落库后即返回；独立后台 `Consumer` 按游标扫描已落库事件。`WakeupSink` 仅发送非阻塞 wakeup 信号，永不返回错误、永不执行动作；信号合并，突发投递不堆积。游标是性能提示，权威防线是周期唯一占坑，因此游标争用/回退只会重复扫描（no-op），绝不重复动作
+- **统一护栏管道**：固定顺序六段（事件可操作性 → 周期仍 firing 且同机无断采 → 事件未超期 → 策略启用/暂停/白名单命中 → 轮换基础设施就绪含槽位互斥与 `outcome_unknown` 锁 → 模式授权），任一项失败即 fail-closed 并写入稳定 `reason_code` 的脱敏决策
+- **预演（Dry-Run）**：与实时评估**完全相同**的管道，零副作用（不占坑、不建审批单/操作、不发通知、不写决策、不触达 Provider）
+- **至多一次**：所有 acting 路径先占坑再动作；重复评估返回 `deduplicated`；动作失败退还占坑，避免瞬时故障永久消耗生命周期唯一动作
+- **已恢复告警自动清理**：`resolved` 到达时把该周期的 `pending` 审批单 CAS 置为 `cancelled` 并记录 `episode_resolved` 审计，绝不覆盖已发生的人工裁决
+- **审批执行服务**：`Approve` 依次「重查全部护栏 → CAS 消费审批单 → 写操作」，失败用专用退回把审批单还原为 pending，杜绝「已批准但从未执行」的孤儿状态；`Reject` 不做重查（拒绝永远安全）
+- **发前二次重查（TOCTOU 闭合）**：`executor` 新增可选 `AutomationGuard`，在领取 dispatch 标记之前重查暂停/授权/策略版本/周期活动/断采/事件超期；拦截时以 `automation_blocked` 结束且从未进入 `DISPATCHING`（槽位释放）。**nil guard 为 fail-closed**；手动路径完全不经过该护栏
+- **通知**：复用 `NotifyGroup` + `notify.Notifier`，载荷仅含标识与脱敏摘要；投递尽力而为，失败不回滚决策
+- 新增 `IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED(16)`、`IP_ROTATION_POLICY_REASON_CODE_AUTOMATION_ABORTED(25)` 与消费器游标集合 `ip_rotation_policy_consumer_cursor`
+
+已落地（T3 Admin API、审批操作与 MCP 对齐）：
+
+- **Connect Admin RPC**（`internal/connectapi/ip_rotation_policy_service.go`）：按冻结 Proto 实现全部 18 个 RPC。审批通过/拒绝只做鉴权与地址一致性校验，随后**委托** `automation.ApprovalService.Approve/Reject`，因此护栏重查顺序与 CAS 消费只有一处实现
+- **D5 权限矩阵**（`interceptors.go`，fail-closed 默认 `admin`）：`view` 读策略/全局暂停/审批/决策与只读预演；`configure` 策略 Upsert/Delete 与单机暂停；`execute` 审批通过/拒绝；**`admin` 专属**授予/撤销自动授权与全局紧急暂停。匿名 `401`、普通 `viewer` `403`、公开状态页零暴露；放行与被拒调用全部落审计且脱敏，动作词区分 `grant`/`revoke`/`pause`/`execute`/`preflight`
+- **MCP 只读与零绕过**：新增 `get_ip_rotation_policy`、`get_ip_rotation_auto_authorization`、`list_ip_rotation_approvals`、`list_ip_rotation_policy_decisions`、`simulate_ip_rotation_policy`（均走 `addAuditedTool`，未接线时不注册）。工具拿到的是**没有任何写方法**的只读投影类型，写策略/授授权/批审批在类型上不可达。**回归断言**：即便某 Server 已配 `mode=automatic` 且存在有效自动授权，旧 `submit_ip_rotation` 缺少人类 `confirmed_by` 时依然被拒绝且零操作，旧 `preflight_ip_rotation` 依然不签发 `confirmation_id`
+- **运行时装配**（`cmd/server/main.go`、`config.sample.yaml`）：启动补齐 `EnsureIPRotationPolicyCursorIndexes`；用晚绑定 `AutomationGuardSlot` 把 T2 的发前重查注入执行器（未填充前 fail-closed）；用晚绑定 `WakeupSinkSlot` 给 Grafana 接收端挂非阻塞唤醒信号（永不返回错误、未填充为 no-op）；新增 `ip_rotation_policy.disabled` 开关（关闭时 Connect 全部 `failed_precondition`、MCP 不注册、不启消费器）；停机顺序为**先停消费器 → 再等执行器在途 POST → 最后关 MongoDB**
+- **`DataService` 回归**：导出文档 schema 无任何策略/授权/暂停/审批字段（递归字段名断言），携带自动化键的导入文档不会被静默接受
+
+详见 [自动化策略与审批 — 领域模型、存储与契约](./ip-rotation-automation-policy.md)。
+
 ## CloudSigma Clark 只读接入与 PH1 预检
 
 **状态：** 已实现：只读客户端、PH1 预检引擎、受控本地绑定配置、Admin API 与 MCP 工具

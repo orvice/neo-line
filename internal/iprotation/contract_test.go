@@ -73,9 +73,34 @@ func TestEnumMappingsAreExhaustive(t *testing.T) {
 	if StatusFromProto(0) != "" || Status("bogus").Proto() != 0 {
 		t.Error("unknown values must map to the zero value")
 	}
-	// Only manual triggering exists; there is no automatic value to select.
-	if neolinev1.IPRotationTrigger(0).Descriptor().Values().Len() != 2 {
-		t.Error("trigger enum gained a value; automatic triggering is out of scope")
+	// Manual stays first and stable; the two automated triggers were appended for
+	// ZOO-16 and must keep their wire numbers so a stored operation keeps its
+	// meaning across an upgrade.
+	triggerValues := neolinev1.IPRotationTrigger(0).Descriptor().Values()
+	for _, want := range []struct {
+		name string
+		num  int32
+	}{
+		{"IP_ROTATION_TRIGGER_UNSPECIFIED", 0},
+		{"IP_ROTATION_TRIGGER_MANUAL", 1},
+		{"IP_ROTATION_TRIGGER_AUTOMATIC", 2},
+		{"IP_ROTATION_TRIGGER_APPROVAL", 3},
+	} {
+		v := triggerValues.ByName(protoreflect.Name(want.name))
+		if v == nil {
+			t.Fatalf("trigger value %s missing", want.name)
+		}
+		if int32(v.Number()) != want.num {
+			t.Errorf("trigger %s has number %d, want %d (wire compatibility)", want.name, v.Number(), want.num)
+		}
+	}
+	if TriggerManual.IsAutomated() {
+		t.Error("manual must not be automated")
+	}
+	for _, tr := range []Trigger{TriggerAutomatic, TriggerApproval} {
+		if !tr.IsAutomated() {
+			t.Errorf("%s must be automated", tr)
+		}
 	}
 }
 

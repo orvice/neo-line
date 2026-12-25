@@ -71,13 +71,23 @@ func (IPRotationProviderKind) EnumDescriptor() ([]byte, []int) {
 	return file_neoline_v1_ip_rotation_proto_rawDescGZIP(), []int{0}
 }
 
-// IPRotationTrigger records what started an operation. The first version only
-// supports manual triggering; there is deliberately no automatic value.
+// IPRotationTrigger records what started an operation.
+//
+// MANUAL is the only value a human-driven preflight/submit path can produce.
+// AUTOMATIC and APPROVAL are produced exclusively by the automation policy
+// engine (see IPRotationPolicyService): AUTOMATIC requires a live explicit
+// auto-authorization, APPROVAL requires a consumed approval request. Neither
+// value relaxes any manual invariant: the slot, idempotency, current-IP and
+// confirmation checks are identical for every trigger.
 type IPRotationTrigger int32
 
 const (
 	IPRotationTrigger_IP_ROTATION_TRIGGER_UNSPECIFIED IPRotationTrigger = 0
 	IPRotationTrigger_IP_ROTATION_TRIGGER_MANUAL      IPRotationTrigger = 1
+	// Started by the policy engine under a live explicit auto-authorization.
+	IPRotationTrigger_IP_ROTATION_TRIGGER_AUTOMATIC IPRotationTrigger = 2
+	// Started by the policy engine after a human approved the approval request.
+	IPRotationTrigger_IP_ROTATION_TRIGGER_APPROVAL IPRotationTrigger = 3
 )
 
 // Enum value maps for IPRotationTrigger.
@@ -85,10 +95,14 @@ var (
 	IPRotationTrigger_name = map[int32]string{
 		0: "IP_ROTATION_TRIGGER_UNSPECIFIED",
 		1: "IP_ROTATION_TRIGGER_MANUAL",
+		2: "IP_ROTATION_TRIGGER_AUTOMATIC",
+		3: "IP_ROTATION_TRIGGER_APPROVAL",
 	}
 	IPRotationTrigger_value = map[string]int32{
 		"IP_ROTATION_TRIGGER_UNSPECIFIED": 0,
 		"IP_ROTATION_TRIGGER_MANUAL":      1,
+		"IP_ROTATION_TRIGGER_AUTOMATIC":   2,
+		"IP_ROTATION_TRIGGER_APPROVAL":    3,
 	}
 )
 
@@ -299,6 +313,12 @@ const (
 	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED IPRotationErrorCode = 14
 	// The credential reference could not be resolved, so nothing was sent.
 	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE IPRotationErrorCode = 15
+	// An automation precondition stopped holding between authorization and
+	// dispatch: the policy was disabled, paused or changed, the explicit
+	// auto-authorization was revoked or expired, the alert episode resolved, or
+	// the event went stale. The request was never sent. The specific reason is
+	// recorded on the policy decision, not here.
+	IPRotationErrorCode_IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED IPRotationErrorCode = 16
 )
 
 // Enum value maps for IPRotationErrorCode.
@@ -320,6 +340,7 @@ var (
 		13: "IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH",
 		14: "IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED",
 		15: "IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE",
+		16: "IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED",
 	}
 	IPRotationErrorCode_value = map[string]int32{
 		"IP_ROTATION_ERROR_CODE_UNSPECIFIED":               0,
@@ -338,6 +359,7 @@ var (
 		"IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH":     13,
 		"IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED":        14,
 		"IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE":    15,
+		"IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED":        16,
 	}
 )
 
@@ -1016,8 +1038,18 @@ type IPRotationAuthorization struct {
 	VerifyHttpsHost string `protobuf:"bytes,14,opt,name=verify_https_host,json=verifyHttpsHost,proto3" json:"verify_https_host,omitempty"`
 	// Verification window that applied to this operation.
 	VerificationTimeoutSeconds uint32 `protobuf:"varint,15,opt,name=verification_timeout_seconds,json=verificationTimeoutSeconds,proto3" json:"verification_timeout_seconds,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// Policy provenance, frozen at authorization time. All four are empty or
+	// zero for a manual operation, so a manual record is byte-for-byte unchanged.
+	// policy_revision is the IPRotationPolicy revision the decision was made
+	// under; alert_episode_id / alert_event_id identify the Grafana alert
+	// lifecycle and transition that triggered the decision; approval_id names
+	// the approval request an APPROVAL-triggered operation consumed.
+	PolicyRevision uint64 `protobuf:"varint,16,opt,name=policy_revision,json=policyRevision,proto3" json:"policy_revision,omitempty"`
+	AlertEpisodeId string `protobuf:"bytes,17,opt,name=alert_episode_id,json=alertEpisodeId,proto3" json:"alert_episode_id,omitempty"`
+	AlertEventId   string `protobuf:"bytes,18,opt,name=alert_event_id,json=alertEventId,proto3" json:"alert_event_id,omitempty"`
+	ApprovalId     string `protobuf:"bytes,19,opt,name=approval_id,json=approvalId,proto3" json:"approval_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *IPRotationAuthorization) Reset() {
@@ -1153,6 +1185,34 @@ func (x *IPRotationAuthorization) GetVerificationTimeoutSeconds() uint32 {
 		return x.VerificationTimeoutSeconds
 	}
 	return 0
+}
+
+func (x *IPRotationAuthorization) GetPolicyRevision() uint64 {
+	if x != nil {
+		return x.PolicyRevision
+	}
+	return 0
+}
+
+func (x *IPRotationAuthorization) GetAlertEpisodeId() string {
+	if x != nil {
+		return x.AlertEpisodeId
+	}
+	return ""
+}
+
+func (x *IPRotationAuthorization) GetAlertEventId() string {
+	if x != nil {
+		return x.AlertEventId
+	}
+	return ""
+}
+
+func (x *IPRotationAuthorization) GetApprovalId() string {
+	if x != nil {
+		return x.ApprovalId
+	}
+	return ""
 }
 
 // IPRotationVerification is one independently recorded check of a rotation.
@@ -2534,7 +2594,7 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\x05state\x18\x03 \x01(\x0e2\x1d.neoline.v1.IPRotationIPStateR\x05state\x12;\n" +
 	"\vobserved_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"observedAt\x12*\n" +
-	"\x11last_operation_id\x18\x05 \x01(\tR\x0flastOperationId\"\xa2\x05\n" +
+	"\x11last_operation_id\x18\x05 \x01(\tR\x0flastOperationId\"\xbc\x06\n" +
 	"\x17IPRotationAuthorization\x12\x14\n" +
 	"\x05actor\x18\x01 \x01(\tR\x05actor\x12?\n" +
 	"\rauthorized_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\fauthorizedAt\x127\n" +
@@ -2552,7 +2612,12 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\x0fconfirmation_id\x18\f \x01(\tR\x0econfirmationId\x12#\n" +
 	"\rddns_hostname\x18\r \x01(\tR\fddnsHostname\x12*\n" +
 	"\x11verify_https_host\x18\x0e \x01(\tR\x0fverifyHttpsHost\x12@\n" +
-	"\x1cverification_timeout_seconds\x18\x0f \x01(\rR\x1averificationTimeoutSeconds\"\x8b\x02\n" +
+	"\x1cverification_timeout_seconds\x18\x0f \x01(\rR\x1averificationTimeoutSeconds\x12'\n" +
+	"\x0fpolicy_revision\x18\x10 \x01(\x04R\x0epolicyRevision\x12(\n" +
+	"\x10alert_episode_id\x18\x11 \x01(\tR\x0ealertEpisodeId\x12$\n" +
+	"\x0ealert_event_id\x18\x12 \x01(\tR\falertEventId\x12\x1f\n" +
+	"\vapproval_id\x18\x13 \x01(\tR\n" +
+	"approvalId\"\x8b\x02\n" +
 	"\x16IPRotationVerification\x12:\n" +
 	"\x04kind\x18\x01 \x01(\x0e2&.neoline.v1.IPRotationVerificationKindR\x04kind\x12=\n" +
 	"\x05state\x18\x02 \x01(\x0e2'.neoline.v1.IPRotationVerificationStateR\x05state\x12\x1a\n" +
@@ -2662,10 +2727,12 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\bresolved\x18\x02 \x01(\bR\bresolved*l\n" +
 	"\x16IPRotationProviderKind\x12)\n" +
 	"%IP_ROTATION_PROVIDER_KIND_UNSPECIFIED\x10\x00\x12'\n" +
-	"#IP_ROTATION_PROVIDER_KIND_HTTP_POST\x10\x01*X\n" +
+	"#IP_ROTATION_PROVIDER_KIND_HTTP_POST\x10\x01*\x9d\x01\n" +
 	"\x11IPRotationTrigger\x12#\n" +
 	"\x1fIP_ROTATION_TRIGGER_UNSPECIFIED\x10\x00\x12\x1e\n" +
-	"\x1aIP_ROTATION_TRIGGER_MANUAL\x10\x01*\xa2\x01\n" +
+	"\x1aIP_ROTATION_TRIGGER_MANUAL\x10\x01\x12!\n" +
+	"\x1dIP_ROTATION_TRIGGER_AUTOMATIC\x10\x02\x12 \n" +
+	"\x1cIP_ROTATION_TRIGGER_APPROVAL\x10\x03*\xa2\x01\n" +
 	"\x11IPRotationIPState\x12$\n" +
 	" IP_ROTATION_IP_STATE_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aIP_ROTATION_IP_STATE_UNSET\x10\x01\x12\"\n" +
@@ -2679,7 +2746,7 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	",IP_ROTATION_OPERATION_STATUS_OUTCOME_UNKNOWN\x10\x04\x120\n" +
 	",IP_ROTATION_OPERATION_STATUS_RECOVERY_FAILED\x10\x05\x12'\n" +
 	"#IP_ROTATION_OPERATION_STATUS_FAILED\x10\x06\x124\n" +
-	"0IP_ROTATION_OPERATION_STATUS_SERVICE_UNRECOVERED\x10\a*\x8b\x06\n" +
+	"0IP_ROTATION_OPERATION_STATUS_SERVICE_UNRECOVERED\x10\a*\xba\x06\n" +
 	"\x13IPRotationErrorCode\x12&\n" +
 	"\"IP_ROTATION_ERROR_CODE_UNSPECIFIED\x10\x00\x12,\n" +
 	"(IP_ROTATION_ERROR_CODE_PROVIDER_REJECTED\x10\x01\x12+\n" +
@@ -2697,7 +2764,8 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"+IP_ROTATION_ERROR_CODE_CONFIRMATION_EXPIRED\x10\f\x120\n" +
 	",IP_ROTATION_ERROR_CODE_CONFIRMATION_MISMATCH\x10\r\x12-\n" +
 	")IP_ROTATION_ERROR_CODE_CURRENT_IP_CHANGED\x10\x0e\x121\n" +
-	"-IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE\x10\x0f*\x9c\x02\n" +
+	"-IP_ROTATION_ERROR_CODE_CREDENTIAL_UNAVAILABLE\x10\x0f\x12-\n" +
+	")IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED\x10\x10*\x9c\x02\n" +
 	"\x1aIPRotationVerificationKind\x12-\n" +
 	")IP_ROTATION_VERIFICATION_KIND_UNSPECIFIED\x10\x00\x123\n" +
 	"/IP_ROTATION_VERIFICATION_KIND_PROVIDER_ACCEPTED\x10\x01\x123\n" +

@@ -5,6 +5,7 @@ package connectapi
 
 import (
 	"net/http"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/gin-gonic/gin"
@@ -12,6 +13,7 @@ import (
 	"github.com/orvice/neo-line/internal/grafanawebhook"
 	"github.com/orvice/neo-line/internal/iphistory"
 	"github.com/orvice/neo-line/internal/iprotation/executor"
+	"github.com/orvice/neo-line/internal/iprotation/policy/automation"
 	"github.com/orvice/neo-line/internal/k8s"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/store"
@@ -39,6 +41,11 @@ type Service struct {
 	// configured the handlers answer a precise "not configured" instead of
 	// reporting an empty cluster list.
 	kubernetes *k8s.Service
+	// ipRotationPolicySvc backs the IPRotationPolicyService. It is nil when the
+	// automation surface is switched off (ip_rotation_policy.disabled or no
+	// executor), in which case every procedure answers failed_precondition rather
+	// than an empty policy list that would read as "automation configured off".
+	ipRotationPolicySvc *ipRotationPolicyAdminService
 }
 
 // Option customises the Connect service at registration time. Options are
@@ -56,6 +63,50 @@ func WithGrafanaAlertQuery(query grafanawebhook.EventQuery) Option {
 // feature with no clusters.
 func WithKubernetes(svc *k8s.Service) Option {
 	return func(s *Service) { s.kubernetes = svc }
+}
+
+// IPRotationPolicyDeps is the automation policy surface's wiring.
+//
+// Every field must be present for the surface to be enabled; a partially wired
+// deployment is treated as not wired at all, so no procedure can answer from a
+// half-built state.
+type IPRotationPolicyDeps struct {
+	// Policies is the automation policy persistence (write surface, Admin API
+	// only).
+	Policies store.IPRotationPolicyStore
+	// Approvals owns the guard re-check, the approval CAS and the compensating
+	// reopen.
+	Approvals *automation.ApprovalService
+	// Engine computes the read-only preview.
+	Engine *automation.Engine
+	// Alerts reads the recorded event a preview names.
+	Alerts automation.AlertReader
+	// Operations is the read-only slice of the rotation store the policy surface
+	// needs: the config revision a grant's derived state is computed against, and
+	// the operation an approval submitted.
+	Operations IPRotationPolicyOperations
+	// Clock is the shared clock for derived states.
+	Clock func() time.Time
+}
+
+// WithIPRotationPolicy attaches the automation policy surface. When the option
+// is absent, or any dependency is nil, every IPRotationPolicyService procedure
+// answers failed_precondition.
+//
+// It is deliberately not mounted-but-empty: an empty policy list would read as
+// "automation is configured and disabled", a materially different claim from
+// "automation is not available in this deployment".
+func WithIPRotationPolicy(deps IPRotationPolicyDeps) Option {
+	return func(s *Service) {
+		if deps.Policies == nil || deps.Approvals == nil || deps.Engine == nil ||
+			deps.Alerts == nil || deps.Operations == nil {
+			return
+		}
+		s.ipRotationPolicySvc = &ipRotationPolicyAdminService{
+			store: deps.Policies, approvals: deps.Approvals, engine: deps.Engine,
+			alerts: deps.Alerts, operations: deps.Operations, clock: deps.Clock,
+		}
+	}
 }
 
 // New builds the Connect service. ipHistory may be nil when the DDNS observation
@@ -108,6 +159,11 @@ func Register(r *gin.Engine, st store.Store, certMgr *certmanager.Manager, ssh *
 	mux.Handle(neolinev1connect.NewSshServiceHandler(svc, handlerOpts))
 	mux.Handle(neolinev1connect.NewServerIPHistoryServiceHandler(svc, handlerOpts))
 	mux.Handle(neolinev1connect.NewIPRotationServiceHandler(svc, handlerOpts))
+	// The automation policy surface. Mounted unconditionally for the same reason
+	// as the Kubernetes service: an unwired deployment answers
+	// failed_precondition, which is a precise answer, while an unmounted route
+	// would answer Unimplemented and look like a routing bug.
+	mux.Handle(neolinev1connect.NewIPRotationPolicyServiceHandler(svc, handlerOpts))
 	mux.Handle(neolinev1connect.NewDataServiceHandler(svc, handlerOpts, connect.WithReadMaxBytes(16<<20)))
 	// Kubernetes cluster access. Mounted unconditionally: with no cluster
 	// configured the handlers answer "not configured", which is more useful to an

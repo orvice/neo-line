@@ -26,6 +26,7 @@ import (
 	"github.com/orvice/neo-line/internal/iprotation"
 	"github.com/orvice/neo-line/internal/iprotation/executor"
 	"github.com/orvice/neo-line/internal/iprotation/httppost"
+	"github.com/orvice/neo-line/internal/iprotation/policy/automation"
 	"github.com/orvice/neo-line/internal/k8s"
 	"github.com/orvice/neo-line/internal/mcpserver"
 	"github.com/orvice/neo-line/internal/scheduler"
@@ -35,15 +36,19 @@ import (
 )
 
 type runtimeConfig struct {
-	Mongo          mongoConfig          `yaml:"mongo"`
-	Redis          redisConfig          `yaml:"redis"`
-	Archive        archiveConfig        `yaml:"archive"`
-	SSH            sshConfig            `yaml:"ssh"`
-	CloudSigma     cloudSigmaConfig     `yaml:"cloudsigma"`
-	IPHistory      ipHistoryConfig      `yaml:"ip_history"`
-	IPRotation     ipRotationConfig     `yaml:"ip_rotation"`
-	GrafanaWebhook grafanaWebhookConfig `yaml:"grafana_webhook"`
-	Kubernetes     k8s.KubernetesConfig `yaml:"kubernetes"`
+	Mongo      mongoConfig      `yaml:"mongo"`
+	Redis      redisConfig      `yaml:"redis"`
+	Archive    archiveConfig    `yaml:"archive"`
+	SSH        sshConfig        `yaml:"ssh"`
+	CloudSigma cloudSigmaConfig `yaml:"cloudsigma"`
+	IPHistory  ipHistoryConfig  `yaml:"ip_history"`
+	IPRotation ipRotationConfig `yaml:"ip_rotation"`
+	// IPRotationPolicy is the automation kill switch and consumer cadence. It is
+	// a separate section from ip_rotation so an operator can stop automation
+	// without disabling manual rotations, which is the usual emergency response.
+	IPRotationPolicy ipRotationPolicyConfig `yaml:"ip_rotation_policy"`
+	GrafanaWebhook   grafanaWebhookConfig   `yaml:"grafana_webhook"`
+	Kubernetes       k8s.KubernetesConfig   `yaml:"kubernetes"`
 }
 
 // grafanaWebhookConfig configures the Grafana alert webhook receiver.
@@ -131,6 +136,30 @@ type ipRotationConfig struct {
 	Disabled bool `yaml:"disabled"`
 }
 
+// ipRotationPolicyConfig tunes the automation policy surface.
+//
+// What automation may do (modes, match rules, guard windows, pauses and the
+// explicit auto-authorization) is MongoDB business configuration; this section
+// only carries the kill switch and the consumer cadence.
+type ipRotationPolicyConfig struct {
+	// Disabled turns the whole automation surface off: no consumer runs, the
+	// Connect handlers answer failed_precondition and the MCP policy tools are
+	// not registered.
+	//
+	// Note the polarity: this is an opt-OUT switch, so a missing section leaves
+	// the surface AVAILABLE. That is safe because availability is not action:
+	// each Server still needs its own policy document (no document means
+	// disabled), and mode=automatic additionally needs a live explicit
+	// auto-authorization granted by a human admin. The per-Server default-closed
+	// guarantee lives in the policy domain, not here.
+	Disabled bool `yaml:"disabled"`
+	// PollIntervalSeconds is how often the consumer scans for new events when no
+	// wakeup arrives. Zero uses 30.
+	PollIntervalSeconds int `yaml:"poll_interval_seconds"`
+	// BatchSize caps events evaluated per pass. Zero uses 50.
+	BatchSize int32 `yaml:"batch_size"`
+}
+
 type sshConfig struct {
 	// KeyPath is the local private key used for all SSH connections. Empty
 	// disables SSH remote execution APIs and MCP tools.
@@ -185,14 +214,36 @@ func main() {
 	var sshJobs *sshjob.Manager
 	var cloudSigmaRegistry *cloudsigma.Registry
 	var ipRotationExec *executor.Service
+	// ipRotationGuardSlot lets the executor be built before the automation engine
+	// that supplies its pre-dispatch guard. Until the engine fills it the slot
+	// refuses automated operations, which is the safe answer.
+	ipRotationGuardSlot := bootstrap.NewAutomationGuardSlot()
+	var ipRotationAutomation *bootstrap.IPRotationAutomationRuntime
+	// ipRotationPolicyDone closes when the automation consumer returns, so
+	// teardown can stop policy evaluation before waiting for an in-flight POST.
+	ipRotationPolicyDone := make(chan struct{})
 	var k8sService *k8s.Service
 	var archiver archive.Archiver = archive.Noop{}
 	var webhookHandler *grafanawebhook.Handler
+	// webhookSinkSlot is the receiver's EventSink. It starts as a no-op and is
+	// filled with the automation consumer's wakeup sink once the consumer exists.
+	// The receiver never depends on automation being on.
+	webhookSinkSlot := bootstrap.NewWakeupSinkSlot()
 	// grafanaAlertQuery backs the read-only admin RPC and MCP alert tools. It is
 	// independent of whether the receiver endpoint is mounted: alert history is
 	// queryable whenever MongoDB is, and reads an empty collection as "no alerts
 	// recorded" rather than failing.
 	var grafanaAlertQuery grafanawebhook.EventQuery
+	// grafanaAlertScanner is the *policy* store viewed through the consumer's
+	// ascending scan port. It is not the webhook store: the consumer needs an
+	// ascending compound-cursor scan, while the webhook store's ListAlertEvents is
+	// a descending paged query for the admin read API.
+	var grafanaAlertScanner automation.AscendingScanner
+	// grafanaAlertReader is the same store viewed through the automation
+	// engine's event/episode read port. It is a distinct variable from
+	// grafanaAlertQuery because EventQuery (the admin read surface) does not
+	// expose episodes.
+	var grafanaAlertReader automation.AlertReader
 	archiveEnabled := false
 	appCfg := &runtimeConfig{}
 
@@ -224,14 +275,27 @@ func main() {
 			// side; it can never write, rotate an IP, or call a provider.
 			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner, ipMgr, ipRotationExec,
 				connectapi.WithGrafanaAlertQuery(grafanaAlertQuery),
-				connectapi.WithKubernetes(k8sService))
+				connectapi.WithKubernetes(k8sService),
+				// The automation surface is wired only when it was enabled at
+				// startup. When it is absent every procedure answers
+				// failed_precondition rather than an empty policy list.
+				connectapi.WithIPRotationPolicy(connectapi.IPRotationPolicyDeps{
+					Policies:   ipRotationPolicyStore(apiStore),
+					Approvals:  ipRotationAutomation.ApprovalsOrNil(),
+					Engine:     ipRotationAutomation.EngineOrNil(),
+					Alerts:     grafanaAlertReader,
+					Operations: apiStore,
+				}))
 			// The MCP mount carries both optional capabilities: the read-only
 			// Grafana alert tools and the read-only CloudSigma tools. Neither can
 			// write, and both are absent when their engine is unconfigured.
+			// The automation policy tools are read-only by construction: they are
+			// handed a projection with no write method.
 			mcpserver.Register(r, apiStore, sshRunner, sshJobs, ipMgr, ipRotationExec,
 				mcpserver.WithGrafanaAlertQuery(grafanaAlertQuery),
 				mcpserver.WithCloudSigma(cloudSigmaRegistry),
-				mcpserver.WithKubernetes(k8sService))
+				mcpserver.WithKubernetes(k8sService),
+				mcpserver.WithIPRotationPolicy(ipRotationAutomation.PoliciesOrNil(), ipRotationAutomation.EngineOrNil()))
 			// The CloudSigma admin surface is a separate read-only route group.
 			if err := cloudsigmaapi.Register(r, apiStore, cloudSigmaRegistry); err != nil {
 				slog.Error("mount cloudsigma admin api", "error", err.Error())
@@ -280,6 +344,16 @@ func main() {
 				}
 				if err := mongoStore.EnsureIPRotationIndexes(ctx); err != nil {
 					return fmt.Errorf("ensure ip rotation indexes: %w", err)
+				}
+				if err := mongoStore.EnsureIPRotationPolicyIndexes(ctx); err != nil {
+					return fmt.Errorf("ensure ip rotation policy indexes: %w", err)
+				}
+				// The consumer cursor lives in its own collection, so its index is
+				// created separately. It is a performance hint rather than a
+				// correctness mechanism, but an unindexed collection would make
+				// operator lag inspection a scan.
+				if err := mongoStore.EnsureIPRotationPolicyCursorIndexes(ctx); err != nil {
+					return fmt.Errorf("ensure ip rotation policy cursor indexes: %w", err)
 				}
 				if n, err := mongoStore.ScrubLegacyIPRotationSecrets(ctx); err != nil {
 					return fmt.Errorf("scrub legacy ip rotation secrets: %w", err)
@@ -340,13 +414,20 @@ func main() {
 				if k8sService.Configured() {
 					log.Printf("kubernetes multi-cluster surface enabled with %d cluster(s)", k8sRegistry.Len())
 				}
-				if err := initGrafanaWebhook(ctx, appCfg.GrafanaWebhook, mongoStore, &webhookHandler); err != nil {
+				if err := initGrafanaWebhook(ctx, appCfg.GrafanaWebhook, mongoStore, webhookSinkSlot, &webhookHandler); err != nil {
 					return err
 				}
 				// Reads share the receiver's collections but do not depend on the
-				// endpoint being mounted.
+				// endpoint being mounted. The consumer scans the same store through
+				// its own narrow port, so alert evaluation and alert history cannot
+				// drift apart.
 				if db := mongoStore.Database(); db != nil {
-					grafanaAlertQuery = grafanawebhook.NewMongoStore(db)
+					alertStore := grafanawebhook.NewMongoStore(db)
+					grafanaAlertQuery = alertStore
+					grafanaAlertReader = alertStore
+					// The consumer scans through the store's ascending method, so a
+					// backlog larger than one page cannot make it skip older events.
+					grafanaAlertScanner = mongoStore
 				}
 				certRuntime = bootstrap.InitCertificates(mongoStore, corelog.FromContext(context.Background()))
 				ipHistoryRuntime, err = bootstrap.InitIPHistory(bootstrap.IPHistoryConfig{
@@ -396,8 +477,43 @@ func main() {
 							AllowInsecureHTTP:        appCfg.IPRotation.AllowInsecureHTTP,
 							AllowPrivateDestinations: appCfg.IPRotation.AllowPrivateDestinations,
 						},
+						// The pre-dispatch automation re-check. It is installed here,
+						// before the engine exists, and filled by the automation
+						// initialisation below. Until then it refuses automated
+						// operations, which is the safe answer: an automated POST
+						// whose authorization cannot be re-checked must not be sent.
+						// The manual path never consults it.
+						executor.WithAutomationGuard(ipRotationGuardSlot),
 					)
 					log.Println("ip rotation executor enabled")
+				}
+				// The automation engine evaluates recorded alerts against policies
+				// and, for the two acting modes, submits through the executor
+				// above. It is off unless explicitly enabled, and it needs both the
+				// executor and the alert reader: automation without either would
+				// record operations nobody dispatches, or evaluate nothing.
+				automationCfg := bootstrap.IPRotationAutomationConfig{
+					Disabled:            appCfg.IPRotationPolicy.Disabled,
+					PollIntervalSeconds: appCfg.IPRotationPolicy.PollIntervalSeconds,
+					BatchSize:           appCfg.IPRotationPolicy.BatchSize,
+				}
+				if ipRotationExec == nil && !automationCfg.Disabled {
+					log.Println("ip rotation automation policy disabled: the rotation executor is off")
+					automationCfg.Disabled = true
+				}
+				if automationCfg.Disabled {
+					if appCfg.IPRotationPolicy.Disabled {
+						log.Println("ip rotation automation policy disabled by configuration")
+					}
+				} else {
+					ipRotationAutomation, err = bootstrap.InitIPRotationAutomation(
+						automationCfg, mongoStore, grafanaAlertReader, grafanaAlertScanner,
+						ipRotationExec, ipRotationGuardSlot, webhookSinkSlot,
+						slog.Default().With("component", "iprotation-automation"),
+					)
+					if err != nil {
+						return err
+					}
 				}
 				return nil
 			},
@@ -426,6 +542,11 @@ func main() {
 				} else {
 					close(ipRotationDone)
 				}
+				// The automation consumer is a separate worker on its own schedule.
+				// It reads recorded events and submits through the executor; it is
+				// never on the webhook HTTP path, so a slow policy, notifier or
+				// provider cannot delay an inbound delivery.
+				ipRotationAutomation.StartBackground(schedCtx, ipRotationPolicyDone)
 				return nil
 			},
 		},
@@ -481,6 +602,19 @@ func main() {
 				// Wait for the rotation executor too: it may be inside the one
 				// POST an operation is allowed, and its result must be recorded
 				// before the client closes. A provider timeout bounds this.
+				//
+				// Order matters and is deliberate: the policy consumer is waited for
+				// FIRST (below, before the executor), because it is what submits new
+				// automated operations. Draining it before waiting on the executor
+				// means no new operation is recorded while we are waiting for the
+				// executor to finish, so the wait cannot be extended indefinitely by
+				// fresh submissions. Only then is the executor awaited, and only
+				// after both is MongoDB closed.
+				select {
+				case <-ipRotationPolicyDone:
+				case <-time.After(30 * time.Second):
+					log.Println("ip rotation automation consumer shutdown timed out")
+				}
 				select {
 				case <-ipRotationDone:
 				case <-time.After(70 * time.Second):
@@ -507,6 +641,18 @@ func main() {
 
 	application := app.New(config)
 	application.Run()
+}
+
+// ipRotationPolicyStore reaches the automation policy persistence behind the
+// status-view invalidation wrapper. A deployment whose store has no policy
+// surface gets nil, which the Connect layer treats as "automation not
+// available" rather than as an empty policy list.
+func ipRotationPolicyStore(st store.Store) store.IPRotationPolicyStore {
+	policies, ok := store.IPRotationPolicyStoreOf(st)
+	if !ok {
+		return nil
+	}
+	return policies
 }
 
 // newArchiver wires the S3 archiver against a Butterfly-managed S3 client.
@@ -585,10 +731,10 @@ func bootstrapAdmin(ctx context.Context, st store.Store) error {
 //
 // It is a no-op when no secret is configured: the endpoint stays unmounted
 // rather than being mounted in an always-rejecting state. When configured, it
-// ensures the receiver's own indexes and builds a handler whose sink performs
-// no external action — this endpoint records alerts and never rotates IPs,
-// calls providers, or touches any server.
-func initGrafanaWebhook(ctx context.Context, cfg grafanaWebhookConfig, mongoStore *store.MongoStore, out **grafanawebhook.Handler) error {
+// ensures the receiver's own indexes and builds a handler whose sink only
+// signals the automation consumer — this endpoint records alerts and never
+// rotates IPs, calls providers, or touches any server.
+func initGrafanaWebhook(ctx context.Context, cfg grafanaWebhookConfig, mongoStore *store.MongoStore, sink grafanawebhook.EventSink, out **grafanawebhook.Handler) error {
 	bearer := strings.TrimSpace(os.Getenv("GRAFANA_WEBHOOK_BEARER_TOKEN"))
 	if bearer == "" {
 		bearer = strings.TrimSpace(cfg.BearerToken)
@@ -635,9 +781,15 @@ func initGrafanaWebhook(ctx context.Context, cfg grafanaWebhookConfig, mongoStor
 	// A nil client leaves both defences returning 503 (fail-closed) rather
 	// than silently degrading to in-process state.
 	serviceCfg.Redis = mongoStore.RedisClient()
-	// NoopEventSink: the receiver must persist and deduplicate, but it must
-	// never perform an external action. Strategy consumption is downstream.
-	serviceCfg.Sink = grafanawebhook.NoopEventSink{}
+	// The sink is the only permitted coupling between the receiver and
+	// automation. It requests a consumer pass and returns; it never performs an
+	// external action, reads a policy or writes a database row. When automation
+	// is off the slot stays a no-op, and the receiver is unaffected either way:
+	// this endpoint records alerts and nothing else.
+	if sink == nil {
+		sink = grafanawebhook.NoopEventSink{}
+	}
+	serviceCfg.Sink = sink
 
 	handler, err := grafanawebhook.NewService(serviceCfg)
 	if err != nil {
