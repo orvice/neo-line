@@ -1192,9 +1192,9 @@ AuthService.Logout          # 需鉴权，吊销当前 token
 - 需 `admin` 角色的接口：在已登录的基础上，所有 mutating procedure（方法名以 `Create` / `Update` / `Delete` 开头）、`SshService`、`McpTokenService`、`DataService`、`GrafanaAlertService` 全部接口额外要求会话角色为 `admin`，否则返回 `permission_denied`。`AuthService`（登录、登出、查询当前用户）不受此限制。`GrafanaAlertService` 的四个方法虽然都是读操作，但按**服务**整体要求 admin，避免告警历史（含各服务器故障时间）对普通只读会话可见。
 - `KubernetesService` 例外于上述 admin 规则，改由 Kubernetes 权限阶梯判定：`admin` 与 `k8s_operator` 为 `write`，`k8s_viewer` 为 `read`，其他角色无权限。详见 [Kubernetes 多集群管理](./kubernetes-multi-cluster.md)。
 
-## Kubernetes 多集群管理（基础能力）
+## Kubernetes 多集群管理
 
-**状态：** 已实现（T1 底座；资源读取与临时修改在后续阶段）
+**状态：** 已实现（T1 底座 + T2 资源读取 + T3 临时修改 + T4 控制台只读视图）
 
 在已登录的管理控制台与现有 MCP 入口提供多集群 Kubernetes 访问的统一底座。
 
@@ -1212,8 +1212,10 @@ AuthService.Logout          # 需鉴权，吊销当前 token
 - 所有写操作必填 `resource_version`；版本过期或 K8s 返回 `409` 时返回明确冲突（附当前版本），不自动重试、不静默覆盖。
 - 写响应显式区分 **API 受理**（`accepted` + 新版本 + `generation`）与 **立即回读的当前状态**（Workload rollout/副本进度、Ingress 实际保存路由），`traffic_verified` 恒为 false 并附说明。
 - 写审计记录操作者、来源、集群、namespace、资源、操作与 `before`/`after` 规范化值，足以按原值手动恢复；成功、冲突、参数错误与越权均记录。
+- 管理控制台顶栏「集群」入口（`/kubernetes`，受 `RequireAuth` 保护）：集群/资源类型/namespace 全部编码在 URL 中，切换集群即导航，旧集群的 namespace 与详情状态无法残留；Query Key 严格包含 `cluster_id`（命名空间级还包含 `namespace`），同名资源在两个集群间不会命中同一缓存。
+- 控制台只读视图：10 类资源列表与详情、Workload→关联 Pod 下钻、关联 Events，以及 Pod 指定容器的当前/上一次运行日志查看器（含 1 MiB 截断提示与「没有上一次运行」提示）。
 
-详细配置、权限矩阵、入口契约与回滚方式见 [Kubernetes 多集群管理 — 基础能力](./kubernetes-multi-cluster.md)。
+详细配置、权限矩阵、入口契约、控制台视图与回滚方式见 [Kubernetes 多集群管理](./kubernetes-multi-cluster.md)。
 
 ## Monitor 分组
 

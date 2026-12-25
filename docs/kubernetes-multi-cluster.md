@@ -1,6 +1,6 @@
-# Kubernetes 多集群管理 — 基础能力（T1）
+# Kubernetes 多集群管理
 
-本页描述 Kubernetes 多集群管理首版底座：部署侧的多集群配置与凭据隔离、控制台与 MCP 共享的权限模型、集群列表入口，以及结构化审计基础。资源读取、临时修改与控制台界面分别在后续阶段交付。
+本页描述 Kubernetes 多集群管理：部署侧的多集群配置与凭据隔离、控制台与 MCP 共享的权限模型、集群列表入口、结构化审计基础、资源只读查询与排障、临时修改与手动恢复，以及管理控制台的只读视图。
 
 ## 范围
 
@@ -15,14 +15,18 @@
 - K8s 领域操作的统一审计元数据。
 - 10 类资源的列表与详情、Workload→Pod 关联、关联 Events、Pod 当前/上次容器日志（T2）。
 - Deployment/StatefulSet/DaemonSet 的改镜像、扩缩容（DaemonSet 除外）与滚动重启；现有 Ingress 的路由与 TLS 引用替换；`resource_version` 乐观并发校验、提交后回读与手动恢复闭环（T3）。
+- 管理控制台 `/kubernetes` 只读集群浏览器：集群切换防串上下文、10 类资源列表与详情、Workload→Pod 下钻、关联 Events、Pod 容器当前/上一次日志查看器（T4）。
 
 本页同时覆盖 T2 的资源只读查询、关联 Events 与 Pod 容器日志（见「资源只读查询」一节）。
 
 本页还覆盖 T3 的临时修改能力、乐观并发校验、提交后状态回读与手动恢复闭环（见「临时修改」一节）。
 
+本页还覆盖 T4 的管理控制台只读视图、集群切换隔离与日志查看器（见「管理控制台只读视图」一节）。
+
 仍未实现（后续阶段）：
 
-- 管理控制台 Kubernetes 页面与写操作确认弹窗（T4 / T5）。
+- 管理控制台的写操作表单、diff 确认弹窗、回读/rollout 展示与审计恢复视图（T5）。
+- 跨集群端到端回归、中文接入文档与操作者验收指南（T6）。
 
 ## 部署配置
 
@@ -215,6 +219,89 @@ Workload 详情额外返回 `related_pods`，用于从失败的 Workload 直接�
 | 容器日志 | `GetPodLogs` | `k8s_get_pod_logs` |
 
 四个读取 RPC 均只要求 `read`，因此 `k8s_viewer` 可用。MCP 工具的 `cluster_id` 是 schema 必填项，缺失时在进入 handler 前即被拒绝。
+
+## 管理控制台只读视图（T4）
+
+登录后在顶栏「集群」进入 `/kubernetes`。该页面只读：它消费 T1–T3 的 Connect API，不包含任何写表单、确认弹窗或审计视图（属 T5）。
+
+### 路由
+
+目标全部放在 URL 里，刷新或分享链接会重新打开同一视图：
+
+| URL | 视图 |
+| --- | --- |
+| `/kubernetes` | 重定向到第一个可用集群 |
+| `/kubernetes/:clusterId` | 重定向到该集群的默认资源类型（`Deployment`） |
+| `/kubernetes/:clusterId/:kind` | 资源列表；命名空间级类型自动补 `?namespace=` |
+| `/kubernetes/:clusterId/:kind/:name?namespace=` | 资源详情 |
+
+四条路由均由 `RequireAuth` 保护：未登录访问会跳转登录页并记住原路径。
+
+### 集群切换与上下文隔离
+
+这是本阶段最关键的约束，实现方式是**把选择放在 URL 里而不是组件状态里**：
+
+- 集群、资源类型与 namespace 都是 URL 的一部分。切换集群是一次导航，不是一次状态更新，因此旧集群的 namespace、资源列表与详情状态**不可能**残留——它们在新 URL 里根本不存在。
+- **切换集群时 namespace 被丢弃**（不是沿用同名 namespace）。namespace 是每集群各自的对象，沿用 `prod` 正是「把 A 集群的 Pod 显示成 B 集群的」那类错误。
+- URL 里的 namespace 若不在**当前集群**的 namespace 列表中，按「未选择」处理并回退到 `default`（无 `default` 时取第一个）。这样手改 URL 或跨集群的旧链接不会静默读一个同名但属于别的集群的 namespace。
+- **TanStack Query 的 Query Key 严格包含 `cluster_id`**，命名空间级资源还包含 `namespace`：
+
+  ```text
+  ["kubernetes", "resources", cluster_id, kind, namespace]
+  ["kubernetes", "resource",  cluster_id, kind, namespace, name]
+  ["kubernetes", "events",    cluster_id, kind, namespace, name, uid]
+  ["kubernetes", "pod-logs",  cluster_id, namespace, pod_name, container, previous, tail_lines]
+  ```
+
+  同名的 `prod/api` 在两个集群里是两条不同的缓存记录，因此不会互相命中。Events 的 key 还包含对象的 `uid`：同名 Pod 被删除重建后，旧对象的事件不会混进新对象。日志的 key 包含 `previous` 与 `tail_lines`：当前日志与上一次日志是两个不同的响应，不是同一份数据的两种视图。
+- 所有 Kubernetes 的 key 都以 `kubernetes` 开头，因此 `AuthProvider` 在登录/登出/会话过期时按「除 `settings` 外全部丢弃」清理缓存，会一并清掉它们——上一会话读到的集群数据不会留给下一个会话。
+
+### 十类资源
+
+列表页提供 `Namespace`、`Node`、`Deployment`、`StatefulSet`、`DaemonSet`、`Job`、`CronJob`、`Pod`、`Service`、`Ingress` 十个标签页，顺序与后端封闭集合一致。
+
+- **集群级**（`Namespace`、`Node`）不显示 namespace 选择器，请求的 `namespace` 为空。详情 URL 带上 `?namespace=` 也会被忽略——服务端对集群级资源带 namespace 是拒绝的。
+- **命名空间级**必须先解析出 namespace 才发请求：未解析时查询是 `enabled: false`，不会打出一个注定被服务端拒绝的请求。
+- 列表行展示名称、派生状态徽标、类型专属的补充列（工作负载显示镜像、Pod 显示节点、其余不显示该列而不是显示空列）与创建时间。状态徽标先看 `n/m ready` 比值再看文字，因此 `Running 0/1 ready` 会被判为异常而不是「Running」。
+- 搜索在已加载的一页内过滤名称、状态与镜像。分页为 `page_size=200` 单页，超出时提示用搜索或更具体的 namespace 缩小范围。
+
+### 详情与排障链路
+
+详情页按类型渲染专属块，并统一附带关联 Events：
+
+- **Deployment / StatefulSet / DaemonSet**：副本计数（期望/就绪/可用/已更新）、`strategy`、`selector`、派生 `rollout_status`、容器表，以及**关联 Pod 列表**——每行可直接跳到对应 Pod 详情。
+- **Job**：`active` / `succeeded` / `failed` / `completions` / `parallelism`、起止时间、Job 模板声明的容器，以及关联 Pod。
+- **CronJob**：`schedule`、`time_zone`、挂起状态、`concurrency_policy`、最近调度时间、活跃 Job 数，以及经 `CronJob → Job → Pod` 链解析的关联 Pod。
+- **Pod**：`phase`、节点、Pod IP / Host IP、QoS、重启次数、Owner、容器与 init 容器表、`conditions` 表，以及**日志查看器**。
+- **Service**：类型、ClusterIP、External IPs、LoadBalancer 入口、selector 与端口映射表。
+- **Ingress**：IngressClass、LoadBalancer 入口、路由规则表（`host` / `path` / `path_type` / 后端 Service 与端口）与 TLS 引用表。TLS 只显示 **Secret 引用名**，Secret 内容不会被读取或返回。
+- **Node**：就绪与可调度状态、kubelet / OS / 容器运行时、CPU / 内存 / Pod 容量、地址与 `conditions`。
+- **Namespace**：`phase`。
+- **注解**：只渲染服务端过滤后的子集，并标注「已过滤敏感项」。
+
+### Pod 日志查看器
+
+- 容器下拉来自 Pod 详情的容器列表；有应用容器时只列应用容器，全部未就绪/未启动（例如卡在 init）时退回 init 容器，避免出现「没有可读容器」的死角。
+- 「当前运行 / 上一次运行」用 Tab 切换；**未重启的容器禁用上一次运行**并在旁边说明原因，而不是让操作者发出一个注定失败的请求。
+- 行数可选 100 / 200 / 500 / 1000 / 2000，与后端默认 200、上限 2000 一致。
+- 响应 `truncated=true` 时显示「已达服务端 1 MiB 上限」的横幅，明确日志不完整，而不是让人以为日志就这么短。
+- `previous=true` 且容器无上一次运行时，服务端返回 `FailedPrecondition` 并说明原因；查看器识别该错误后显示「没有上一次运行日志」的中文提示并附服务端原文，不当作一般故障。
+- 日志不自动轮询：崩溃容器的日志可能很大，操作者需要的是一个稳定可读的页面。手动「刷新」按钮重新读取。
+
+### 空态与权限提示
+
+- 未登录：跳转登录页。
+- `PermissionDenied`（403）：提示当前账号没有 Kubernetes 访问权限，并说明需要的角色。
+- `FailedPrecondition`（412）：提示后端未配置集群。
+- 集群列表为空：提示后端 `kubernetes.clusters` 未配置或白名单为空。
+- 集群没有 namespace：提示命名空间级资源必须指定 namespace。
+- 资源列表为空：区分「该集群/namespace 确实没有该类资源」与「搜索无匹配」。
+
+### 范围边界
+
+- 不包含写操作（改镜像、扩缩容、滚动重启、Ingress 路由编辑）、diff 确认弹窗与审计恢复视图——属 T5。
+- 不读取 Secret / ConfigMap：前端只调用后端封闭集合内的四个读取 RPC，没有读取配置材料的路径。
+- 未引入新的前端依赖：只使用现有的 React 19、TanStack Query、Radix/shadcn 原语与 lucide-react。
 
 ## 临时修改（T3）
 

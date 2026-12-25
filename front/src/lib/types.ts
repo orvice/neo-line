@@ -612,3 +612,228 @@ export interface IPRotationPreflight {
   verification_timeout_seconds?: number
   impact_summary?: string
 }
+
+// ---- Kubernetes ----
+
+// The Kubernetes browser reads a closed set of ten kinds. The values are the
+// exact strings the API accepts, so a kind can travel from a URL segment into a
+// request field without a translation table that could drift.
+export type KubernetesKind =
+  | "Namespace"
+  | "Node"
+  | "Deployment"
+  | "StatefulSet"
+  | "DaemonSet"
+  | "Job"
+  | "CronJob"
+  | "Pod"
+  | "Service"
+  | "Ingress"
+
+// KubernetesCluster is the redacted cluster summary. It carries no kubeconfig
+// path, context or credential, because those never leave the deployment.
+export interface KubernetesCluster {
+  id: string
+  name: string
+  server_host: string
+}
+
+export interface KubernetesResourceSummary {
+  kind: string
+  name: string
+  // namespace is absent for the cluster-scoped kinds.
+  namespace?: string
+  uid: string
+  // resource_version is what a write must echo back (T5). It is read-only here.
+  resource_version: string
+  generation: number
+  created_at?: string
+  labels?: Record<string, string>
+  // status is a derived, human-readable summary such as "3/3 ready".
+  status: string
+  images: string[]
+  node_name?: string
+}
+
+export interface KubernetesContainer {
+  name: string
+  // image is the image declared in the spec, not the image ID that is running.
+  image: string
+  ready: boolean
+  restart_count: number
+  state: string
+  reason: string
+}
+
+export interface KubernetesPodCondition {
+  type: string
+  status: string
+  reason: string
+  message: string
+}
+
+export interface KubernetesWorkloadDetail {
+  containers: KubernetesContainer[]
+  desired_replicas: number
+  ready_replicas: number
+  available_replicas: number
+  updated_replicas: number
+  strategy: string
+  selector: string
+  rollout_status: string
+}
+
+export interface KubernetesPodDetail {
+  phase: string
+  node_name: string
+  pod_ip: string
+  host_ip: string
+  containers: KubernetesContainer[]
+  init_containers: KubernetesContainer[]
+  conditions: KubernetesPodCondition[]
+  qos_class: string
+  restart_count: number
+  owner_kind: string
+  owner_name: string
+}
+
+export interface KubernetesServicePort {
+  name: string
+  protocol: string
+  port: number
+  target_port: number
+  node_port: number
+}
+
+export interface KubernetesServiceDetail {
+  type: string
+  cluster_ip: string
+  external_ips: string[]
+  ports: KubernetesServicePort[]
+  selector?: Record<string, string>
+  load_balancer_ingress: string[]
+}
+
+export interface KubernetesIngressBackend {
+  service_name: string
+  service_port: number
+  service_port_name: string
+}
+
+export interface KubernetesIngressPath {
+  path: string
+  path_type: string
+  backend?: KubernetesIngressBackend
+}
+
+export interface KubernetesIngressRule {
+  host: string
+  paths: KubernetesIngressPath[]
+}
+
+export interface KubernetesIngressTLS {
+  hosts: string[]
+  // secret_name is a reference. The Secret's contents are never read.
+  secret_name: string
+}
+
+export interface KubernetesIngressDetail {
+  ingress_class_name: string
+  rules: KubernetesIngressRule[]
+  tls: KubernetesIngressTLS[]
+  load_balancer_ingress: string[]
+}
+
+export interface KubernetesNodeCondition {
+  type: string
+  status: string
+  reason: string
+  message: string
+}
+
+export interface KubernetesNodeAddress {
+  type: string
+  address: string
+}
+
+export interface KubernetesNodeDetail {
+  ready: boolean
+  kubelet_version: string
+  os_image: string
+  container_runtime: string
+  conditions: KubernetesNodeCondition[]
+  addresses: KubernetesNodeAddress[]
+  capacity_cpu: string
+  capacity_memory: string
+  capacity_pods: string
+  unschedulable: boolean
+}
+
+export interface KubernetesNamespaceDetail {
+  phase: string
+}
+
+export interface KubernetesJobDetail {
+  active: number
+  succeeded: number
+  failed: number
+  completions: number
+  parallelism: number
+  start_time?: string
+  completion_time?: string
+}
+
+export interface KubernetesCronJobDetail {
+  schedule: string
+  time_zone: string
+  suspend: boolean
+  concurrency_policy: string
+  last_schedule_time?: string
+  active: number
+}
+
+// KubernetesResource is the detail view. Exactly one kind block is populated,
+// matching summary.kind; the others are absent. related_pods is populated for
+// workloads so an operator can drill from a workload to the pods it owns.
+export interface KubernetesResource {
+  summary: KubernetesResourceSummary
+  // annotations carries only read-only, non-sensitive entries: the server filters
+  // out anything whose key suggests configuration material.
+  annotations?: Record<string, string>
+  workload?: KubernetesWorkloadDetail
+  pod?: KubernetesPodDetail
+  service?: KubernetesServiceDetail
+  ingress?: KubernetesIngressDetail
+  node?: KubernetesNodeDetail
+  namespace_info?: KubernetesNamespaceDetail
+  job?: KubernetesJobDetail
+  cron_job?: KubernetesCronJobDetail
+  related_pods: KubernetesResourceSummary[]
+}
+
+export interface KubernetesEvent {
+  namespace: string
+  type: string
+  reason: string
+  message: string
+  count: number
+  first_timestamp?: string
+  last_timestamp?: string
+  involved_kind: string
+  involved_namespace: string
+  involved_name: string
+  involved_uid: string
+  reporting_component: string
+}
+
+export interface KubernetesPodLogs {
+  pod_name: string
+  container: string
+  previous: boolean
+  content: string
+  // truncated reports that the server's byte cap was hit, so an operator knows
+  // the log is incomplete rather than genuinely short.
+  truncated: boolean
+  byte_size: number
+  line_count: number
+}

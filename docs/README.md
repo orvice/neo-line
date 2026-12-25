@@ -22,7 +22,7 @@ neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控�
 - [证书管理 — 首版范围外](./certificate-management-out-of-scope.md) — 明确不在首版内的能力边界
 - [公网 IP 追踪与历史](./server-ip-history.md) — DDNS 观测、365 天保留、手动刷新、MCP 三工具权限与回滚
 - [Server IP 轮换 — 契约、执行与运维](./server-ip-rotation.md) — 手动更换公网 IPv4 的状态机、存储约束、Protobuf 契约、异步执行与恢复、权限审计、界面、MCP 与运维
-- [Kubernetes 多集群管理](./kubernetes-multi-cluster.md) — 每集群独立 kubeconfig 与凭据隔离、控制台/MCP 共享权限、集群列表、10 类资源只读查询、Workload→Pod 关联、关联 Events、Pod 当前/上次容器日志、注解过滤、临时修改与 `resource_version` 乐观并发、回读与手动恢复审计
+- [Kubernetes 多集群管理](./kubernetes-multi-cluster.md) — 每集群独立 kubeconfig 与凭据隔离、控制台/MCP 共享权限、集群列表、10 类资源只读查询、Workload→Pod 关联、关联 Events、Pod 当前/上次容器日志、注解过滤、临时修改与 `resource_version` 乐观并发、回读与手动恢复审计、控制台只读集群浏览器与防串集群切换
 - [CloudSigma Clark 只读接入与 PH1 预检](./cloudsigma-readonly-preflight.md) — 受保护凭据引用、Clark 区域与只读端点白名单、D4 预检口径、受控本地绑定配置、仅管理员 Admin API 与 3 个只读 MCP 工具、回滚说明
 - [领域术语（CONTEXT.md）](../CONTEXT.md) — ManagedCertificate、CertificateVersion 等 glossary
 - [架构决策记录（ADR）](./adr/) — 明文 Secret、双版本模型、Server token、reconciler、IP 轮换槽位与不明结果、IP 轮换不在 MongoDB 保存授权材料、IP 轮换的至多一次执行与预检确认、Kubernetes 凭据只在部署环境按集群隔离
@@ -37,6 +37,7 @@ neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控�
 - Connect gRPC-Web API：统一挂载在 `/api/grpc`
 - AuthService：登录、登出和当前用户查询；除公开接口外，Connect API 通过 Bearer token 鉴权
 - Web Dashboard：登录后通过 `/dashboard` 查看内部运维总览、异常监控、证书关注、最近审计和快捷入口
+- Kubernetes 控制台：登录后通过 `/kubernetes` 在多集群间切换，浏览 10 类资源、从 Workload 下钻到 Pod、查看关联 Events 与容器当前/上一次日志
 - StatusService：状态页聚合视图；游客只看到公开项目，携带有效会话时同时返回「仅登录可见」的 Server 与 Monitor
 - ServerService：Server 管理与健康聚合查询
 - MonitorService：Monitor 管理、检查结果和 uptime 查询
@@ -50,6 +51,7 @@ neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控�
 - ServerIPHistoryService：公网 IP 追踪与历史（admin 专用，全量 8 个方法；含 DDNS 配置、当前观测、分页历史、管理员手动刷新与 MCP 刷新授权管理）
 - IPRotationService（admin 专用）：按 Server 手动更换公网 IPv4 的配置、预检、确认提交、进度、历史与人工核查；异步执行器保证每台服务器至多一次 POST，并把「服务商受理 / 公网 IP 变化 / DDNS 收敛 / 业务 HTTPS 恢复」分别记录
 - KubernetesService：多集群 Kubernetes 访问底座。集群连接与凭据只来自部署配置（每集群独立 `kubeconfig_path` + 可选 `kubeconfig_context`、`kubeconfig_env` 或 `api_server` + `ca_cert_*` + `bearer_token_env`），凭据不跨集群复用且不回退宿主机 kubeconfig；控制台 `admin` / `k8s_operator` 读写、`k8s_viewer` 只读；`ListClusters` 返回按调用者过滤的脱敏集群摘要；`ListResources` / `GetResource` / `ListResourceEvents` / `GetPodLogs` 提供 10 类资源只读查询、Workload→Pod 关联、关联 Events 与 Pod 当前/上次容器日志（注解经允许列表过滤，Secret 内容不可达）；`UpdateWorkloadImage` / `ScaleWorkload` / `RestartWorkload` / `UpdateIngress` 提供临时修改，全部必填 `resource_version`、冲突返回 `Aborted`、响应区分 API 受理与回读状态
+- 管理控制台 Kubernetes 页面：`/kubernetes` 只读集群浏览器（顶栏「集群」入口），集群/资源类型/namespace 编码在 URL 中，切换集群时旧 namespace 与详情状态不残留，Query Key 含 `cluster_id` 与 `namespace`；提供 10 类资源列表与详情、Workload→关联 Pod 下钻、关联 Events 与 Pod 容器当前/上一次日志查看器
 - MCP Kubernetes 工具：`k8s_list_clusters`、`k8s_list_resources`、`k8s_get_resource`、`k8s_list_events`、`k8s_get_pod_logs`、`k8s_update_workload_image`、`k8s_scale_workload`、`k8s_restart_workload`、`k8s_update_ingress`（Token 需显式授予 `k8s_permission` 与 `allowed_clusters`；历史 Token 与静态 `MCP_AUTH_TOKEN` 默认 `none`）
 - CloudSigma 只读预检（admin 专用，可选）：`/api/admin/cloudsigma` 下 3 个只读端点（服务器脱敏详情、IP 与订阅信息、PH1 换 IP 预检）与 3 个只读 MCP 工具；仅查询受控本地绑定文件声明的实例，默认关闭，不执行任何云端写入
 - AuditLogService：按来源、动作、资源、调用方、结果与时间范围查询操作审计日志

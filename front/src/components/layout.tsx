@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom"
 import {
   Activity,
   BellRing,
+  Boxes,
   FileSearch,
   FolderTree,
   LayoutDashboard,
@@ -124,6 +125,13 @@ export function Layout() {
                 >
                   <Plug className="size-4" />
                   MCP
+                </NavLink>
+                <NavLink
+                  to="/kubernetes"
+                  className={navClass}
+                >
+                  <Boxes className="size-4" />
+                  集群
                 </NavLink>
                 <NavLink
                   to="/audit-logs"

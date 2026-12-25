@@ -19,6 +19,8 @@ import { ManagedCertificateDetailPage } from "./pages/managed-certificate-detail
 import { SettingsPage } from "./pages/settings"
 import { McpPage } from "./pages/mcp"
 import { AuditLogsPage } from "./pages/audit-logs"
+import { KubernetesPage } from "./pages/kubernetes"
+import { KubernetesDetailPage } from "./pages/kubernetes-detail"
 
 function LoadingScreen() {
   return (
@@ -147,6 +149,43 @@ export function App() {
           element={
             <RequireAuth>
               <AuditLogsPage />
+            </RequireAuth>
+          }
+        />
+        {/* The Kubernetes browser keeps its target in the URL: a cluster, a kind
+            and a name, with the namespace as a query parameter. Refreshing or
+            sharing a link reopens the same view, and switching clusters is a
+            navigation so the previous cluster's namespace and detail state cannot
+            survive it. */}
+        <Route
+          path="/kubernetes"
+          element={
+            <RequireAuth>
+              <KubernetesPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/kubernetes/:clusterId"
+          element={
+            <RequireAuth>
+              <KubernetesPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/kubernetes/:clusterId/:kind"
+          element={
+            <RequireAuth>
+              <KubernetesPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/kubernetes/:clusterId/:kind/:name"
+          element={
+            <RequireAuth>
+              <KubernetesDetailPage />
             </RequireAuth>
           }
         />
