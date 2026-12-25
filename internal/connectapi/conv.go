@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/orvice/neo-line/internal/certmanager"
+	"github.com/orvice/neo-line/internal/k8s"
 	"github.com/orvice/neo-line/internal/store"
 	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -675,6 +676,11 @@ func mcpTokenToProto(t store.McpToken) *pb.McpToken {
 		Prefix:     t.Prefix,
 		CreatedAt:  timeToTS(t.CreatedAt),
 		LastUsedAt: timeToTS(t.LastUsedAt),
+		// A token written before the Kubernetes fields existed decodes to an
+		// empty permission; reporting it as "none" is what makes the historical
+		// default fail closed and visible in the token list.
+		K8SPermission:   string(k8s.McpTokenPermission(t.K8sPermission)),
+		AllowedClusters: t.AllowedClusters,
 	}
 }
 

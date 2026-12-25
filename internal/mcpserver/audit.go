@@ -91,6 +91,11 @@ func mcpResourceType(toolName string) string {
 		return resourceTypeIPHistory
 	case strings.HasPrefix(toolName, "ssh"):
 		return "ssh"
+	// Kubernetes tools are matched before the generic prefixes below. The name
+	// deliberately starts with "k8s_" rather than containing "cluster", so it
+	// cannot collide with an unrelated future tool name.
+	case strings.HasPrefix(toolName, "k8s_"):
+		return "kubernetes_cluster"
 	// The CloudSigma read-only tools must be classified before the ip_rotation
 	// rule below, because precheck_cloudsigma_ip_rotation contains "ip_rotation"
 	// and would otherwise be filed under the rotation resource type. The two

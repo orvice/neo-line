@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package neoline.v1;
+
+option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+
+// KubernetesCluster is the redacted summary of one cluster the deployment
+// configures. It deliberately has no field for a kubeconfig path, a context, an
+// API server URL or a credential: those are deployment inputs and must never
+// reach a client.
+message KubernetesCluster {
+  // id is the stable identifier every Kubernetes request names as its target.
+  string id = 1;
+  // name is the operator-facing display name.
+  string name = 2;
+  // server_host is the API server reduced to scheme and host, so an operator can
+  // tell clusters apart without seeing an internal path or a credential.
+  string server_host = 3;
+}
+
+message ListClustersRequest {}
+
+message ListClustersResponse {
+  // clusters contains only the clusters the caller may use, sorted by display
+  // name. Clusters that are disabled or whose credentials failed to load are
+  // omitted rather than reported as unusable.
+  repeated KubernetesCluster clusters = 1;
+}
+
+// KubernetesService is the console entrypoint for Kubernetes cluster access.
+// Every method requires a signed-in session with a Kubernetes role, and every
+// call is recorded in the shared audit log with its source and target cluster.
+//
+// Later stages add the resource read and write methods; this service is the
+// shared contract they extend.
+service KubernetesService {
+  rpc ListClusters(ListClustersRequest) returns (ListClustersResponse) {}
+}

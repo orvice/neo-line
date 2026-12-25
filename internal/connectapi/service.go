@@ -12,6 +12,7 @@ import (
 	"github.com/orvice/neo-line/internal/grafanawebhook"
 	"github.com/orvice/neo-line/internal/iphistory"
 	"github.com/orvice/neo-line/internal/iprotation/executor"
+	"github.com/orvice/neo-line/internal/k8s"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/store"
 	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
@@ -34,6 +35,10 @@ type Service struct {
 	// it is nil those four procedures fail closed instead of answering with an
 	// empty page.
 	grafanaAlerts grafanawebhook.EventQuery
+	// kubernetes backs the KubernetesService. It is optional: when no cluster is
+	// configured the handlers answer a precise "not configured" instead of
+	// reporting an empty cluster list.
+	kubernetes *k8s.Service
 }
 
 // Option customises the Connect service at registration time. Options are
@@ -43,6 +48,14 @@ type Option func(*Service)
 // WithGrafanaAlertQuery backs the read-only Grafana alert queries with query.
 func WithGrafanaAlertQuery(query grafanawebhook.EventQuery) Option {
 	return func(s *Service) { s.grafanaAlerts = query }
+}
+
+// WithKubernetes attaches the shared Kubernetes domain service, enabling the
+// KubernetesService handlers. Without it those procedures report "not
+// configured" rather than serving an empty list that looks like a working
+// feature with no clusters.
+func WithKubernetes(svc *k8s.Service) Option {
+	return func(s *Service) { s.kubernetes = svc }
 }
 
 // New builds the Connect service. ipHistory may be nil when the DDNS observation
@@ -96,6 +109,12 @@ func Register(r *gin.Engine, st store.Store, certMgr *certmanager.Manager, ssh *
 	mux.Handle(neolinev1connect.NewServerIPHistoryServiceHandler(svc, handlerOpts))
 	mux.Handle(neolinev1connect.NewIPRotationServiceHandler(svc, handlerOpts))
 	mux.Handle(neolinev1connect.NewDataServiceHandler(svc, handlerOpts, connect.WithReadMaxBytes(16<<20)))
+	// Kubernetes cluster access. Mounted unconditionally: with no cluster
+	// configured the handlers answer "not configured", which is more useful to an
+	// operator than a 404 that looks like a routing bug. The shared auth and
+	// audit interceptors already apply, and the Kubernetes role check lives in
+	// the domain service.
+	mux.Handle(neolinev1connect.NewKubernetesServiceHandler(svc, handlerOpts))
 
 	certDistSvc := &ServerCertService{parent: svc}
 	certDistOpts := connect.WithInterceptors(

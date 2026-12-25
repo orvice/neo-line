@@ -1190,6 +1190,22 @@ AuthService.Logout          # 需鉴权，吊销当前 token
 - 公开接口：`GET /ping`、`AuthService.Login`、`SettingsService.GetSettings`、`StatusService.GetStatusOverview`。
 - 需鉴权的接口：除上述公开 Connect procedure 外的所有 Connect API，包括 server / monitor / monitor group / notify group / MCP token 的读写操作、审计日志查询、SSH 远程执行、`SettingsService.UpdateSettings`、`AuthService.GetCurrentUser` 和 `AuthService.Logout`。
 - 需 `admin` 角色的接口：在已登录的基础上，所有 mutating procedure（方法名以 `Create` / `Update` / `Delete` 开头）、`SshService`、`McpTokenService`、`DataService`、`GrafanaAlertService` 全部接口额外要求会话角色为 `admin`，否则返回 `permission_denied`。`AuthService`（登录、登出、查询当前用户）不受此限制。`GrafanaAlertService` 的四个方法虽然都是读操作，但按**服务**整体要求 admin，避免告警历史（含各服务器故障时间）对普通只读会话可见。
+- `KubernetesService` 例外于上述 admin 规则，改由 Kubernetes 权限阶梯判定：`admin` 与 `k8s_operator` 为 `write`，`k8s_viewer` 为 `read`，其他角色无权限。详见 [Kubernetes 多集群管理](./kubernetes-multi-cluster.md)。
+
+## Kubernetes 多集群管理（基础能力）
+
+**状态：** 已实现（T1 底座；资源读取与临时修改在后续阶段）
+
+在已登录的管理控制台与现有 MCP 入口提供多集群 Kubernetes 访问的统一底座。
+
+- 集群连接在 `config.yaml` 的 `kubernetes.clusters` 中静态配置，每集群具备唯一 `id`、展示名、`enabled` 与**互斥**的凭据来源：`kubeconfig_path`（+ 可选 `kubeconfig_context`）、`kubeconfig_env`，或 `api_server` + `ca_cert_*` + `bearer_token_env`。
+- 每集群构建独立 REST config 与 `Clientset`。凭据不跨集群复用，**不**读取 `KUBECONFIG` 或 `~/.kube/config`；凭据缺失或配置错误时该集群 fail-closed，其他集群与服务不受影响。
+- 凭据、kubeconfig 内容与 `kubeconfig_path` 不出现在响应、错误、结构化日志、审计记录或测试样本中；集群摘要只暴露 `id`、展示名与去敏的 `server_host`。
+- 控制台与 MCP 共享权限阶梯 `none` < `read` < `write` 与集群白名单。`McpToken` 新增 `k8s_permission` 与 `allowed_clusters`；历史 Token、静态 `MCP_AUTH_TOKEN` 与匿名本地开发路径默认 `none`。
+- `KubernetesService.ListClusters` 与 MCP 工具 `k8s_list_clusters` 返回按调用者过滤的脱敏集群摘要；被拒绝的调用同样写入审计。
+- 审计复用 `audit_logs`，为 K8s 操作写入 `cluster_id` / `namespace` / `resource_kind` / `resource_name` / `operation` / `permission` / `source` 等规范化元数据。
+
+详细配置、权限矩阵、入口契约与回滚方式见 [Kubernetes 多集群管理 — 基础能力](./kubernetes-multi-cluster.md)。
 
 ## Monitor 分组
 

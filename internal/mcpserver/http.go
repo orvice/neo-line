@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/orvice/neo-line/internal/iphistory"
 	"github.com/orvice/neo-line/internal/iprotation/executor"
+	"github.com/orvice/neo-line/internal/k8s"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/sshjob"
 	"github.com/orvice/neo-line/internal/store"
@@ -25,6 +26,16 @@ const (
 	// secret. It is empty for the static env token and anonymous callers, which
 	// have no stored identity and therefore never satisfy a per-token grant.
 	contextTokenIDKey = "mcp_token_id"
+	// contextTokenNameKey carries the stored token's display name for audit and
+	// for the Kubernetes principal. Empty for the static env token and anonymous
+	// callers.
+	contextTokenNameKey = "mcp_token_name"
+	// contextK8sPermissionKey and contextK8sClustersKey carry the resolved
+	// Kubernetes authorization of the presented token. They are derived from the
+	// stored token at authentication time, never from the request, so a caller
+	// cannot ask for a permission it was not granted.
+	contextK8sPermissionKey = "mcp_k8s_permission"
+	contextK8sClustersKey   = "mcp_k8s_clusters"
 )
 
 type mcpContextKey string
@@ -33,6 +44,9 @@ const (
 	mcpContextTokenPrefixKey mcpContextKey = "mcp_token_prefix"
 	mcpContextTokenSourceKey mcpContextKey = "mcp_token_source"
 	mcpContextTokenIDKey     mcpContextKey = "mcp_token_id"
+	mcpContextTokenNameKey   mcpContextKey = "mcp_token_name"
+	mcpContextK8sPermKey     mcpContextKey = "mcp_k8s_permission"
+	mcpContextK8sClustersKey mcpContextKey = "mcp_k8s_clusters"
 )
 
 // ipRefreshHeaderName carries the independent operational credential that
@@ -84,6 +98,10 @@ func authRequired(st store.Store) gin.HandlerFunc {
 		if envToken != "" && subtle.ConstantTimeCompare([]byte(reqToken), []byte(envToken)) == 1 {
 			c.Set(contextTokenSourceKey, "env")
 			c.Set(contextTokenPrefixKey, tokenPrefix(reqToken))
+			// The static deployment token has no stored record, so it can carry no
+			// Kubernetes grant. It therefore defaults to none: granting Kubernetes
+			// access requires a stored token an operator explicitly authorized.
+			c.Set(contextK8sPermissionKey, string(k8s.PermissionNone))
 			attachMCPContext(c)
 			c.Next()
 			return
@@ -98,11 +116,35 @@ func authRequired(st store.Store) gin.HandlerFunc {
 			if ok {
 				c.Set(contextTokenSourceKey, "stored")
 				c.Set(contextTokenPrefixKey, tokenPrefix(reqToken))
-				// Resolve the stored id so per-token authorizations can be
-				// checked later. A resolver failure leaves the identity empty,
-				// which denies every operation that needs one (fail-closed).
-				if id, err := resolveMcpTokenID(c.Request.Context(), st, reqToken); err == nil && id != "" {
-					c.Set(contextTokenIDKey, id)
+				// Resolve the stored identity once, at authentication time. The
+				// Kubernetes permission and cluster allowlist come from this
+				// record, never from the request, so a caller cannot present a
+				// valid token and ask for a wider grant. A resolution failure
+				// leaves the identity empty, which denies every Kubernetes
+				// operation (fail-closed).
+				identity, identityErr := resolveMcpTokenIdentity(c.Request.Context(), st, reqToken)
+				if identityErr != nil {
+					// The historical default is none, and that is exactly what an
+					// unresolvable identity must yield.
+					c.Set(contextK8sPermissionKey, string(k8s.PermissionNone))
+				} else {
+					if identity.ID != "" {
+						c.Set(contextTokenIDKey, identity.ID)
+					}
+					if identity.Name != "" {
+						c.Set(contextTokenNameKey, identity.Name)
+					}
+					c.Set(contextK8sPermissionKey, string(k8s.McpTokenPermission(identity.K8sPermission)))
+					c.Set(contextK8sClustersKey, identity.AllowedClusters)
+				}
+				// The token id backs the per-token IP refresh grant. It is resolved
+				// through its own narrow capability so a backend that only offers
+				// that half keeps working, and the identity above never has to be
+				// the sole source of it.
+				if _, resolved := c.Get(contextTokenIDKey); !resolved {
+					if id, err := resolveMcpTokenID(c.Request.Context(), st, reqToken); err == nil && id != "" {
+						c.Set(contextTokenIDKey, id)
+					}
 				}
 				attachMCPContext(c)
 				c.Next()
@@ -111,6 +153,10 @@ func authRequired(st store.Store) gin.HandlerFunc {
 		}
 		if allowAnonymous && envToken == "" && !tokensConfigured(c, st) {
 			c.Set(contextTokenSourceKey, "none")
+			// The static MCP_AUTH_TOKEN and the anonymous local-development path
+			// both default to no Kubernetes access: an operator must grant it to a
+			// stored token explicitly.
+			c.Set(contextK8sPermissionKey, string(k8s.PermissionNone))
 			attachMCPContext(c)
 			c.Next()
 			return
@@ -154,6 +200,18 @@ func attachMCPContext(c *gin.Context) {
 	if value, ok := c.Get(contextTokenIDKey); ok {
 		ctx = context.WithValue(ctx, mcpContextTokenIDKey, value)
 	}
+	if value, ok := c.Get(contextTokenNameKey); ok {
+		ctx = context.WithValue(ctx, mcpContextTokenNameKey, value)
+	}
+	// The Kubernetes grant is copied as a plain value. It is a permission name and
+	// a cluster list, never a secret, so it is safe to carry in the context and
+	// safe to read back when building an audit row.
+	if value, ok := c.Get(contextK8sPermissionKey); ok {
+		ctx = context.WithValue(ctx, mcpContextK8sPermKey, value)
+	}
+	if value, ok := c.Get(contextK8sClustersKey); ok {
+		ctx = context.WithValue(ctx, mcpContextK8sClustersKey, value)
+	}
 	// The independent refresh credential is deliberately NOT copied into the
 	// context: the tool reads it from the request headers and compares it in
 	// constant time on use, so no copy of the secret ever outlives the request.
@@ -168,6 +226,17 @@ func resolveMcpTokenID(ctx context.Context, st store.Store, plaintext string) (s
 		return "", nil
 	}
 	return resolver.ResolveMcpTokenID(ctx, plaintext)
+}
+
+// resolveMcpTokenIdentity maps a validated plaintext token to its stored record.
+// A backend without the capability yields an empty record, which the caller
+// treats as "no Kubernetes grant" — the fail-closed default.
+func resolveMcpTokenIdentity(ctx context.Context, st store.Store, plaintext string) (store.McpToken, error) {
+	resolver, ok := st.(store.McpTokenIdentityResolver)
+	if !ok || resolver == nil {
+		return store.McpToken{}, nil
+	}
+	return resolver.ResolveMcpTokenIdentity(ctx, plaintext)
 }
 
 // tokenPrefix returns a short display prefix that never reveals the whole

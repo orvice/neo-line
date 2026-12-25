@@ -69,10 +69,26 @@ func (s *statusViewInvalidator) ResolveMcpTokenID(ctx context.Context, plaintext
 	return "", mongo.ErrNoDocuments
 }
 
+// ResolveMcpTokenIdentity forwards the token-identity capability for the same
+// reason as ResolveMcpTokenID: the Kubernetes authorization layer discovers it by
+// type assertion on the store it is handed, and in production that store is this
+// wrapper. Without the forward every MCP caller would resolve to no identity and
+// the whole Kubernetes surface would deny, so it is asserted at compile time
+// below.
+func (s *statusViewInvalidator) ResolveMcpTokenIdentity(ctx context.Context, plaintext string) (McpToken, error) {
+	if r, ok := s.Store.(McpTokenIdentityResolver); ok {
+		return r.ResolveMcpTokenIdentity(ctx, plaintext)
+	}
+	return McpToken{}, mongo.ErrNoDocuments
+}
+
 // The wrapper must keep every optional capability the Connect API and MCP layers
 // rely on; a missing forward here is invisible to unit tests that pass the inner
 // store directly, so it is asserted at compile time.
-var _ McpTokenIDResolver = (*statusViewInvalidator)(nil)
+var (
+	_ McpTokenIDResolver       = (*statusViewInvalidator)(nil)
+	_ McpTokenIdentityResolver = (*statusViewInvalidator)(nil)
+)
 
 func (s *statusViewInvalidator) invalidate(ctx context.Context) {
 	// Detach from request cancellation: the write already happened, so the

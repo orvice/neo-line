@@ -1,0 +1,561 @@
+package connectapi
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/pem"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/gin-gonic/gin"
+	"github.com/orvice/neo-line/internal/k8s"
+	"github.com/orvice/neo-line/internal/store"
+	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
+	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
+)
+
+// consoleK8sStore answers sessions, token management and audit capture. It is a
+// narrow fake rather than storetest.Memory so the Kubernetes access fields are
+// persisted exactly as the Mongo implementation does.
+type consoleK8sStore struct {
+	store.Store
+
+	mu     sync.Mutex
+	sess   map[string]store.Session
+	tokens map[string]store.McpToken // id -> record
+	audits []store.AuditLog
+	seq    int
+}
+
+func newConsoleK8sStore(sessions map[string]store.Session) *consoleK8sStore {
+	return &consoleK8sStore{sess: sessions, tokens: map[string]store.McpToken{}}
+}
+
+func (s *consoleK8sStore) GetSession(_ context.Context, token string) (store.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, ok := s.sess[token]
+	if !ok || time.Now().After(session.ExpiresAt) {
+		return store.Session{}, store.ErrMcpTokenNotFound
+	}
+	return session, nil
+}
+
+func (s *consoleK8sStore) SaveAuditLog(_ context.Context, entry store.AuditLog) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.audits = append(s.audits, entry)
+	return nil
+}
+
+func (s *consoleK8sStore) ListMcpTokens(_ context.Context) ([]store.McpToken, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]store.McpToken, 0, len(s.tokens))
+	for _, token := range s.tokens {
+		out = append(out, token)
+	}
+	return out, nil
+}
+
+func (s *consoleK8sStore) CreateMcpToken(_ context.Context, name string) (store.McpToken, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seq++
+	token := store.McpToken{ID: fmt.Sprintf("mcp_id_%d", s.seq), Name: name, Prefix: "mcp_abcd", CreatedAt: time.Now().UTC()}
+	s.tokens[token.ID] = token
+	return token, "mcp_secret_" + token.ID, nil
+}
+
+func (s *consoleK8sStore) DeleteMcpToken(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.tokens[id]; !ok {
+		return store.ErrMcpTokenNotFound
+	}
+	delete(s.tokens, id)
+	return nil
+}
+
+func (s *consoleK8sStore) UpdateMcpTokenK8sAccess(_ context.Context, id, permission string, clusters []string) (store.McpToken, error) {
+	switch permission {
+	case "none", "read", "write":
+	default:
+		return store.McpToken{}, store.ErrMcpTokenK8sPermissionInvalid
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	token, ok := s.tokens[id]
+	if !ok {
+		return store.McpToken{}, store.ErrMcpTokenNotFound
+	}
+	token.K8sPermission = permission
+	token.AllowedClusters = clusters
+	s.tokens[id] = token
+	return token, nil
+}
+
+func (s *consoleK8sStore) auditEntries() []store.AuditLog {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]store.AuditLog(nil), s.audits...)
+}
+
+func (s *consoleK8sStore) tokenByID(id string) (store.McpToken, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	token, ok := s.tokens[id]
+	return token, ok
+}
+
+// consoleK8sEnv is a running Connect API over two fake clusters.
+type consoleK8sEnv struct {
+	store *consoleK8sStore
+	base  string
+	http  *http.Client
+}
+
+// newConsoleK8sEnv builds the environment. Sessions are pre-seeded per role so a
+// test can call as admin, k8s_operator, k8s_viewer or an unrelated role.
+func newConsoleK8sEnv(t *testing.T) *consoleK8sEnv {
+	t.Helper()
+	expires := time.Now().Add(time.Hour)
+	st := newConsoleK8sStore(map[string]store.Session{
+		"admin":      {Token: "admin", UserID: "u-admin", Email: "admin@example.com", Role: store.RoleAdmin, ExpiresAt: expires},
+		"operator":   {Token: "operator", UserID: "u-op", Email: "op@example.com", Role: k8s.RoleK8sOperator, ExpiresAt: expires},
+		"viewer":     {Token: "viewer", UserID: "u-viewer", Email: "viewer@example.com", Role: k8s.RoleK8sViewer, ExpiresAt: expires},
+		"iploop":     {Token: "iploop", UserID: "u-ip", Email: "ip@example.com", Role: store.RoleIPRotationViewer, ExpiresAt: expires},
+		"plainadmin": {Token: "plainadmin", UserID: "u-plain", Email: "plain@example.com", Role: store.RoleAdmin, ExpiresAt: expires},
+	})
+
+	svc := k8s.NewService(newConsoleRegistry(t), k8s.WithAuditSink(st))
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	Register(r, st, nil, nil, nil, nil, WithKubernetes(svc))
+	srv := httptest.NewServer(r)
+	t.Cleanup(srv.Close)
+
+	return &consoleK8sEnv{store: st, base: srv.URL + BasePath, http: srv.Client()}
+}
+
+func (e *consoleK8sEnv) clustersClient() neolinev1connect.KubernetesServiceClient {
+	return neolinev1connect.NewKubernetesServiceClient(e.http, e.base)
+}
+
+func (e *consoleK8sEnv) tokensClient() neolinev1connect.McpTokenServiceClient {
+	return neolinev1connect.NewMcpTokenServiceClient(e.http, e.base)
+}
+
+// TestConsoleListClustersAllowsEveryK8sRole proves admin, k8s_operator and
+// k8s_viewer can list clusters, and that a role with no Kubernetes permission is
+// refused.
+func TestConsoleListClustersAllowsEveryK8sRole(t *testing.T) {
+	env := newConsoleK8sEnv(t)
+	client := env.clustersClient()
+
+	for _, token := range []string{"admin", "operator", "viewer"} {
+		res, err := client.ListClusters(context.Background(), withAuth(&pb.ListClustersRequest{}, token))
+		if err != nil {
+			t.Fatalf("%s: %v", token, err)
+		}
+		if got := len(res.Msg.GetClusters()); got != 2 {
+			t.Errorf("%s saw %d clusters, want 2", token, got)
+		}
+	}
+
+	// An unrelated role holds no Kubernetes permission.
+	_, err := client.ListClusters(context.Background(), withAuth(&pb.ListClustersRequest{}, "iploop"))
+	if connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("unrelated role: %v, want permission denied", err)
+	}
+}
+
+// TestConsoleListClustersRequiresAuth proves the endpoint is not anonymously
+// reachable.
+func TestConsoleListClustersRequiresAuth(t *testing.T) {
+	env := newConsoleK8sEnv(t)
+	_, err := env.clustersClient().ListClusters(context.Background(), connect.NewRequest(&pb.ListClustersRequest{}))
+	if connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("anonymous: %v, want unauthenticated", err)
+	}
+}
+
+// TestConsoleListClustersResponseCarriesNoCredential proves the RPC response has
+// no credential, path or kubeconfig content.
+func TestConsoleListClustersResponseCarriesNoCredential(t *testing.T) {
+	env := newConsoleK8sEnv(t)
+	res, err := env.clustersClient().ListClusters(context.Background(), withAuth(&pb.ListClustersRequest{}, "admin"))
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	text := fmt.Sprintf("%v", res.Msg)
+	for _, cluster := range res.Msg.GetClusters() {
+		text += fmt.Sprintf("%+v %v", cluster, cluster)
+	}
+	for _, secret := range []string{"MARKER-air-token", "MARKER-tiger-token", "kubeconfig", "BEGIN CERTIFICATE", ".kubeconfig"} {
+		if strings.Contains(text, secret) {
+			t.Errorf("response leaked %q: %s", secret, text)
+		}
+	}
+	// The display host is present, so an operator can tell clusters apart.
+	for _, cluster := range res.Msg.GetClusters() {
+		if cluster.GetServerHost() == "" {
+			t.Errorf("cluster %q has no display host", cluster.GetId())
+		}
+	}
+}
+
+// TestConsoleListClustersIsAudited proves the console call writes one audit row
+// with the API source and the session's actor.
+func TestConsoleListClustersIsAudited(t *testing.T) {
+	env := newConsoleK8sEnv(t)
+	if _, err := env.clustersClient().ListClusters(context.Background(), withAuth(&pb.ListClustersRequest{}, "viewer")); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+
+	var found bool
+	for _, entry := range env.store.auditEntries() {
+		if entry.Action != k8s.OperationListClusters || !entry.Success {
+			continue
+		}
+		found = true
+		if entry.Source != k8s.SourceAPI {
+			t.Errorf("audit source = %q, want api", entry.Source)
+		}
+		if entry.ActorEmail != "viewer@example.com" {
+			t.Errorf("audit actor = %q, want the session email", entry.ActorEmail)
+		}
+		if entry.Metadata[k8s.MetadataPermission] != string(k8s.PermissionRead) {
+			t.Errorf("audit permission = %q, want read", entry.Metadata[k8s.MetadataPermission])
+		}
+	}
+	if !found {
+		t.Fatal("no successful list_clusters audit row was recorded")
+	}
+}
+
+// TestConsoleDeniedK8sCallIsAudited proves the shared audit interceptor records a
+// role rejection even though the handler never ran.
+func TestConsoleDeniedK8sCallIsAudited(t *testing.T) {
+	env := newConsoleK8sEnv(t)
+	_, err := env.clustersClient().ListClusters(context.Background(), withAuth(&pb.ListClustersRequest{}, "iploop"))
+	if connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("unrelated role: %v", err)
+	}
+
+	var found bool
+	for _, entry := range env.store.auditEntries() {
+		if entry.ResourceType != k8s.ResourceTypeCluster {
+			continue
+		}
+		if entry.Success {
+			continue
+		}
+		found = true
+	}
+	if !found {
+		t.Fatal("a denied Kubernetes call must be audited")
+	}
+}
+
+// TestConsoleK8sPermissionMapping pins the procedure-to-permission mapping,
+// including that an unknown method defaults to write rather than read.
+func TestConsoleK8sPermissionMapping(t *testing.T) {
+	cases := map[string]k8s.Permission{
+		"/neoline.v1.KubernetesService/ListClusters": k8s.PermissionRead,
+		"/neoline.v1.KubernetesService/GetPod":       k8s.PermissionWrite,
+		"/neoline.v1.KubernetesService/":             k8s.PermissionWrite,
+	}
+	for procedure, want := range cases {
+		got, ok := kubernetesPermission(procedure)
+		if !ok {
+			t.Errorf("%s is not recognised as a Kubernetes procedure", procedure)
+			continue
+		}
+		if got != want {
+			t.Errorf("%s requires %q, want %q", procedure, got, want)
+		}
+	}
+	if _, ok := kubernetesPermission("/neoline.v1.ServerService/ListServers"); ok {
+		t.Error("a non-Kubernetes procedure must not be treated as one")
+	}
+}
+
+// TestKubernetesServiceIsNotAdminOnly proves the role gate does not fall back to
+// the admin rule, which would make k8s_viewer and k8s_operator unusable.
+func TestKubernetesServiceIsNotAdminOnly(t *testing.T) {
+	if requiresAdmin(neolinev1connect.KubernetesServiceListClustersProcedure) {
+		t.Error("ListClusters must be governed by the Kubernetes ladder, not the admin role")
+	}
+	// A hypothetical future mutating method must also not become admin-only: the
+	// ladder decides, and an operator must be able to call it.
+	if requiresAdmin("/neoline.v1.KubernetesService/UpdateDeploymentImage") {
+		t.Error("a Kubernetes mutation must be governed by the ladder, not the admin role")
+	}
+	// The pre-existing admin rules must be unchanged.
+	if !requiresAdmin(neolinev1connect.McpTokenServiceCreateMcpTokenProcedure) {
+		t.Error("MCP token management must stay admin-only")
+	}
+	if !requiresAdmin(neolinev1connect.SshServiceExecProcedure) {
+		t.Error("SSH execution must stay admin-only")
+	}
+}
+
+// TestKubernetesAuditResourceType pins the resource type recorded for the
+// service.
+func TestKubernetesAuditResourceType(t *testing.T) {
+	if got := auditResourceType(neolinev1connect.KubernetesServiceListClustersProcedure); got != k8s.ResourceTypeCluster {
+		t.Errorf("resource type = %q, want %q", got, k8s.ResourceTypeCluster)
+	}
+	if got := auditAction(neolinev1connect.KubernetesServiceListClustersProcedure); got != "read" {
+		t.Errorf("action = %q, want read", got)
+	}
+}
+
+// TestConsoleK8sNotConfiguredReportsPrecondition proves a deployment with no
+// cluster answers failed_precondition rather than an empty list.
+func TestConsoleK8sNotConfiguredReportsPrecondition(t *testing.T) {
+	st := newConsoleK8sStore(map[string]store.Session{
+		"admin": {Token: "admin", UserID: "u", Email: "a@example.com", Role: store.RoleAdmin, ExpiresAt: time.Now().Add(time.Hour)},
+	})
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	// No WithKubernetes: the feature is off.
+	Register(r, st, nil, nil, nil, nil)
+	srv := httptest.NewServer(r)
+	t.Cleanup(srv.Close)
+
+	_, err := neolinev1connect.NewKubernetesServiceClient(srv.Client(), srv.URL+BasePath).
+		ListClusters(context.Background(), withAuth(&pb.ListClustersRequest{}, "admin"))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("unconfigured: %v, want failed_precondition", err)
+	}
+}
+
+// TestCreateMcpTokenAppliesK8sGrant proves the grant is validated and stored.
+func TestCreateMcpTokenAppliesK8sGrant(t *testing.T) {
+	env := newConsoleK8sEnv(t)
+	res, err := env.tokensClient().CreateMcpToken(context.Background(), withAuth(&pb.CreateMcpTokenRequest{
+		Name:            "ci-deploy",
+		K8SPermission:   "write",
+		AllowedClusters: []string{"air", " air ", "tiger"},
+	}, "plainadmin"))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	token := res.Msg.GetToken()
+	if token.GetK8SPermission() != "write" {
+		t.Errorf("permission = %q", token.GetK8SPermission())
+	}
+	if got := token.GetAllowedClusters(); len(got) != 2 {
+		t.Errorf("clusters = %v, want air and tiger", got)
+	}
+	if res.Msg.GetSecret() == "" {
+		t.Error("the plaintext secret must be returned once")
+	}
+	stored, ok := env.store.tokenByID(token.GetId())
+	if !ok || stored.K8sPermission != "write" {
+		t.Errorf("stored token = %+v", stored)
+	}
+}
+
+// TestCreateMcpTokenDefaultsToNone proves omitting the grant leaves the token at
+// none, so the fail-closed default survives the create path.
+func TestCreateMcpTokenDefaultsToNone(t *testing.T) {
+	env := newConsoleK8sEnv(t)
+	res, err := env.tokensClient().CreateMcpToken(context.Background(), withAuth(&pb.CreateMcpTokenRequest{Name: "plain"}, "plainadmin"))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if got := res.Msg.GetToken().GetK8SPermission(); got != "none" {
+		t.Errorf("permission = %q, want none", got)
+	}
+}
+
+// TestCreateMcpTokenRejectsInvalidGrant proves an invalid permission is refused
+// before a token exists, so a rejected value cannot leave a stray token behind.
+func TestCreateMcpTokenRejectsInvalidGrant(t *testing.T) {
+	env := newConsoleK8sEnv(t)
+	_, err := env.tokensClient().CreateMcpToken(context.Background(), withAuth(&pb.CreateMcpTokenRequest{
+		Name:          "bad",
+		K8SPermission: "superuser",
+	}, "plainadmin"))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("invalid permission: %v, want invalid argument", err)
+	}
+	if tokens, _ := env.store.ListMcpTokens(context.Background()); len(tokens) != 0 {
+		t.Errorf("a rejected create must not persist a token, got %d", len(tokens))
+	}
+}
+
+// TestCreateMcpTokenRejectsPermissionWithoutCluster proves a read/write grant with
+// no cluster is refused: it would be inert and misleading.
+func TestCreateMcpTokenRejectsPermissionWithoutCluster(t *testing.T) {
+	env := newConsoleK8sEnv(t)
+	_, err := env.tokensClient().CreateMcpToken(context.Background(), withAuth(&pb.CreateMcpTokenRequest{
+		Name:          "inert",
+		K8SPermission: "read",
+	}, "plainadmin"))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("permission without cluster: %v, want invalid argument", err)
+	}
+}
+
+// TestUpdateMcpTokenK8sAccess proves the grant can be changed and that an invalid
+// value is refused.
+func TestUpdateMcpTokenK8sAccess(t *testing.T) {
+	env := newConsoleK8sEnv(t)
+	created, err := env.tokensClient().CreateMcpToken(context.Background(), withAuth(&pb.CreateMcpTokenRequest{Name: "rotate"}, "plainadmin"))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	id := created.Msg.GetToken().GetId()
+
+	res, err := env.tokensClient().UpdateMcpTokenK8SAccess(context.Background(), withAuth(&pb.UpdateMcpTokenK8SAccessRequest{
+		TokenId:         id,
+		K8SPermission:   "read",
+		AllowedClusters: []string{"tiger"},
+	}, "plainadmin"))
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if got := res.Msg.GetToken().GetK8SPermission(); got != "read" {
+		t.Errorf("permission = %q", got)
+	}
+	if got := res.Msg.GetToken().GetAllowedClusters(); len(got) != 1 || got[0] != "tiger" {
+		t.Errorf("clusters = %v", got)
+	}
+
+	// Downgrading to none clears the cluster list's effect and is allowed without
+	// naming clusters.
+	res, err = env.tokensClient().UpdateMcpTokenK8SAccess(context.Background(), withAuth(&pb.UpdateMcpTokenK8SAccessRequest{
+		TokenId:       id,
+		K8SPermission: "none",
+	}, "plainadmin"))
+	if err != nil {
+		t.Fatalf("downgrade: %v", err)
+	}
+	if got := res.Msg.GetToken().GetK8SPermission(); got != "none" {
+		t.Errorf("permission after downgrade = %q", got)
+	}
+
+	// An invalid value is refused.
+	_, err = env.tokensClient().UpdateMcpTokenK8SAccess(context.Background(), withAuth(&pb.UpdateMcpTokenK8SAccessRequest{
+		TokenId:       id,
+		K8SPermission: "root",
+	}, "plainadmin"))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("invalid update: %v, want invalid argument", err)
+	}
+}
+
+// TestUpdateMcpTokenK8sAccessRequiresAdmin proves a Kubernetes viewer cannot
+// widen its own token's access through the token API.
+func TestUpdateMcpTokenK8sAccessRequiresAdmin(t *testing.T) {
+	env := newConsoleK8sEnv(t)
+	_, err := env.tokensClient().UpdateMcpTokenK8SAccess(context.Background(), withAuth(&pb.UpdateMcpTokenK8SAccessRequest{
+		TokenId:       "mcp_id_1",
+		K8SPermission: "write",
+	}, "viewer"))
+	if connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("viewer update: %v, want permission denied", err)
+	}
+}
+
+// TestListMcpTokensReportsHistoricalDefaultAsNone proves a token stored without
+// the field is reported as none, so the token list matches what the endpoint
+// actually allows.
+func TestListMcpTokensReportsHistoricalDefaultAsNone(t *testing.T) {
+	env := newConsoleK8sEnv(t)
+	// A legacy record: no Kubernetes fields at all.
+	env.store.tokens["legacy"] = store.McpToken{ID: "legacy", Name: "legacy", Prefix: "mcp_legacy"}
+
+	res, err := env.tokensClient().ListMcpTokens(context.Background(), withAuth(&pb.ListMcpTokensRequest{}, "plainadmin"))
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(res.Msg.GetTokens()) != 1 {
+		t.Fatalf("tokens = %d, want 1", len(res.Msg.GetTokens()))
+	}
+	if got := res.Msg.GetTokens()[0].GetK8SPermission(); got != "none" {
+		t.Errorf("historical token permission = %q, want none", got)
+	}
+}
+
+// newConsoleRegistry builds a registry with two clusters, each on its own fake
+// API server with its own kubeconfig and token.
+func newConsoleRegistry(t *testing.T) *k8s.Registry {
+	t.Helper()
+	dir := t.TempDir()
+	air := newConsoleFakeServer(t)
+	tiger := newConsoleFakeServer(t)
+
+	airPath := writeConsoleKubeconfig(t, dir, "air", air.URL, "MARKER-air-token", air.caPEM())
+	tigerPath := writeConsoleKubeconfig(t, dir, "tiger", tiger.URL, "MARKER-tiger-token", tiger.caPEM())
+
+	reg, err := k8s.Load(k8s.KubernetesConfig{Clusters: []k8s.ClusterConfig{
+		{ID: "air", Name: "Air", KubeconfigPath: airPath},
+		{ID: "tiger", Name: "Tiger", KubeconfigPath: tigerPath},
+	}})
+	if err != nil {
+		t.Fatalf("load registry: %v", err)
+	}
+	return reg
+}
+
+type consoleFakeServer struct {
+	*httptest.Server
+}
+
+func newConsoleFakeServer(t *testing.T) *consoleFakeServer {
+	t.Helper()
+	s := &consoleFakeServer{Server: httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/version" {
+			_, _ = w.Write([]byte(`{"major":"1","minor":"31","gitVersion":"v1.31.0"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"kind":"APIVersions","versions":["v1"]}`))
+	}))}
+	t.Cleanup(s.Close)
+	return s
+}
+
+func (s *consoleFakeServer) caPEM() string {
+	cert := s.Certificate()
+	if cert == nil {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
+}
+
+func writeConsoleKubeconfig(t *testing.T, dir, name, serverURL, token, caData string) string {
+	t.Helper()
+	doc := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: %[1]s
+  cluster: {server: %[2]s, certificate-authority-data: %[5]s}
+contexts:
+- name: %[1]s
+  context: {cluster: %[1]s, user: %[1]s-user}
+current-context: %[1]s
+users:
+- name: %[1]s-user
+  user: {token: %[4]s}
+`, name, serverURL, name, token, caData)
+	path := filepath.Join(dir, name+".kubeconfig")
+	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+		t.Fatalf("write kubeconfig: %v", err)
+	}
+	return path
+}

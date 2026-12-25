@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/orvice/neo-line/internal/k8s"
 	"github.com/orvice/neo-line/internal/store"
 	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
 )
@@ -81,6 +82,28 @@ func hasIPRotationPermission(role string, perm ipRotationPermission) bool {
 	}
 }
 
+// kubernetesPermission maps a KubernetesService procedure to the permission its
+// caller must hold. It is the console half of the shared model: the same ladder
+// the MCP tokens use, so a viewer on the console and a read token over MCP reach
+// exactly the same clusters.
+//
+// The mapping is by method, not by a blanket "admin only" rule, because
+// k8s_viewer and k8s_operator are non-admin roles that must still be able to call
+// these procedures. Anything unrecognised requires write, so a newly added
+// mutating method is safe by default rather than accidentally readable.
+func kubernetesPermission(procedure string) (k8s.Permission, bool) {
+	service, method := splitProcedure(procedure)
+	if service != "KubernetesService" {
+		return k8s.PermissionNone, false
+	}
+	switch method {
+	case "ListClusters":
+		return k8s.PermissionRead, true
+	default:
+		return k8s.PermissionWrite, true
+	}
+}
+
 // requiresAdmin reports whether a procedure is restricted to admin sessions:
 // remote command execution, MCP token management, config import/export (the
 // export contains channel secrets), the recorded Grafana alert history, and
@@ -98,6 +121,13 @@ func requiresAdmin(procedure string) bool {
 	switch service {
 	case "SshService", "McpTokenService", "DataService", "CertificateAccessTokenService", "DNSProviderAccountService", "CertificateIssuerService", "ManagedCertificateService", "GrafanaAlertService", "IPRotationService":
 		return true
+	}
+	// Kubernetes access is decided by the shared permission ladder below, not by
+	// the admin role: k8s_viewer and k8s_operator are deliberately non-admin. The
+	// check must therefore not fall through to the mutating-method prefix rule,
+	// which would make every Kubernetes write admin-only.
+	if service == "KubernetesService" {
+		return false
 	}
 	// DDNS IP tracking is operational data that is never exposed on the public
 	// status page, so the whole service is admin-only rather than just its
@@ -139,6 +169,14 @@ func (s *Service) authInterceptor() connect.UnaryInterceptorFunc {
 			if perm, isIPRotation := ipRotationRequiredPermission(procedure); isIPRotation {
 				if !hasIPRotationPermission(session.Role, perm) {
 					return nil, connect.NewError(connect.CodePermissionDenied, errors.New("insufficient ip rotation permission"))
+				}
+			} else if want, isKubernetes := kubernetesPermission(procedure); isKubernetes {
+				// The console half of the shared Kubernetes ladder. A role without a
+				// Kubernetes permission is rejected here, before the handler, so the
+				// denial is audited by the outer interceptor and never reaches the
+				// domain service.
+				if !k8s.ConsoleRolePermission(session.Role).Allows(want) {
+					return nil, connect.NewError(connect.CodePermissionDenied, errors.New("insufficient kubernetes permission"))
 				}
 			} else if requiresAdmin(procedure) && session.Role != store.RoleAdmin {
 				return nil, connect.NewError(connect.CodePermissionDenied, errors.New("admin role required"))
@@ -295,6 +333,8 @@ func auditResourceType(procedure string) string {
 		return "config"
 	case "ServerIPHistoryService":
 		return "server_ip_history"
+	case "KubernetesService":
+		return "kubernetes_cluster"
 	default:
 		return ""
 	}
