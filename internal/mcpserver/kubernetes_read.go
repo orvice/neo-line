@@ -21,11 +21,11 @@ const (
 	getPodLogsToolName    = "k8s_get_pod_logs"
 )
 
-// registerKubernetesReadTools adds the read tools. A deployment without a
-// configured cluster registers none of them: an absent capability is honest,
-// whereas an always-denying tool looks like a permission problem.
+// registerKubernetesReadTools adds the read tools. They are registered whenever
+// the domain service is wired, even before any cluster exists: a cluster added
+// from the console at runtime must become usable without a restart.
 func (t *tools) registerKubernetesReadTools(srv *mcp.Server) {
-	if t.kubernetes == nil || !t.kubernetes.Configured() {
+	if t.kubernetes == nil {
 		return
 	}
 

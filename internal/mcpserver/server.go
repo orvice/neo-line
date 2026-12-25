@@ -219,8 +219,10 @@ func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistor
 
 	registerCloudSigmaTools(srv, st, t.cloudSigma)
 
-	// Kubernetes cluster listing. Registered only when a cluster is configured,
-	// so a deployment without Kubernetes advertises no tool that can only deny.
+	// Kubernetes cluster access and the k8s_* resource tools. Registered whenever
+	// the domain service is wired, including on a deployment with no cluster yet:
+	// clusters are created from the console at runtime, so hiding the tools until a
+	// restart would make a just-added cluster invisible to every MCP client.
 	t.registerKubernetesTools(srv)
 
 	// Read-only Grafana alert history. Registered last so the alert tools sit
@@ -250,8 +252,10 @@ func WithCloudSigma(registry *cloudsigma.Registry) ServerOption {
 	return func(t *tools) { t.cloudSigma = registry }
 }
 
-// WithKubernetes attaches the shared Kubernetes domain service. A nil service, or
-// one with no configured cluster, registers no Kubernetes tools.
+// WithKubernetes attaches the shared Kubernetes domain service. A nil service
+// registers no Kubernetes tools; a wired service registers all nine of them even
+// when it has no cluster yet, because clusters are added from the console while
+// the process runs.
 func WithKubernetes(svc *k8s.Service) ServerOption {
 	return func(t *tools) { t.kubernetes = svc }
 }

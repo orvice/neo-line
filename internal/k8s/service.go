@@ -61,8 +61,13 @@ func NewService(registry *Registry, opts ...ServiceOption) *Service {
 	return svc
 }
 
-// Configured reports whether any cluster is configured, so entrypoints can decide
-// whether to advertise the capability.
+// Configured reports whether any cluster is configured.
+//
+// It is no longer a mount decision: the MCP surface is mounted whenever the
+// domain service is wired, because clusters are created from the console while the
+// process runs. It remains for callers that need to distinguish "no clusters yet"
+// from "clusters exist but none are usable", such as a startup log line or a
+// status report.
 func (s *Service) Configured() bool {
 	return s != nil && s.registry.Configured()
 }

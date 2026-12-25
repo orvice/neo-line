@@ -13,7 +13,7 @@
 - `McpToken` 扩展 `k8s_permission`（`none` / `read` / `write`）与 `allowed_clusters`。
 - `DataService` 配置导出/导入严格不含集群连接与凭据；导入端对 `kubernetes_clusters` 顶层键按 `DisallowUnknownFields` 拒绝。
 - Connect API `KubernetesService.ListClusters`。
-- MCP 工具 `k8s_list_clusters`。
+- MCP 的九个 `k8s_*` 工具（`k8s_list_clusters` + 4 个只读 + 4 个写）：只要 Kubernetes 域服务已接线就默认挂载，包括启动时 0 个集群的部署；0 集群时 `k8s_list_clusters` 返回空列表，其余工具 fail-closed。MCP **不暴露**任何集群连接/凭据管理工具。
 - K8s 领域操作的统一审计元数据。
 - 10 类资源的列表与详情、Workload→Pod 关联、关联 Events、Pod 当前/上次容器日志（T2）。
 - Deployment/StatefulSet/DaemonSet 的改镜像、扩缩容（DaemonSet 除外）与滚动重启；现有 Ingress 的路由与 TLS 引用替换；`resource_version` 乐观并发校验、提交后回读与手动恢复闭环（T3）。
@@ -165,11 +165,20 @@ fail-closed 默认值：
 
 `KubernetesService.ListClusters` 返回调用者可访问的集群摘要，按展示名排序。禁用或凭据加载失败的集群不出现在结果中——宣告一个随后必然失败的集群比不列出更糟。
 
-调用者没有任何 Kubernetes 权限时返回 `PermissionDenied`，而不是空列表，以便区分「未授权」与「没有配置集群」。未配置任何集群时返回 `FailedPrecondition`。
+调用者没有任何 Kubernetes 权限时返回 `PermissionDenied`，而不是空列表，以便区分「未授权」与「没有配置集群」。已安装 `Registry` 但尚无任何集群时返回**空列表**：这是从静态配置迁移过来后的正常初始状态，管理员随后从控制台添加第一个集群即可，因此不再返回 `FailedPrecondition`（仅在 Kubernetes 能力完全未接线时才会如此）。
 
 ### MCP
 
-工具 `k8s_list_clusters` 返回与 Connect API 相同的脱敏摘要。仅在存在已配置集群时注册；未配置 Kubernetes 的部署不注册该工具，避免把「能力缺失」误认为「权限不足」。
+九个 `k8s_*` 工具（`k8s_list_clusters` + 4 个只读 + 4 个写）在 Kubernetes 域服务已接线时**始终注册**，包括启动时一个集群都没有的部署。集群由管理员在运行期从 Web 控制台创建，若按「是否有集群」门控注册，刚添加的集群会对所有已连接的 MCP 客户端不可见，直到服务重启。
+
+未接线（`WithKubernetes(nil)`）时九个工具全部不注册——「能力缺失」仍然是诚实的缺失，不会伪装成权限问题。
+
+0 集群时的行为是可控的，而不是报错：
+
+- `k8s_list_clusters` 返回空列表 `[]`（已授权 Token）。
+- 四个只读与四个写工具对任何 `cluster_id` 都 fail-closed 返回固定的 `permission denied` 句，因此空部署也不会成为集群存在性的探针。
+
+**MCP 绝不暴露集群连接管理能力**：不存在创建/编辑/删除集群、启停、轮换凭据或测试连接的工具。`KubernetesClusterService` 是控制台 admin 独占的 Connect 服务，MCP Token 无法调用它（且平台层面 MCP Token 根本不是控制台会话），域层 `Principal.AuthorizeManagement()` 对 `Source==mcp` 一律拒绝，形成第二道结构性兜底。
 
 ## 资源只读查询（T2）
 
@@ -326,8 +335,8 @@ Workload 详情额外返回 `related_pods`，用于从失败的 Workload 直接�
 
 - 未登录：跳转登录页。
 - `PermissionDenied`（403）：提示当前账号没有 Kubernetes 访问权限，并说明需要的角色。
-- `FailedPrecondition`（412）：提示后端未配置集群。
-- 集群列表为空：提示后端 `kubernetes.clusters` 未配置或白名单为空。
+- `FailedPrecondition`（412）：提示后端 Kubernetes 能力未接线。
+- 集群列表为空：引导管理员在 Web 控制台添加第一个集群（`/kubernetes/clusters`），而不是提示「配置文件未配置」——`config.yaml` 的静态集群段已移除。
 - 集群没有 namespace：提示命名空间级资源必须指定 namespace。
 - 资源列表为空：区分「该集群/namespace 确实没有该类资源」与「搜索无匹配」。
 
@@ -968,6 +977,11 @@ curl -sN https://neo-line.example.com/api/mcp \
 | 配置导出/导入零集群凭据 | `TestExportConfigNeverIncludesKubernetesClusterCredentials`、`TestExportNeverIncludesKubernetesClusterCredentials`、`TestImportConfigRejectsKubernetesClusterSection`、`TestImportRejectsKubernetesClusterSection` | G3 |
 | 凭据不进入响应/错误/日志/审计 | `TestNoCredentialReachesErrorsLogsOrAudit`、`TestNoCredentialsLeakFromRegistry`、`TestCrossClusterReadsShareNoCredential`、`TestWriteAuditNeverCarriesCredential`、`TestNoCredentialsReachReadResponses` | G1–G4 |
 | 控制台角色与 MCP Token 权限阶梯 | `TestPermissionLadder`、`TestConsoleRolePermissions`、`TestConsoleK8sPermissionMapping`、`TestHistoricalMcpTokenDefaultsToNone`、`TestNonePermissionHidesClustersEvenWithWildcard`、`TestEmptyAllowlistMeansNoClusters` | H2–H3 |
+| MCP `k8s_*` 默认挂载（0 集群亦挂载，未接线则不挂载） | `TestMCPK8sToolsMountWithoutClusters`、`TestMCPK8sToolsAbsentWhenServiceUnwired`、`TestMCPK8sReadToolsMountWithoutClusters`、`TestMCPWriteToolsMountWithoutClusters` | H1 |
+| 0 集群启动 → 动态创建三种认证集群 → 控制台与 MCP 即时联动 | `TestE2EZeroClustersThenThreeAuthTypesGoLive`、`TestE2EAllowedClustersTracksConsoleChanges` | A1、H1 |
+| 轮换/启停/删除即时生效且不串集群 | `TestE2ERotationSwitchesTheCredentialImmediately`、`TestE2EDisableAndDeleteFailClosedImmediately`、`TestE2EDynamicClustersStayIsolated` | A1–A2 |
+| MCP 无集群连接管理能力（工具层与域层双重） | `TestE2EMCPTokenCannotManageClusters`、`TestMCPTokenIsNotAConsoleSession`、`TestNonAdminRolesCannotReachClusterManagement` | G3、H2 |
+| 全链路零凭据泄露（含跨入口审计） | `TestE2ECredentialsNeverReachMCPResponsesOrAudit`、`TestEveryRefusalIsAuditedWithoutCredential`、`TestUnsafeKubeconfigsAreRefusedAtEveryDoor` | G1–G4 |
 | 集群列表按调用者过滤 | `TestListVisibleFiltersByAllowlist`、`TestConsoleListClustersAllowsEveryK8sRole`、`TestMCPK8sListClustersFiltersByTokenGrant` | A2 |
 | 10 类资源列表/详情 | `TestEveryKindIsReachableInBothClusters`（10 类 × 2 集群）、`TestListResourcesRoutesToSelectedCluster`、`TestGetResourceRoutesToSelectedCluster` | A3 |
 | Secret / ConfigMap 不可达 | `TestSecretKindIsNeverReachable`、`TestSecretsAreUnreachableByAnyKind` | — |
@@ -1069,12 +1083,14 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 | `internal/connectapi/kubernetes_cluster_service_test.go` | 28 | 集群连接管理 Admin RPC：三种认证方式创建、列表/详情脱敏、留空保留、轮换失败不覆写、auth_type 切换、测试连接三态、context 解析、非 admin 全 RPC 拒绝与审计 |
 | `internal/connectapi/data_service_kubernetes_isolation_test.go` | 5 | `ExportConfig` 零集群凭据、`ImportConfig` 拒绝 `kubernetes_clusters` 顶层键、导出审计与资源分类隔离 |
 | `internal/connectapi/kubernetes_audit_r1_test.go` | 7 | 拒权审计记录真实操作者与权限、未知/禁用集群恰好 1 行、`UpdateIngress`/`GetPodLogs` 目标字段补齐、handler 标记判定（R1） |
-| `internal/mcpserver/kubernetes_test.go` | 10 | MCP 集群列表、Token 默认 none、工具缺失 |
-| `internal/mcpserver/kubernetes_read_test.go` | 10 | MCP 只读工具：隔离、授权、审计、错误 |
-| `internal/mcpserver/kubernetes_write_test.go` | 11 | MCP 写工具：冲突、权限、审计、响应 |
+| `internal/mcpserver/kubernetes_test.go` | 11 | MCP 集群列表、Token 默认 none、0 集群默认挂载与未接线缺失 |
+| `internal/mcpserver/kubernetes_read_test.go` | 10 | MCP 只读工具：隔离、授权、审计、错误、0 集群挂载 |
+| `internal/mcpserver/kubernetes_write_test.go` | 11 | MCP 写工具：冲突、权限、审计、响应、0 集群挂载 |
+| `internal/mcpserver/kubernetes_e2e_scenarios_test.go` | 9 | 0 集群启动 → 动态创建三种认证集群 → 控制台/MCP 即时联动的端到端场景、轮换/启停/删除即时生效、动态双集群隔离、MCP Token 无管理能力、零凭据泄露 |
+| `internal/connectapi/kubernetes_cross_entrypoint_test.go` | 4 | 跨入口安全：MCP Token 不是控制台会话、非 admin 角色无法触达集群管理、非法 kubeconfig 全矩阵拒绝、拒绝审计零凭据 |
 | `internal/k8s/fixture_test.go` 等 | — | 双集群夹具（两个独立 `httptest` TLS Server、同名 namespace 与 10 类同名资源、假 API Server 执行 PUT 并校验 `resourceVersion`） |
 
-以上共 292 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
+以上共 306 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
 
 ## 回滚
 

@@ -43,6 +43,12 @@ type fakeK8sServer struct {
 	mu      sync.Mutex
 	objects map[string]string
 	logs    map[string]string
+	// status, when non-zero, is returned for every request so a test can drive a
+	// credential rejection or an outage deterministically.
+	status int
+	// tokens records the Authorization header of every request, so a test can
+	// prove which credential a call presented after a rotation.
+	tokens []string
 }
 
 func newFakeK8sServer(t *testing.T) *fakeK8sServer {
@@ -56,14 +62,33 @@ func newFakeK8sServerNamed(t *testing.T, name string) *fakeK8sServer {
 	populateMCPCluster(s)
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
+		s.tokens = append(s.tokens, r.Header.Get("Authorization"))
+		status := s.status
 		body, hasBody := s.objects[r.URL.Path]
 		logBody, hasLog := s.logs[mcpLogKey(r.URL.Path, r.URL.Query().Get("previous"))]
 		s.mu.Unlock()
+
+		// A forced status short-circuits everything, so a test can drive an
+		// upstream credential rejection or outage without changing the fixture.
+		if status != 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Unauthorized","code":` + strconv.Itoa(status) + `}`))
+			return
+		}
 
 		// Writes apply the resourceVersion precondition, so the write tools are
 		// tested against the same semantics a real API server enforces.
 		if r.Method == http.MethodPut {
 			s.handlePut(w, r)
+			return
+		}
+		// The version endpoint is what a connection probe calls. It is served so a
+		// cluster created through the console in an end-to-end test can be verified
+		// exactly as it would be in production.
+		if r.URL.Path == "/version" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"major":"1","minor":"31","gitVersion":"v1.31.0"}`))
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/log") && hasLog {
@@ -244,6 +269,40 @@ func (s *fakeK8sServer) addLog(path, previous, body string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.logs[mcpLogKey(path, previous)] = body
+}
+
+// setStatus makes every subsequent request answer with the given HTTP status.
+// It is how a test drives a credential rejection or an outage: the cluster stays
+// otherwise identical, so the only variable is whether it accepts the request.
+func (s *fakeK8sServer) setStatus(status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.status = status
+}
+
+// seenTokens returns the Authorization header of every request received.
+func (s *fakeK8sServer) seenTokens() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.tokens...)
+}
+
+// lastToken returns the most recent Authorization header, or "" if none arrived.
+func (s *fakeK8sServer) lastToken() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.tokens) == 0 {
+		return ""
+	}
+	return s.tokens[len(s.tokens)-1]
+}
+
+// resetTokens clears the recorded Authorization headers, so a test can assert on
+// the credentials one call presented.
+func (s *fakeK8sServer) resetTokens() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tokens = nil
 }
 
 // caPEM returns the base64-encoded CA that trusts exactly this server.

@@ -409,19 +409,39 @@ func TestMCPWriteResponseCarriesNoCredential(t *testing.T) {
 	}
 }
 
-// TestMCPWriteToolsAbsentWhenUnconfigured proves a deployment with no cluster
-// registers no write tools.
-func TestMCPWriteToolsAbsentWhenUnconfigured(t *testing.T) {
+// TestMCPWriteToolsMountWithoutClusters proves the write tools are registered on a
+// wired service with no cluster yet, and each one fails closed rather than
+// vanishing from the tool list: a client that sees the tool can act on the answer,
+// while a missing tool reads as "this deployment has no Kubernetes support".
+func TestMCPWriteToolsMountWithoutClusters(t *testing.T) {
 	t.Setenv("MCP_AUTH_TOKEN", "")
 	t.Setenv("MCP_ALLOW_ANONYMOUS", "")
 	st := newK8sTestStore()
 	st.addToken("mcp_any", store.McpToken{ID: "tok", Name: "any", K8sPermission: "write", AllowedClusters: []string{k8s.EveryCluster}})
 
-	env := newK8sEnvWithoutClusters(t, st)
+	env := newK8sEnvWithService(t, st, k8s.NewService(k8s.NewRegistry()))
 	client := env.client(t, "mcp_any")
-	for _, tool := range []string{updateWorkloadImageToolName, scaleWorkloadToolName, restartWorkloadToolName, updateIngressToolName} {
-		if _, err := callTool(t, client, tool, map[string]any{"target": map[string]any{}}); err == nil {
-			t.Errorf("%s must not be registered without a configured cluster", tool)
+	// Every call is schema-valid so it reaches the domain service, which is what
+	// makes the denial a permission answer rather than a validation error.
+	target := map[string]any{"cluster_id": "air", "namespace": "prod", "name": "api", "resource_version": "100"}
+	calls := map[string]map[string]any{
+		updateWorkloadImageToolName: {"target": target, "kind": "Deployment", "container_name": "app", "image": "x:v2"},
+		scaleWorkloadToolName:       {"target": target, "kind": "Deployment", "replicas": 1},
+		restartWorkloadToolName:     {"target": target, "kind": "Deployment"},
+		updateIngressToolName: {"target": target, "rules": []any{
+			map[string]any{"host": "air.example.test", "paths": []any{
+				map[string]any{"path": "/api", "path_type": "Prefix", "backend": map[string]any{"service_name": "api", "service_port": 80}},
+			}},
+		}},
+	}
+	for tool, args := range calls {
+		_, err := callTool(t, client, tool, args)
+		if err == nil {
+			t.Errorf("%s must fail closed for a cluster that does not exist", tool)
+			continue
+		}
+		if !strings.Contains(strings.ToLower(err.Error()), "permission denied") {
+			t.Errorf("%s error = %q, want the controlled permission sentence", tool, err)
 		}
 	}
 }
