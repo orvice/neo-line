@@ -61,6 +61,13 @@ type WorkloadDetail struct {
 	Selector          string
 	// RolloutStatus is "complete", "in_progress", "failed" or "unknown".
 	RolloutStatus string
+	// RestartedAt is the pod template's kubectl.kubernetes.io/restartedAt value.
+	//
+	// It lives on the pod template, not the object's own metadata, so it is not part
+	// of Resource.Annotations. Exposing it here is what lets a client show the
+	// previous value in a restart confirmation without re-deriving where the server
+	// wrote it.
+	RestartedAt string
 }
 
 // PodDetail is the pod-specific detail block.

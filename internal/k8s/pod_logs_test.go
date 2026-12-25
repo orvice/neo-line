@@ -5,6 +5,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
 )
 
 // The log limits are the one place a response size is chosen by the cluster rather
@@ -222,5 +224,36 @@ func TestSanitizeAPIMessageBoundsOutput(t *testing.T) {
 	}
 	if strings.Contains(got, "\n") {
 		t.Error("newlines must be collapsed")
+	}
+}
+
+// TestResolveContainerIncludesInitContainers is the N4 symmetry fix.
+//
+// checkPreviousRunAvailable already inspects init container statuses, so excluding
+// them from resolveContainer made the two halves of a log read disagree about which
+// containers exist. An init container that crash-loops before any regular container
+// starts is exactly the failure whose logs are needed.
+func TestResolveContainerIncludesInitContainers(t *testing.T) {
+	pod := &corev1.Pod{
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{{Name: "init-db", Image: "busybox"}},
+			Containers:     []corev1.Container{{Name: "app", Image: "api:v1"}},
+		},
+	}
+	// An init container is now a valid target.
+	if got, err := resolveContainer(pod, "init-db"); err != nil || got != "init-db" {
+		t.Fatalf("resolve init container = %q, %v; want it accepted", got, err)
+	}
+	// A regular container still resolves.
+	if got, err := resolveContainer(pod, "app"); err != nil || got != "app" {
+		t.Fatalf("resolve app = %q, %v", got, err)
+	}
+	// An unknown name still fails, and now lists both kinds.
+	_, err := resolveContainer(pod, "typo")
+	if err == nil {
+		t.Fatal("an unknown container must be rejected")
+	}
+	if !strings.Contains(err.Error(), "init-db") || !strings.Contains(err.Error(), "app") {
+		t.Errorf("the error must list init and regular containers: %v", err)
 	}
 }

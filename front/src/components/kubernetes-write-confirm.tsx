@@ -62,7 +62,7 @@ export function KubernetesWriteConfirmDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            变更将直接提交 Kubernetes API，用于临时验证；GitOps 托管的资源按既有流程处理。
+            变更将直接提交 Kubernetes API，用于临时验证。
           </DialogDescription>
         </DialogHeader>
 

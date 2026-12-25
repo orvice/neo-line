@@ -97,6 +97,12 @@ export function KubernetesWorkloadMutations({
   const [replicas, setReplicas] = useState(String(workload?.desired_replicas ?? 0))
   const [pending, setPending] = useState<PendingMutation | null>(null)
   const [result, setResult] = useState<KubernetesWriteResult | null>(null)
+  // conflict records that the write was refused for a stale resource_version, so the
+  // panel can render the explicit "reload latest state" notice. Previously the error
+  // handler cleared the result and auto-reloaded, which silently replaced the
+  // operator's form state with a fresh version and left the ConflictNotice component
+  // unreachable from a write.
+  const [conflict, setConflict] = useState(false)
 
   const selected = containers.find((entry) => entry.name === selectedContainer)
 
@@ -139,6 +145,7 @@ export function KubernetesWorkloadMutations({
     },
     onSuccess: (res) => {
       setPending(null)
+      setConflict(false)
       setResult(res)
       // The detail page and the list both show the object, so both are refreshed
       // rather than leaving one showing the pre-write state.
@@ -164,12 +171,13 @@ export function KubernetesWorkloadMutations({
       setPending(null)
       setResult(null)
       if (isKubernetesVersionConflict(err)) {
-        // A conflict is not a retry: the object changed under us. The toast names
-        // it and the reload path is the only offered next step.
-        toast.error("资源已被其他操作修改，本次变更未写入。请重新加载最新状态。")
-        onReload()
+        // A conflict is not a retry. The notice explains it and offers exactly one
+        // next step — reload — rather than reloading automatically, so the operator
+        // chooses when to discard the values they entered.
+        setConflict(true)
         return
       }
+      setConflict(false)
       toast.error(err instanceof ApiError ? err.message : "提交失败")
     },
   })
@@ -227,7 +235,7 @@ export function KubernetesWorkloadMutations({
   function openRestartDialog() {
     setPending({
       kind: "restart",
-      changes: [restartDiff(restartAnnotationValue(resource.annotations))],
+      changes: [restartDiff(restartAnnotationValue(resource.workload))],
     })
   }
 
@@ -242,7 +250,7 @@ export function KubernetesWorkloadMutations({
           <CardTitle>临时修改</CardTitle>
           <p className="text-muted-foreground text-sm">
             所有修改在提交前都会显示目标与字段差异并等待确认；提交直接调用 Kubernetes
-            API，用于临时验证。GitOps 托管的资源按既有流程处理。
+            API，用于临时验证。
           </p>
         </CardHeader>
         <CardContent className="flex flex-col gap-6">
@@ -359,7 +367,7 @@ export function KubernetesWorkloadMutations({
                   kubectl.kubernetes.io/restartedAt
                 </code>{" "}
                 注解，与 <code className="bg-muted rounded px-1">kubectl rollout restart</code>{" "}
-                同机制；GitOps 控制器会看到一次普通的 spec 变更。
+                同机制。
               </p>
               <div>
                 <Button
@@ -383,15 +391,17 @@ export function KubernetesWorkloadMutations({
         </CardContent>
       </Card>
 
-      {result ? (
+      {result || conflict ? (
         <KubernetesWriteOutcomePanel
           clusterId={clusterId}
           kind={resource.summary.kind as KubernetesKind}
           namespace={resource.summary.namespace ?? ""}
           name={resource.summary.name}
-          result={result}
+          result={result ?? undefined}
+          conflict={conflict}
           onReload={() => {
             setResult(null)
+            setConflict(false)
             onReload()
           }}
         />
@@ -404,8 +414,6 @@ export function KubernetesWorkloadMutations({
         target={target}
         changes={pending?.changes ?? []}
         warnings={[
-          "变更直接提交 Kubernetes API，用于临时验证；不是 GitOps 提交。",
-          "GitOps 托管的资源可能被控制器 reconcile 回原值，本接口不会感知或告警。",
           pending?.kind === "restart"
             ? "滚动重启会逐个替换 Pod，期间服务容量下降。"
             : "提交后会重新回读对象；rollout 是否完成请以回读结果为准。",

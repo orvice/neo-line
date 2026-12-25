@@ -153,6 +153,7 @@ type k8sWorkloadOutput struct {
 	Strategy          string               `json:"strategy,omitempty"`
 	Selector          string               `json:"selector,omitempty"`
 	RolloutStatus     string               `json:"rollout_status,omitempty"`
+	RestartedAt       string               `json:"restarted_at,omitempty"`
 }
 
 type k8sPodConditionOutput struct {
@@ -420,6 +421,7 @@ func resourceToOutput(resource k8s.Resource) k8sResourceOutput {
 			Strategy:          resource.Workload.Strategy,
 			Selector:          resource.Workload.Selector,
 			RolloutStatus:     resource.Workload.RolloutStatus,
+			RestartedAt:       resource.Workload.RestartedAt,
 		}
 	}
 	if resource.Pod != nil {

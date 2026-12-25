@@ -2,11 +2,13 @@ package connectapi
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"connectrpc.com/connect"
 	"github.com/orvice/neo-line/internal/certmanager"
 	"github.com/orvice/neo-line/internal/iphistory"
+	"github.com/orvice/neo-line/internal/k8s"
 	"github.com/orvice/neo-line/internal/store"
 )
 
@@ -78,9 +80,42 @@ func toConnectError(err error) error {
 	}
 }
 
-// internalError logs the real error server-side and returns a generic message
+// internalError logs a classified error server-side and returns a generic message
 // so store/driver details never reach clients.
+//
+// The log line deliberately carries the error's classification rather than its
+// message. A client-go error's message embeds the request URL, the kubeconfig path
+// and sometimes the response body, and a log line is a readable surface under
+// ADR-0008 just like a response or an audit row. Logging the type keeps the entry
+// useful for triage without reproducing the secret.
 func internalError(err error) error {
-	slog.Error("internal error", "error", err)
+	slog.Error("internal error", "error_class", classifyForLog(err))
 	return connect.NewError(connect.CodeInternal, errors.New("internal error"))
+}
+
+// classifyForLog renders an error for a log line without its message.
+//
+// A Kubernetes sentinel is safe to name because its text is a constant. Anything
+// else is reported by type, which identifies the layer that failed without
+// reproducing a path or a response body.
+func classifyForLog(err error) string {
+	if err == nil {
+		return "none"
+	}
+	switch {
+	case errors.Is(err, k8s.ErrClusterAPIUnauthorized):
+		return "kubernetes_unauthorized"
+	case errors.Is(err, k8s.ErrClusterAPIForbidden):
+		return "kubernetes_forbidden"
+	case errors.Is(err, k8s.ErrClusterAPIUnavailable):
+		return "kubernetes_unavailable"
+	case errors.Is(err, k8s.ErrClusterAPIRejected):
+		return "kubernetes_rejected"
+	case errors.Is(err, k8s.ErrResourceVersionConflict):
+		return "kubernetes_conflict"
+	case errors.Is(err, k8s.ErrResourceNotFound):
+		return "kubernetes_not_found"
+	default:
+		return fmt.Sprintf("%T", err)
+	}
 }
