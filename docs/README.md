@@ -20,6 +20,7 @@ neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控�
 - [证书管理 — 停用/吊销/回滚/删除](./certificate-management-destructive-operations.md) — 四类破坏性操作语义与约束
 - [证书管理 — 首版范围外](./certificate-management-out-of-scope.md) — 明确不在首版内的能力边界
 - [Server IP 轮换 — 契约、执行与运维](./server-ip-rotation.md) — 手动更换公网 IPv4 的状态机、存储约束、Protobuf 契约、异步执行与恢复、权限审计、界面、MCP 与运维
+- [CloudSigma Clark 只读接入与 PH1 预检](./cloudsigma-readonly-preflight.md) — 受保护凭据引用、Clark 区域与只读端点白名单、D4 预检口径、受控本地绑定配置、仅管理员 Admin API 与 3 个只读 MCP 工具、回滚说明
 - [领域术语（CONTEXT.md）](../CONTEXT.md) — ManagedCertificate、CertificateVersion 等 glossary
 - [架构决策记录（ADR）](./adr/) — 明文 Secret、双版本模型、Server token、reconciler、IP 轮换槽位与不明结果、IP 轮换不在 MongoDB 保存授权材料、IP 轮换的至多一次执行与预检确认
 
@@ -44,6 +45,7 @@ neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控�
 - CertificateAccessTokenService：按 Server 创建、列出、删除证书分发 token（admin 专用；明文 secret 仅创建时返回一次）
 - ServerCertificateService：Server 侧 `ListCertificates` 与 `GetCertificateBundle`（Bearer `nlct_*` token 鉴权）
 - IPRotationService（admin 专用）：按 Server 手动更换公网 IPv4 的配置、预检、确认提交、进度、历史与人工核查；异步执行器保证每台服务器至多一次 POST，并把「服务商受理 / 公网 IP 变化 / DDNS 收敛 / 业务 HTTPS 恢复」分别记录
+- CloudSigma 只读预检（admin 专用，可选）：`/api/admin/cloudsigma` 下 3 个只读端点（服务器脱敏详情、IP 与订阅信息、PH1 换 IP 预检）与 3 个只读 MCP 工具；仅查询受控本地绑定文件声明的实例，默认关闭，不执行任何云端写入
 - AuditLogService：按来源、动作、资源、调用方、结果与时间范围查询操作审计日志
 - DataService：Admin 专用的监控配置导入导出（单个 JSON 文件，支持 `MERGE` / `UPSERT` 与 `dry_run` 预检）
 - 探测调度器：随应用启动，每 `5s` 从 MongoDB 读取已启用的 monitor 并按各自间隔执行探测
