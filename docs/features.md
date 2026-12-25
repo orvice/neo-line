@@ -1236,16 +1236,22 @@ AuthService.Logout          # 需鉴权，吊销当前 token
 
 ## Kubernetes 多集群管理
 
-**状态：** 已实现（T1 底座 + T2 资源读取 + T3 临时修改 + T4 控制台只读视图 + T5 控制台写确认流 + T6 回归与文档收敛）
+**状态：** 已实现（T1 底座 + T2 资源读取 + T3 临时修改 + T4 控制台只读视图 + T5 控制台写确认流 + T6 回归与文档收敛；集群连接已从静态配置迁移为 Web 控制台管理，见 [ADR-0010](./adr/0010-kubernetes-clusters-console-mongodb.md)）
 
 在已登录的管理控制台与现有 MCP 入口提供多集群 Kubernetes 访问的统一底座。
 
-- 集群连接在 `config.yaml` 的 `kubernetes.clusters` 中静态配置，每集群具备唯一 `id`、展示名、`enabled` 与**互斥**的凭据来源：`kubeconfig_path`（+ 可选 `kubeconfig_context`）、`kubeconfig_env`，或 `api_server` + `ca_cert_*` + `bearer_token_env`。
+- 集群连接由 `admin` 在 Web 控制台（`/kubernetes/clusters`）管理，持久化在 MongoDB `kubernetes_clusters` 集合（`id` 唯一索引 + `created_at` 降序索引），保存后**立即热生效、无需重启**。`config.yaml` 的 `kubernetes.clusters` 静态配置段与 `kubeconfig_path` / `kubeconfig_env` / `ca_cert_*` / `bearer_token_env` 已彻底移除，不保留兼容路径。
+- 每集群具备唯一 `id`（不可变 slug，禁止 `*` 与保留路由段 `clusters`）、展示名、`enabled` 与**互斥**的认证方式：`kubeconfig`（上传/粘贴，可选 `kubeconfig_context`）、`api_server_token`，或 `api_server_client_cert`（mTLS）。
 - 每集群构建独立 REST config 与 `Clientset`。凭据不跨集群复用，**不**读取 `KUBECONFIG` 或 `~/.kube/config`；凭据缺失或配置错误时该集群 fail-closed，其他集群与服务不受影响。
-- 凭据、kubeconfig 内容与 `kubeconfig_path` 不出现在响应、错误、结构化日志、审计记录或测试样本中；集群摘要只暴露 `id`、展示名与去敏的 `server_host`。
+- 凭据以明文字段存于 MongoDB（沿用 [ADR-0001](./adr/0001-plaintext-secrets-in-mongodb.md)），全部标记 `json:"-"`；读接口**只返回布尔派生值**（`credential_configured` / `ca_configured`），响应、错误、结构化日志、审计记录、S3 归档与 `DataService` 配置导出均不含凭据。
+- **安全边界**：禁止任何服务端本地文件路径与环境变量名；kubeconfig 扫描**整个文档**（不只选中 context），拒绝 `exec`、`auth-provider`、`tokenFile`、本地 CA/证书/私钥路径、`proxy-url` 与 impersonation；`api_server` 仅 http/https 且禁 userinfo/query/fragment。
+- 凭据**只写不回显**：编辑时留空 = 保留原凭据，填写 = 轮换；轮换或 TLS/端点变更的在线探测失败**不覆写**旧凭据、旧端点与内存 `Clientset`。
+- `insecure_skip_tls_verify` 在请求中为 proto3 `optional bool`（presence）：未传或传与已存值相同的值 = 不改变连接、不触发探测；传不同值才视为 TLS 变更并探测。这使「失联集群仅改名/启停」不会被一次注定失败的探测挡住。`api_server` 同样可更新，但需通过 URL 形状校验与在线探测。
 - 控制台与 MCP 共享权限阶梯 `none` < `read` < `write` 与集群白名单。`McpToken` 新增 `k8s_permission` 与 `allowed_clusters`；历史 Token、静态 `MCP_AUTH_TOKEN` 与匿名本地开发路径默认 `none`。
+- **权限矩阵区分两个服务**：`KubernetesClusterService`（集群连接 CRUD/启停/测试连接/context 解析）**严格 `admin` 独占**，`k8s_operator` / `k8s_viewer` 与 MCP Token 均无权；`KubernetesService`（集群资源读写）由权限阶梯判定，`admin` / `k8s_operator` 为 `write`，`k8s_viewer` 为 `read`。MCP **不暴露**任何集群连接或凭据管理工具。
 - `KubernetesService.ListClusters` 与 MCP 工具 `k8s_list_clusters` 返回按调用者过滤的脱敏集群摘要；被拒绝的调用同样写入审计。
-- 审计复用 `audit_logs`，为 K8s 操作写入 `cluster_id` / `namespace` / `resource_kind` / `resource_name` / `operation` / `permission` / `source` 等规范化元数据。
+- 九个 `k8s_*` 工具在 Kubernetes 域服务已接线时**默认挂载**（含启动时 0 集群的部署）：0 集群时 `k8s_list_clusters` 返回空列表，其余工具 fail-closed。仅在能力完全未接线时不注册。
+- 审计复用 `audit_logs`，为 K8s 操作写入 `cluster_id` / `namespace` / `resource_kind` / `resource_name` / `operation` / `permission` / `source` 等规范化元数据；集群管理操作写 `resource_type=kubernetes_cluster` 并附 `auth_type` / `enabled` / `credential_rotated` / 脱敏 `server_host`，每次调用**恰好一行**。
 - 10 类资源的只读列表与详情（`Namespace`、`Node`、`Deployment`、`StatefulSet`、`DaemonSet`、`Job`、`CronJob`、`Pod`、`Service`、`Ingress`），Workload 详情可直接下钻到其所属 Pod；`Secret` 与 `ConfigMap` 不在可读类型内。
 - 按 involved object 匹配的关联 Kubernetes Events；集群级资源（如 Node）跨命名空间查询。
 - Pod 指定容器的当前与上一次运行日志：`tail_lines` 默认 200 / 上限 2000，内容上限 1 MiB 且在读取时生效，截断时返回 `truncated` 标记；容器不存在或没有上一次运行时给出明确错误。
@@ -1255,6 +1261,7 @@ AuthService.Logout          # 需鉴权，吊销当前 token
 - 写响应显式区分 **API 受理**（`accepted` + 新版本 + `generation`）与 **立即回读的当前状态**（Workload rollout/副本进度、Ingress 实际保存路由），`traffic_verified` 恒为 false 并附说明。
 - 写审计记录操作者、来源、集群、namespace、资源、操作与 `before`/`after` 规范化值，足以按原值手动恢复；成功、冲突、参数错误与越权均记录。
 - 管理控制台顶栏「集群」入口（`/kubernetes`，受 `RequireAuth` 保护）：集群/资源类型/namespace 全部编码在 URL 中，切换集群即导航，旧集群的 namespace 与详情状态无法残留；Query Key 严格包含 `cluster_id`（命名空间级还包含 `namespace`），同名资源在两个集群间不会命中同一缓存。
+- 管理控制台 `/kubernetes/clusters` 集群连接管理（**仅 `admin`** 可见入口与可访问；非 admin 直接访问显示明确说明且不发请求）：集群列表（连接方式、脱敏 `server_host`、启停开关、可用状态与受控原因、最近验证时间）、三 Tab 新增/编辑表单（kubeconfig 文件上传/粘贴 + Context 下拉、API Server + Token、API Server + mTLS）、表单内与列表「测试连接」、编辑留空保留凭据且永不回显旧凭据、带「不影响远端集群」说明的删除确认。增删改后同时失效管理列表与资源浏览器的集群缓存，`/mcp` Token 的 `allowed_clusters` 选项即时联动。
 - 控制台只读视图：10 类资源列表与详情、Workload→关联 Pod 下钻、关联 Events，以及 Pod 指定容器的当前/上一次运行日志查看器（含 1 MiB 截断提示与「没有上一次运行」提示）。
 - 控制台受控写交互：Deployment/StatefulSet 改镜像/扩缩容/滚动重启、DaemonSet 改镜像/滚动重启（不展示扩缩容）、现有 Ingress 路由与 TLS 编辑；每次提交前弹出确认弹窗展示**集群（名+ID）+ namespace + 资源 + 完整 before→after 差异**（Ingress 附逐行 diff），确认后才携带 `resource_version` 提交。
 - 提交后分两层展示「API 已受理」与「回读的当前状态」：Workload 显示副本进度与 `rollout_status` 并在未收敛时每 4 秒回读，Ingress 显示已保存路由；均提示流量需操作者自行验证（`traffic_verified` 恒为 false）。
