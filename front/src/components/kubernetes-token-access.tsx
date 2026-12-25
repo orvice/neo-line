@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
+import { Link } from "react-router-dom"
 import { Check, LoaderCircle, ShieldCheck } from "lucide-react"
 
 import { listClusters, kubernetesQueryKeys } from "@/lib/kubernetes-api"
@@ -144,9 +145,18 @@ export function KubernetesTokenAccessEditor({
               />
             </div>
           ) : availableClusters.length === 0 ? (
-            <p className="text-muted-foreground text-xs">
-              后端未配置任何集群，因此无法授予集群访问。
-            </p>
+            <div className="flex flex-col gap-1.5">
+              <p className="text-muted-foreground text-xs">
+                当前没有可授予的集群。集群由管理员在{" "}
+                <Link
+                  to="/kubernetes/clusters"
+                  className="text-primary underline-offset-2 hover:underline"
+                >
+                  Kubernetes → 管理集群
+                </Link>{" "}
+                中添加；添加后此处会自动出现，无需刷新页面。
+              </p>
+            </div>
           ) : (
             <div className="flex flex-wrap gap-1.5">
               {availableClusters.map((cluster) => {

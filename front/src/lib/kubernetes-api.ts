@@ -19,8 +19,16 @@ import {
   type KubernetesRolloutStatus as PbKubernetesRolloutStatus,
   type KubernetesWriteOutcome as PbKubernetesWriteOutcome,
 } from "@/gen/neoline/v1/kubernetes_pb"
+import {
+  KubernetesClusterService,
+  type KubernetesClusterConfig as PbKubernetesClusterConfig,
+} from "@/gen/neoline/v1/kubernetes_cluster_pb"
 import type {
+  KubernetesAuthType,
   KubernetesCluster,
+  KubernetesClusterConfig,
+  KubernetesClusterInput,
+  KubernetesClusterTestResult,
   KubernetesContainer,
   KubernetesEvent,
   KubernetesFieldChange,
@@ -33,6 +41,7 @@ import type {
   KubernetesRolloutStatus,
   KubernetesWriteResult,
   KubernetesWriteTarget,
+  KubeconfigContexts,
   RestartWorkloadInput,
   ScaleWorkloadInput,
   UpdateIngressInput,
@@ -40,6 +49,12 @@ import type {
 } from "@/lib/types"
 
 const kubernetesClient = createClient(KubernetesService, transport)
+
+// The cluster-connection management client. It is a separate generated service
+// because the server gates it on the admin role: mixing it into the browser
+// client would make an admin-only surface reachable from a k8s_viewer's session
+// without the server ever being asked.
+const kubernetesClusterClient = createClient(KubernetesClusterService, transport)
 
 // The server caps a page at 200; asking for the cap keeps one screen of a
 // namespace in a single round trip.
@@ -51,6 +66,12 @@ export const KUBERNETES_PAGE_SIZE = 200
 // previous cluster's rows from cache under the new cluster's name.
 export const kubernetesQueryKeys = {
   clusters: ["kubernetes", "clusters"] as const,
+  // clusterConfigs is the admin management view: every stored cluster including
+  // disabled and unusable ones, with its availability. It is separate from
+  // `clusters` because the two answer different questions — `clusters` is what
+  // this session may browse, `clusterConfigs` is what exists — and a write
+  // invalidates both so the browser and the MCP token picker stay in step.
+  clusterConfigs: ["kubernetes", "cluster-configs"] as const,
   // The namespace list is read from the Namespace kind, so it shares that cache
   // entry instead of duplicating the request.
   resources: (clusterId: string, kind: string, namespace: string) =>
@@ -530,4 +551,194 @@ export function isKubernetesVersionConflict(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false
   if (error.status === 409) return true
   return /resource.?version|conflict|已被其他操作修改/i.test(error.message)
+}
+
+// ---- cluster connection management (admin only) ----
+//
+// Every function here reaches KubernetesClusterService, which the server gates on
+// the console admin role. Nothing in this section returns, stores or logs a
+// credential: the responses carry only booleans and redacted metadata, and the
+// submission objects are the only place a credential exists — held in the form's
+// state and cleared when the form closes.
+
+function clusterConfigFromProto(
+  cluster: PbKubernetesClusterConfig
+): KubernetesClusterConfig {
+  return {
+    id: cluster.id,
+    name: cluster.name,
+    // The server sends one of the three known values; an unexpected one is kept
+    // as-is rather than silently coerced, so a new auth type is visible instead
+    // of being mislabelled as one of the existing three.
+    auth_type: cluster.authType as KubernetesAuthType,
+    enabled: cluster.enabled,
+    server_host: cluster.serverHost,
+    kubeconfig_context: cluster.kubeconfigContext || undefined,
+    insecure_skip_tls_verify: cluster.insecureSkipTlsVerify,
+    ca_configured: cluster.caConfigured,
+    credential_configured: cluster.credentialConfigured,
+    available: cluster.available,
+    status_error: cluster.statusError || undefined,
+    last_verified_at: iso(cluster.lastVerifiedAt),
+    created_at: iso(cluster.createdAt),
+    updated_at: iso(cluster.updatedAt),
+  }
+}
+
+// clusterConnectionInit builds the credential block.
+//
+// Only the fields belonging to auth_type are sent. The server refuses a
+// submission that carries two identities, so sending every field "just in case"
+// would turn a valid save into an InvalidArgument.
+function clusterConnectionInit(input: KubernetesClusterInput) {
+  switch (input.auth_type) {
+    case "kubeconfig":
+      return {
+        kubeconfig: input.kubeconfig ?? "",
+        apiServer: "",
+        caCert: "",
+        bearerToken: "",
+        clientCert: "",
+        clientKey: "",
+        insecureSkipTlsVerify: false,
+      }
+    case "api_server_token":
+      return {
+        kubeconfig: "",
+        apiServer: input.api_server ?? "",
+        caCert: input.ca_cert ?? "",
+        bearerToken: input.bearer_token ?? "",
+        clientCert: "",
+        clientKey: "",
+        insecureSkipTlsVerify: input.insecure_skip_tls_verify ?? false,
+      }
+    case "api_server_client_cert":
+      return {
+        kubeconfig: "",
+        apiServer: input.api_server ?? "",
+        caCert: input.ca_cert ?? "",
+        bearerToken: "",
+        clientCert: input.client_cert ?? "",
+        clientKey: input.client_key ?? "",
+        insecureSkipTlsVerify: input.insecure_skip_tls_verify ?? false,
+      }
+  }
+}
+
+export async function listKubernetesClusterConfigs(): Promise<
+  KubernetesClusterConfig[]
+> {
+  return call(async () => {
+    const res = await kubernetesClusterClient.listKubernetesClusters({})
+    return res.clusters.map(clusterConfigFromProto)
+  })
+}
+
+export async function getKubernetesClusterConfig(
+  clusterId: string
+): Promise<KubernetesClusterConfig> {
+  return call(async () => {
+    const res = await kubernetesClusterClient.getKubernetesCluster({ clusterId })
+    if (!res.cluster) throw new Error("服务端未返回集群详情")
+    return clusterConfigFromProto(res.cluster)
+  })
+}
+
+export async function createKubernetesCluster(
+  input: KubernetesClusterInput
+): Promise<KubernetesClusterConfig> {
+  return call(async () => {
+    const res = await kubernetesClusterClient.createKubernetesCluster({
+      id: input.id,
+      name: input.name,
+      enabled: input.enabled,
+      authType: input.auth_type,
+      connection: clusterConnectionInit(input),
+      kubeconfigContext: input.kubeconfig_context ?? "",
+    })
+    if (!res.cluster) throw new Error("服务端未返回创建的集群")
+    return clusterConfigFromProto(res.cluster)
+  })
+}
+
+// updateKubernetesCluster applies a metadata change, a rotation, or both.
+//
+// A credential field left empty means "keep what is stored": the server merges the
+// submission onto the stored record, so an operator can rename or disable a
+// cluster whose endpoint is unreachable without retyping a credential.
+export async function updateKubernetesCluster(
+  clusterId: string,
+  input: KubernetesClusterInput
+): Promise<KubernetesClusterConfig> {
+  return call(async () => {
+    const res = await kubernetesClusterClient.updateKubernetesCluster({
+      clusterId,
+      name: input.name,
+      enabled: input.enabled,
+      authType: input.auth_type,
+      connection: clusterConnectionInit(input),
+      kubeconfigContext: input.kubeconfig_context ?? "",
+    })
+    if (!res.cluster) throw new Error("服务端未返回更新后的集群")
+    return clusterConfigFromProto(res.cluster)
+  })
+}
+
+export async function deleteKubernetesCluster(clusterId: string): Promise<void> {
+  return call(async () => {
+    await kubernetesClusterClient.deleteKubernetesCluster({ clusterId })
+  })
+}
+
+// testKubernetesClusterConnection probes a draft, a saved cluster or an edit.
+//
+// A failed probe is returned as a result, not thrown: "the cluster is unreachable"
+// is the answer the operator asked for, and the server sends a controlled summary
+// rather than an RPC error. Only a validation or authorization failure rejects.
+export async function testKubernetesClusterConnection(input: {
+  clusterId?: string
+  authType?: KubernetesAuthType
+  kubeconfigContext?: string
+  connection?: KubernetesClusterInput
+}): Promise<KubernetesClusterTestResult> {
+  return call(async () => {
+    const res = await kubernetesClusterClient.testKubernetesClusterConnection({
+      clusterId: input.clusterId ?? "",
+      authType: input.authType ?? "",
+      connection: input.connection
+        ? clusterConnectionInit(input.connection)
+        : undefined,
+      kubeconfigContext: input.kubeconfigContext ?? "",
+    })
+    return {
+      reachable: res.reachable,
+      server_version: res.serverVersion || undefined,
+      server_host: res.serverHost || undefined,
+      error_summary: res.errorSummary || undefined,
+      verified_at: iso(res.verifiedAt),
+    }
+  })
+}
+
+// parseKubeconfigContexts lists the contexts a kubeconfig document offers.
+//
+// It runs the same safety scan the save does, so a document that cannot be saved
+// cannot be inspected either. The document is sent to the server and never parsed
+// in the browser: a client-side parser would be a second implementation of the
+// LFI/RCE rules, and the one that drifted would be the one an operator trusted.
+export async function parseKubeconfigContexts(
+  kubeconfig: string
+): Promise<KubeconfigContexts> {
+  return call(async () => {
+    const res = await kubernetesClusterClient.parseKubeconfigContexts({
+      kubeconfig,
+    })
+    return {
+      contexts: res.contexts.map((context) => ({
+        name: context.name,
+        server_host: context.serverHost || undefined,
+      })),
+      current_context: res.currentContext || undefined,
+    }
+  })
 }

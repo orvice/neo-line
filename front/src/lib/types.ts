@@ -648,6 +648,78 @@ export interface KubernetesCluster {
   server_host: string
 }
 
+// KubernetesAuthType is the closed set of connection methods. Exactly one is
+// active per cluster, and the strings are the ones the server stores, so a value
+// can travel from the form into a request field without a translation table.
+export type KubernetesAuthType =
+  | "kubeconfig"
+  | "api_server_token"
+  | "api_server_client_cert"
+
+// KubernetesClusterConfig is the admin management view of one cluster.
+//
+// Every credential-derived value is a boolean: the server never returns a
+// kubeconfig, a token or a client key, so this type has no field that could hold
+// one. status_error is a controlled sentinel, not an upstream error.
+export interface KubernetesClusterConfig {
+  id: string
+  name: string
+  auth_type: KubernetesAuthType
+  enabled: boolean
+  server_host: string
+  kubeconfig_context?: string
+  insecure_skip_tls_verify: boolean
+  ca_configured: boolean
+  credential_configured: boolean
+  available: boolean
+  status_error?: string
+  last_verified_at?: string
+  created_at?: string
+  updated_at?: string
+}
+
+// KubernetesClusterInput is one create-or-update submission.
+//
+// The credential fields are write-only: they are sent to the server and never
+// read back, which is why an empty value on an edit means "keep what is stored"
+// rather than "clear it".
+export interface KubernetesClusterInput {
+  id: string
+  name: string
+  enabled: boolean
+  auth_type: KubernetesAuthType
+  kubeconfig_context?: string
+  kubeconfig?: string
+  api_server?: string
+  ca_cert?: string
+  bearer_token?: string
+  client_cert?: string
+  client_key?: string
+  insecure_skip_tls_verify?: boolean
+}
+
+// KubernetesClusterTestResult is the outcome of one connection probe.
+export interface KubernetesClusterTestResult {
+  reachable: boolean
+  server_version?: string
+  server_host?: string
+  error_summary?: string
+  verified_at?: string
+}
+
+// KubeconfigContextSummary is one context a submitted kubeconfig offers, with the
+// redacted host it points at so an operator can tell them apart without reading
+// the document.
+export interface KubeconfigContextSummary {
+  name: string
+  server_host?: string
+}
+
+export interface KubeconfigContexts {
+  contexts: KubeconfigContextSummary[]
+  current_context?: string
+}
+
 export interface KubernetesResourceSummary {
   kind: string
   name: string

@@ -71,6 +71,13 @@ const actionLabels: Record<string, string> = {
   scale_workload: "调整副本数",
   restart_workload: "滚动重启",
   update_ingress: "替换 Ingress 路由",
+  // Cluster connection management. The names match internal/k8s/cluster_manager.go
+  // exactly: a label keyed on a name the server never writes would render as a raw
+  // action string and hide which operation an operator performed.
+  create_cluster: "创建集群连接",
+  update_cluster: "更新集群连接",
+  delete_cluster: "删除集群连接",
+  test_cluster_connection: "测试集群连接",
 }
 
 const resourceTypeLabels: Record<string, string> = {
@@ -103,6 +110,12 @@ const k8sMetadataOrder = [
   "truncated",
   "related_pods",
   "resource_uid",
+  // Cluster connection management writes these instead of a resource target. They
+  // are ordered after the resource keys so a resource row's layout is unchanged.
+  "auth_type",
+  "enabled",
+  "credential_rotated",
+  "server_host",
 ]
 
 const k8sMetadataLabels: Record<string, string> = {
@@ -120,8 +133,20 @@ const k8sMetadataLabels: Record<string, string> = {
   truncated: "是否截断",
   related_pods: "关联 Pod 数",
   resource_uid: "对象 UID",
+  auth_type: "连接方式",
+  enabled: "启用状态",
+  credential_rotated: "是否轮换凭据",
+  server_host: "API Server",
   before: "before（原值）",
   after: "after（新值）",
+}
+
+// Connection-method values are shown by their product names rather than the
+// stored enum, so an audit row reads the way the form does.
+const k8sAuthTypeLabels: Record<string, string> = {
+  kubeconfig: "Kubeconfig",
+  api_server_token: "Bearer Token",
+  api_server_client_cert: "mTLS 客户端证书",
 }
 
 // A write row is the one an operator acts on when recovering by hand, so it is
@@ -137,6 +162,20 @@ function isKubernetesWriteAction(action: string): boolean {
 
 function isKubernetesLog(log: AuditLog): boolean {
   return log.resource_type === "kubernetes_cluster"
+}
+
+// renderK8sMetadataValue turns one metadata value into its display text.
+//
+// The cluster-management row stores auth_type as the server's enum and enabled /
+// credential_rotated as booleans. Rendering those raw would make an operator read
+// "api_server_client_cert" and "true" instead of the words the form used.
+function renderK8sMetadataValue(key: string, value: string): string {
+  if (value === "") return "—"
+  if (key === "auth_type") return k8sAuthTypeLabels[value] ?? value
+  if (key === "enabled" || key === "credential_rotated") {
+    return value === "true" ? "是" : value === "false" ? "否" : value
+  }
+  return value
 }
 
 export function AuditLogsPage() {
@@ -381,7 +420,7 @@ function K8sAuditDetail({ log }: { log: AuditLog }) {
               {k8sMetadataLabels[key] ?? key}
             </dt>
             <dd className="font-mono text-xs break-all">
-              {metadata[key] === "" ? "—" : metadata[key]}
+              {renderK8sMetadataValue(key, metadata[key])}
             </dd>
           </div>
         ))}

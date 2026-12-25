@@ -21,6 +21,7 @@ import { McpPage } from "./pages/mcp"
 import { AuditLogsPage } from "./pages/audit-logs"
 import { KubernetesPage } from "./pages/kubernetes"
 import { KubernetesDetailPage } from "./pages/kubernetes-detail"
+import { KubernetesClustersPage } from "./pages/kubernetes-clusters"
 
 function LoadingScreen() {
   return (
@@ -162,6 +163,19 @@ export function App() {
           element={
             <RequireAuth>
               <KubernetesPage />
+            </RequireAuth>
+          }
+        />
+        {/* Cluster connection management. This static segment MUST stay before
+            /kubernetes/:clusterId: react-router matches in declaration order, so
+            the dynamic route would otherwise read "clusters" as a cluster id and
+            send the operator to a browser view for a cluster that does not exist.
+            The server refuses "clusters" as a cluster id for the same reason. */}
+        <Route
+          path="/kubernetes/clusters"
+          element={
+            <RequireAuth>
+              <KubernetesClustersPage />
             </RequireAuth>
           }
         />
