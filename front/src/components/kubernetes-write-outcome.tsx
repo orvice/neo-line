@@ -75,6 +75,14 @@ export function KubernetesWriteOutcomePanel({
 
   // The read-back query uses the detail page's exact key, so it updates that
   // page's cache instead of creating a parallel truth.
+  //
+  // It is disabled unless there is an accepted outcome. In a pure conflict state
+  // (conflict && !outcome) nothing was written, so there is nothing to read back —
+  // and fetching would be actively harmful: the detail page's cache would refresh,
+  // its resource_version would move, and the mutation form would overwrite the
+  // operator's draft before they chose to abandon it. The ConflictNotice's reload
+  // button is the only path that refreshes, which is what makes "the operator
+  // decides when to discard the draft" true rather than aspirational.
   const liveQuery = useQuery({
     queryKey: kubernetesQueryKeys.resource(clusterId, kind, namespace, name),
     queryFn: () =>
@@ -84,6 +92,7 @@ export function KubernetesWriteOutcomePanel({
         namespace: namespaced ? namespace : undefined,
         name,
       }),
+    enabled: Boolean(outcome),
     refetchInterval: (query) =>
       shouldPollRollout(workloadRolloutView(query.state.data)) ? 4000 : false,
   })

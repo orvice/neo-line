@@ -172,6 +172,10 @@ func (s *Service) authInterceptor() connect.UnaryInterceptorFunc {
 				slog.ErrorContext(ctx, "resolve session", "error", err)
 				return nil, connect.NewError(connect.CodeInternal, errors.New("internal error"))
 			}
+			// Attribute the call before any permission check. A denial below is still
+			// this person's action, and an audit row that cannot name the actor cannot
+			// answer the question it exists for.
+			recordSession(ctx, session)
 			if perm, isIPRotation := ipRotationRequiredPermission(procedure); isIPRotation {
 				if !hasIPRotationPermission(session.Role, perm) {
 					return nil, connect.NewError(connect.CodePermissionDenied, errors.New("insufficient ip rotation permission"))
@@ -187,6 +191,9 @@ func (s *Service) authInterceptor() connect.UnaryInterceptorFunc {
 			} else if requiresAdmin(procedure) && session.Role != store.RoleAdmin {
 				return nil, connect.NewError(connect.CodePermissionDenied, errors.New("admin role required"))
 			}
+			// Every check passed, so the handler runs. Marking it is what tells the
+			// audit interceptor that any error from here on already has its own row.
+			markHandlerReached(ctx)
 			return next(withSession(ctx, session), req)
 		}
 	}
@@ -229,7 +236,7 @@ func (s *Service) auditInterceptor() connect.UnaryInterceptorFunc {
 				if connect.CodeOf(err) == connect.CodeUnauthenticated {
 					// Fall through to the generic writer below.
 				} else {
-					if interceptedBeforeHandler(procedure, err) {
+					if interceptedBeforeHandler(err, holder) {
 						writeKubernetesDenialAudit(ctx, s.store, procedure, req, holder)
 					}
 					logKubernetesInterception(logger, procedure, err, holder)
@@ -492,23 +499,26 @@ func isKubernetesProcedure(procedure string) bool {
 // (no valid session) and PermissionDenied (the session's role lacks the required
 // Kubernetes permission). Every other error came from the handler and therefore
 // already has a row.
-func interceptedBeforeHandler(procedure string, err error) bool {
-	if err == nil {
+// interceptedBeforeHandler reports whether the auth interceptor refused the call
+// before the handler ran.
+//
+// The answer comes from the holder's handlerReached flag, not from the error code.
+// Guessing from the code was wrong: a domain denial (an authorised caller naming an
+// unknown or disabled cluster) also surfaces as PermissionDenied, but the domain
+// service has already written its own row for it. Treating it as an interception
+// wrote a second row and broke the one-call-one-row contract.
+//
+// A 401 keeps the generic outer row, which is the established behaviour for every
+// service and needs no target metadata.
+func interceptedBeforeHandler(err error, holder *sessionHolder) bool {
+	if err == nil || holder == nil {
 		return false
 	}
-	// A 401 never reaches a handler for any service, and the generic row records it
-	// with whatever identity is available. That is the existing behaviour for every
-	// other service, so Kubernetes keeps it.
 	if connect.CodeOf(err) == connect.CodeUnauthenticated {
 		return false
 	}
-	if connect.CodeOf(err) == connect.CodePermissionDenied {
-		// Confirm the denial is the interceptor's, not a domain denial. The domain
-		// service reports ErrPermissionDenied for a cluster outside the caller's
-		// allowlist, and that case has its own row.
-		return true
-	}
-	return false
+	// The handler did not run, so nothing else will record this call.
+	return !holder.handlerReached
 }
 
 // logKubernetesInterception records the log line for a Kubernetes call whose audit
@@ -536,7 +546,7 @@ func logKubernetesInterception(logger *slog.Logger, procedure string, err error,
 // k8s_viewer's write attempt would leave a row saying only that something was
 // denied, which is exactly the gap the parent spec closes.
 func writeKubernetesDenialAudit(ctx context.Context, st store.Store, procedure string, req connect.AnyRequest, holder *sessionHolder) {
-	subject := kubernetesAuditSubject(req.Any())
+	subject := kubernetesAuditSubject(procedure, req.Any())
 	subject.Operation = kubernetesOperation(procedure)
 
 	principal := k8s.Principal{Source: k8s.SourceAPI}
@@ -565,11 +575,12 @@ func writeKubernetesDenialAudit(ctx context.Context, st store.Store, procedure s
 // requests carry the fields directly. Both shapes are handled, so the subject is
 // populated whichever call was denied.
 //
-// The nested target is reached through the generated getter by reflection rather
-// than an anonymous interface: a Go interface with a nested interface return type
-// does not match the generated `GetTarget() *pb.KubernetesWriteRequestBase`, so an
-// interface assertion would silently find nothing.
-func kubernetesAuditSubject(msg any) k8s.AuditSubject {
+// The procedure fills the two gaps the message alone cannot: UpdateIngressRequest has
+// no kind field (the kind is implied by the RPC), and GetPodLogsRequest names its
+// target with GetPodName rather than GetName. Without those defaults a denial row for
+// either call would have an empty resource_kind, and the log call an empty
+// resource_name — the two fields that make the row useful.
+func kubernetesAuditSubject(procedure string, msg any) k8s.AuditSubject {
 	subject := k8s.AuditSubject{}
 
 	if target := nestedWriteTarget(msg); target != nil {
@@ -602,7 +613,34 @@ func kubernetesAuditSubject(msg any) k8s.AuditSubject {
 	if v, ok := msg.(kind); ok {
 		subject.ResourceKind = v.GetKind()
 	}
+
+	// Fill what the message cannot express, keyed by procedure.
+	applyProcedureDefaults(procedure, msg, &subject)
 	return subject
+}
+
+// applyProcedureDefaults fills the target fields a request message does not carry.
+//
+// Two calls need it: UpdateIngressRequest has no kind field because the kind is the
+// RPC itself, and GetPodLogsRequest identifies its target as pod_name.
+func applyProcedureDefaults(procedure string, msg any, subject *k8s.AuditSubject) {
+	_, method := splitProcedure(procedure)
+	switch method {
+	case "UpdateIngress":
+		if subject.ResourceKind == "" {
+			subject.ResourceKind = string(k8s.KindIngress)
+		}
+	case "GetPodLogs":
+		if subject.ResourceKind == "" {
+			subject.ResourceKind = string(k8s.KindPod)
+		}
+		if subject.ResourceName == "" {
+			type podName interface{ GetPodName() string }
+			if v, ok := msg.(podName); ok {
+				subject.ResourceName = v.GetPodName()
+			}
+		}
+	}
 }
 
 // writeTargetGetter is the generated getter shape every write request shares.

@@ -270,7 +270,7 @@ func TestKubernetesAuditSubjectRecoversTargetFromRequest(t *testing.T) {
 		},
 		Kind: "StatefulSet", Replicas: 3,
 	}
-	subject := kubernetesAuditSubject(writeMsg)
+	subject := kubernetesAuditSubject("/neoline.v1.KubernetesService/ScaleWorkload", writeMsg)
 	if subject.ClusterID != "tiger" || subject.Namespace != "staging" || subject.ResourceName != "worker" {
 		t.Errorf("write subject = %+v", subject)
 	}
@@ -280,7 +280,7 @@ func TestKubernetesAuditSubjectRecoversTargetFromRequest(t *testing.T) {
 
 	// A read request carries the fields directly.
 	readMsg := &pb.GetResourceRequest{ClusterId: "air", Namespace: "prod", Kind: "Pod", Name: "api-0"}
-	subject = kubernetesAuditSubject(readMsg)
+	subject = kubernetesAuditSubject("/neoline.v1.KubernetesService/GetResource", readMsg)
 	if subject.ClusterID != "air" || subject.Namespace != "prod" || subject.ResourceName != "api-0" || subject.ResourceKind != "Pod" {
 		t.Errorf("read subject = %+v", subject)
 	}
