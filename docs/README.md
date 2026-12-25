@@ -10,6 +10,7 @@ neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控�
 
 - [功能说明](./features.md) — 当前已实现能力、规划功能和功能边界
 - [监控配置](./monitoring-configuration.md) — MongoDB 中 Server、TCP、URL、TLS Port、SNI 和证书状态的配置模型
+- [Grafana 告警 Webhook 接收与只读查询](./grafana-webhook-receiver.md) — 事件契约、可信 Server 映射、只读 Admin RPC / MCP、集合与索引、安全默认值、故障恢复与回滚
 - [证书管理 — DNS 账户](./certificate-management-dns-accounts.md) — Cloudflare DNSProviderAccount 配置、权限与传播超时
 - [证书管理 — ACME Issuer](./certificate-management-issuers.md) — CertificateIssuer preset、EAB、ToS 与注册状态
 - [证书管理 — 托管证书](./certificate-management-managed-certificates.md) — ManagedCertificate desired config、领域区别与 Pending Issue
@@ -48,6 +49,9 @@ neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控�
 - IPRotationService（admin 专用）：按 Server 手动更换公网 IPv4 的配置、预检、确认提交、进度、历史与人工核查；异步执行器保证每台服务器至多一次 POST，并把「服务商受理 / 公网 IP 变化 / DDNS 收敛 / 业务 HTTPS 恢复」分别记录
 - AuditLogService：按来源、动作、资源、调用方、结果与时间范围查询操作审计日志
 - DataService：Admin 专用的监控配置导入导出（单个 JSON 文件，支持 `MERGE` / `UPSERT` 与 `dry_run` 预检）
+- Grafana 告警接收：`POST /api/webhooks/grafana` 接收 Grafana Unified Alerting 生命周期事件，独立 Bearer Token（可选强制 HMAC-SHA256 签名与时间戳窗）、Redis 限流与防重放、MongoDB 幂等去重落库；**只接收，不触发换 IP、不调用 Provider**
+- GrafanaAlertService：Admin 专用的只读告警事件查询（`ListAlertEvents` / `GetAlertEvent` / `ListActiveAlerts` / `ListServerAlerts`），支持过滤与分页，返回严格脱敏
+- MCP 只读告警工具：`list_alert_events`、`get_alert_event`、`list_active_alerts`、`list_server_alerts`（复用 MCP Token 鉴权）
 - 探测调度器：随应用启动，每 `5s` 从 MongoDB 读取已启用的 monitor 并按各自间隔执行探测
 - 默认 HTTP 服务端口：`8080`，由 Butterfly 提供
 - Metrics 端口：`2223`，由 Butterfly 初始化流程提供
@@ -72,6 +76,7 @@ neo-line 的核心监控能力包括：
 - 通过 monitor 分组聚合监控项并配置分组级告警策略，引用可复用通知组派发告警
 - 通过 Connect API、MCP 工具和 Web 控制台服务器详情页使用本地 SSH 私钥连接服务器并执行远程命令（`SshService.Exec` / `ssh_exec`），并提供基于 Redis 的 MCP 异步长命令工具（`ssh_exec_start` / `ssh_job_get` / `ssh_job_cancel` / `ssh_job_list`）
 - 记录并查询 Connect API 和 MCP 操作的审计日志（`audit_logs` collection / `AuditLogService.ListAuditLogs` / Web 控制台「审计」页面）
+- 接收 Grafana 告警生命周期事件（`firing` / `resolved` / `no_data` / `collection_error`），按生命周期幂等去重后落库，并通过 Admin Connect API 与 MCP 只读工具查询；无数据与采集错误严格隔离，绝不当作低流量
 - 按 Server 追踪 DDNS 主机的 IPv4/IPv6 观测地址集合与变更历史（只读；仅 DNS 观测，不代表云端实际地址，绝不触发换 IP；历史默认保留 365 天；MCP `get_server_ip` / `list_server_ip_history` / `refresh_server_ip`）
 - 导出和导入监控配置（站点设置、通知组、monitor 分组、server 与 monitor），用于备份、环境迁移和批量编辑（`DataService.ExportConfig` / `ImportConfig`，仅 Admin）
 

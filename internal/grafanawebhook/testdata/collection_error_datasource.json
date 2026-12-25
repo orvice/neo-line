@@ -1,0 +1,43 @@
+{
+  "receiver": "neoline-alerts",
+  "status": "firing",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "DatasourceError",
+        "severity": "warning",
+        "rule_uid": "rule-node-traffic",
+        "datasource_uid": "prom-main",
+        "node": "tw1",
+        "job": "node-exporter",
+        "grafana_state_reason": "error"
+      },
+      "annotations": {
+        "summary": "Datasource error for rule NeoLineNodeTrafficLow",
+        "description": "query failed: context deadline exceeded"
+      },
+      "startsAt": "2026-12-24T12:30:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "fp-dserror-tw1",
+      "values": {}
+    }
+  ],
+  "groupLabels": {
+    "alertname": "DatasourceError"
+  },
+  "commonLabels": {
+    "alertname": "DatasourceError",
+    "severity": "warning"
+  },
+  "commonAnnotations": {
+    "summary": "Datasource error for rule NeoLineNodeTrafficLow"
+  },
+  "version": "4",
+  "groupKey": "{}:{alertname=\"DatasourceError\"}",
+  "truncatedAlerts": 0,
+  "orgId": 1,
+  "title": "[FIRING:1] DatasourceError",
+  "state": "alerting",
+  "message": "datasource error"
+}

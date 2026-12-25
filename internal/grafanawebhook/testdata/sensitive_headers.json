@@ -1,0 +1,51 @@
+{
+  "receiver": "neoline-alerts",
+  "status": "firing",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "NeoLineMonitorDown",
+        "severity": "critical",
+        "rule_uid": "rule-tcp-down",
+        "server_id": "srv_11111111-1111-1111-1111-111111111111",
+        "node": "tw1",
+        "authorization": "Bearer super-secret-token-value",
+        "api_token": "tok_live_abcdef123456",
+        "cookie": "session=deadbeef",
+        "job": "neoline-probe"
+      },
+      "annotations": {
+        "summary": "See https://grafana.internal.example.com/d/abc?orgId=1&token=tok_live_abcdef123456&from=now-6h for details",
+        "description": "probe failed; retry at https://user:hunter2@probe.internal.example.com/status?api_key=tok_live_abcdef123456"
+      },
+      "startsAt": "2026-12-24T16:00:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "fp-sanitize-secrets",
+      "values": {
+        "A": 0,
+        "B": "not-a-number",
+        "C": [1, 2, 3],
+        "D": null,
+        "E": "42.5"
+      }
+    }
+  ],
+  "groupLabels": {
+    "alertname": "NeoLineMonitorDown"
+  },
+  "commonLabels": {
+    "alertname": "NeoLineMonitorDown",
+    "severity": "critical"
+  },
+  "commonAnnotations": {
+    "summary": "See https://grafana.internal.example.com/d/abc?orgId=1&token=tok_live_abcdef123456 for details"
+  },
+  "version": "4",
+  "groupKey": "{}:{alertname=\"NeoLineMonitorDown\"}",
+  "truncatedAlerts": 0,
+  "orgId": 1,
+  "title": "[FIRING:1] NeoLineMonitorDown",
+  "state": "alerting",
+  "message": "see https://grafana.internal.example.com/d/abc?orgId=1&token=tok_live_abcdef123456&from=now-6h"
+}

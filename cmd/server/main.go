@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"butterfly.orx.me/core/app"
@@ -19,6 +20,7 @@ import (
 	"github.com/orvice/neo-line/internal/bootstrap"
 	"github.com/orvice/neo-line/internal/certmanager"
 	"github.com/orvice/neo-line/internal/connectapi"
+	"github.com/orvice/neo-line/internal/grafanawebhook"
 	"github.com/orvice/neo-line/internal/iprotation"
 	"github.com/orvice/neo-line/internal/iprotation/executor"
 	"github.com/orvice/neo-line/internal/iprotation/httppost"
@@ -30,12 +32,38 @@ import (
 )
 
 type runtimeConfig struct {
-	Mongo      mongoConfig      `yaml:"mongo"`
-	Redis      redisConfig      `yaml:"redis"`
-	Archive    archiveConfig    `yaml:"archive"`
-	SSH        sshConfig        `yaml:"ssh"`
-	IPHistory  ipHistoryConfig  `yaml:"ip_history"`
-	IPRotation ipRotationConfig `yaml:"ip_rotation"`
+	Mongo          mongoConfig          `yaml:"mongo"`
+	Redis          redisConfig          `yaml:"redis"`
+	Archive        archiveConfig        `yaml:"archive"`
+	SSH            sshConfig            `yaml:"ssh"`
+	IPHistory      ipHistoryConfig      `yaml:"ip_history"`
+	IPRotation     ipRotationConfig     `yaml:"ip_rotation"`
+	GrafanaWebhook grafanaWebhookConfig `yaml:"grafana_webhook"`
+}
+
+// grafanaWebhookConfig configures the Grafana alert webhook receiver.
+//
+// Secrets come only from runtime configuration or environment overrides and
+// are never stored in MongoDB or exported by config import/export. An empty
+// bearer_token and hmac_secret leave the endpoint unmounted; if it is mounted,
+// authentication is strictly fail-closed (no anonymous path exists).
+type grafanaWebhookConfig struct {
+	// BearerToken is the shared secret Grafana must present. Empty means the
+	// endpoint is not mounted unless HMACSecret is set.
+	BearerToken string `yaml:"bearer_token"`
+	// HMACSecret enables HMAC-SHA256 signature and timestamp verification.
+	// When set, signature checks are mandatory and cannot be downgraded.
+	HMACSecret string `yaml:"hmac_secret"`
+	// TimestampWindowSeconds is the allowed clock skew for signatures.
+	// Zero uses the package default of 300 seconds.
+	TimestampWindowSeconds int `yaml:"timestamp_window_seconds"`
+	// RateLimitPerMinute caps requests per source IP per minute.
+	// Zero uses the package default of 120.
+	RateLimitPerMinute int64 `yaml:"rate_limit_per_minute"`
+	// MaxBodyBytes caps the request body size. Zero uses 1 MiB.
+	MaxBodyBytes int64 `yaml:"max_body_bytes"`
+	// MaxAlertsPerBatch caps alerts in one delivery. Zero uses 100.
+	MaxAlertsPerBatch int `yaml:"max_alerts_per_batch"`
 }
 
 // ipHistoryConfig holds the DDNS IP tracking runtime parameters that are not
@@ -137,6 +165,12 @@ func main() {
 	var sshJobs *sshjob.Manager
 	var ipRotationExec *executor.Service
 	var archiver archive.Archiver = archive.Noop{}
+	var webhookHandler *grafanawebhook.Handler
+	// grafanaAlertQuery backs the read-only admin RPC and MCP alert tools. It is
+	// independent of whether the receiver endpoint is mounted: alert history is
+	// queryable whenever MongoDB is, and reads an empty collection as "no alerts
+	// recorded" rather than failing.
+	var grafanaAlertQuery grafanawebhook.EventQuery
 	archiveEnabled := false
 	appCfg := &runtimeConfig{}
 
@@ -164,8 +198,19 @@ func main() {
 			// worker is disabled, which makes the API report Unimplemented and
 			// keeps the MCP tools unregistered.
 			ipMgr := ipHistoryRuntime.ManagerOrNil()
-			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner, ipMgr, ipRotationExec)
-			mcpserver.Register(r, apiStore, sshRunner, sshJobs, ipMgr, ipRotationExec)
+			// The alert query surface is read-only and admin-only on the Connect
+			// side; it can never write, rotate an IP, or call a provider.
+			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner, ipMgr, ipRotationExec,
+				connectapi.WithGrafanaAlertQuery(grafanaAlertQuery))
+			mcpserver.Register(r, apiStore, sshRunner, sshJobs, ipMgr, ipRotationExec,
+				mcpserver.WithGrafanaAlertQuery(grafanaAlertQuery))
+			// Grafana alert webhook receiver. Mounted only when a secret is
+			// configured: an endpoint that can only reject is not mounted, so
+			// operators are not misled into thinking it is live. Once mounted
+			// it is strictly fail-closed and never executes server actions.
+			if webhookHandler != nil {
+				r.POST(grafanawebhook.WebhookPath, webhookHandler.Handle)
+			}
 		},
 		InitFunc: []func() error{
 			func() error {
@@ -245,6 +290,14 @@ func main() {
 					}
 					sshJobs = sshjob.NewManager(sshjob.NewRedisStore(rdb, sshjob.RedisStoreOptions{}), sshRunner, sshjob.Config{})
 					log.Println("async SSH jobs enabled")
+				}
+				if err := initGrafanaWebhook(ctx, appCfg.GrafanaWebhook, mongoStore, &webhookHandler); err != nil {
+					return err
+				}
+				// Reads share the receiver's collections but do not depend on the
+				// endpoint being mounted.
+				if db := mongoStore.Database(); db != nil {
+					grafanaAlertQuery = grafanawebhook.NewMongoStore(db)
 				}
 				certRuntime = bootstrap.InitCertificates(mongoStore, corelog.FromContext(context.Background()))
 				ipHistoryRuntime, err = bootstrap.InitIPHistory(bootstrap.IPHistoryConfig{
@@ -446,6 +499,73 @@ func bootstrapAdmin(ctx context.Context, st store.Store) error {
 		return err
 	}
 	log.Printf("admin user ensured: %s", email)
+	return nil
+}
+
+// initGrafanaWebhook wires the Grafana alert webhook receiver.
+//
+// It is a no-op when no secret is configured: the endpoint stays unmounted
+// rather than being mounted in an always-rejecting state. When configured, it
+// ensures the receiver's own indexes and builds a handler whose sink performs
+// no external action — this endpoint records alerts and never rotates IPs,
+// calls providers, or touches any server.
+func initGrafanaWebhook(ctx context.Context, cfg grafanaWebhookConfig, mongoStore *store.MongoStore, out **grafanawebhook.Handler) error {
+	bearer := strings.TrimSpace(os.Getenv("GRAFANA_WEBHOOK_BEARER_TOKEN"))
+	if bearer == "" {
+		bearer = strings.TrimSpace(cfg.BearerToken)
+	}
+	hmacSecret := strings.TrimSpace(os.Getenv("GRAFANA_WEBHOOK_HMAC_SECRET"))
+	if hmacSecret == "" {
+		hmacSecret = strings.TrimSpace(cfg.HMACSecret)
+	}
+
+	serviceCfg := grafanawebhook.ServiceConfig{
+		BearerToken:        bearer,
+		HMACSecret:         hmacSecret,
+		TimestampWindow:    time.Duration(cfg.TimestampWindowSeconds) * time.Second,
+		RateLimitPerMinute: cfg.RateLimitPerMinute,
+		MaxBodyBytes:       cfg.MaxBodyBytes,
+		MaxAlertsPerBatch:  cfg.MaxAlertsPerBatch,
+	}
+	if mongoStore == nil {
+		return fmt.Errorf("init grafana webhook: mongo store is not ready")
+	}
+	db := mongoStore.Database()
+	if db != nil {
+		// 索引在只要有数据库句柄时就创建，与接收端是否启用无关。
+		// 只读副本（例如仅提供查询的实例）同样需要查询索引，否则
+		// ListAlertEvents 等会退化为 COLLSCAN。用启动超时 ctx 而非
+		// context.Background()，避免建索引卡住整个启动流程（NB3）。
+		if err := grafanawebhook.EnsureIndexes(ctx, db); err != nil {
+			return fmt.Errorf("ensure grafana webhook indexes: %w", err)
+		}
+	}
+	if !serviceCfg.Enabled() {
+		log.Println("grafana webhook receiver disabled: no bearer_token or hmac_secret configured")
+		return nil
+	}
+	if db == nil {
+		return fmt.Errorf("init grafana webhook: mongo database is not available")
+	}
+	if err := grafanawebhook.EnsureMetrics(); err != nil {
+		return err
+	}
+
+	serviceCfg.Mongo = db
+	// The shared session Redis backs rate limiting and replay protection.
+	// A nil client leaves both defences returning 503 (fail-closed) rather
+	// than silently degrading to in-process state.
+	serviceCfg.Redis = mongoStore.RedisClient()
+	// NoopEventSink: the receiver must persist and deduplicate, but it must
+	// never perform an external action. Strategy consumption is downstream.
+	serviceCfg.Sink = grafanawebhook.NoopEventSink{}
+
+	handler, err := grafanawebhook.NewService(serviceCfg)
+	if err != nil {
+		return fmt.Errorf("init grafana webhook: %w", err)
+	}
+	*out = handler
+	log.Println("grafana webhook receiver enabled at " + grafanawebhook.WebhookPath)
 	return nil
 }
 

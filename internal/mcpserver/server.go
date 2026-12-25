@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/orvice/neo-line/internal/grafanawebhook"
 	"github.com/orvice/neo-line/internal/iphistory"
 	"github.com/orvice/neo-line/internal/iprotation/executor"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
@@ -21,11 +22,21 @@ import (
 // is non-nil, SSH command tools (ssh_exec, ssh_test_connection) are registered;
 // when jobs is also non-nil, the asynchronous long-running command tools
 // (ssh_exec_start, ssh_job_get, ssh_job_cancel, ssh_job_list) are registered.
+//
 // When ipRotation is non-nil, the IP rotation tools are registered. When
 // ipHistory is nil the DDNS tracking tools are not registered at all.
-func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager, ipRotation *executor.Service) *mcp.Server {
+//
+// Options are variadic so existing callers are unaffected. WithGrafanaAlertQuery
+// adds the four read-only Grafana alert query tools; without it they are absent
+// rather than registered in an always-failing state.
+func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager, ipRotation *executor.Service, opts ...ServerOption) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "neo-line", Version: "v1.0.0"}, nil)
 	t := &tools{store: st, ssh: ssh, jobs: jobs, ipHistory: ipHistory, ipRotation: ipRotation}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(t)
+		}
+	}
 
 	addAuditedTool(srv, &mcp.Tool{
 		Name:        "list_servers",
@@ -202,7 +213,19 @@ func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistor
 		registerIPRotationTools(srv, st, t)
 	}
 
+	// Read-only Grafana alert history. Registered last so the alert tools sit
+	// after the existing surface; nothing here writes.
+	registerGrafanaAlertTools(srv, t, st)
+
 	return srv
+}
+
+// ServerOption customises the MCP server at construction time.
+type ServerOption func(*tools)
+
+// WithGrafanaAlertQuery backs the read-only Grafana alert tools with query.
+func WithGrafanaAlertQuery(query grafanawebhook.EventQuery) ServerOption {
+	return func(t *tools) { t.grafanaAlerts = query }
 }
 
 type tools struct {
@@ -211,6 +234,8 @@ type tools struct {
 	jobs       *sshjob.Manager
 	ipHistory  *iphistory.Manager
 	ipRotation *executor.Service
+	// grafanaAlerts is nil unless the Grafana alert tools are enabled.
+	grafanaAlerts grafanawebhook.EventQuery
 }
 
 type emptyInput struct{}

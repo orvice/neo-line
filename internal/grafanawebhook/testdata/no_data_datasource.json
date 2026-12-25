@@ -1,0 +1,43 @@
+{
+  "receiver": "neoline-alerts",
+  "status": "firing",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "DatasourceNoData",
+        "severity": "warning",
+        "rule_uid": "rule-node-traffic",
+        "datasource_uid": "prom-main",
+        "node": "tw1",
+        "job": "node-exporter",
+        "instance": "10.20.30.41:9100"
+      },
+      "annotations": {
+        "summary": "No data for rule NeoLineNodeTrafficLow",
+        "description": "datasource returned no series for the last 5 minutes"
+      },
+      "startsAt": "2026-12-24T12:00:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "fp-nodata-tw1",
+      "values": {}
+    }
+  ],
+  "groupLabels": {
+    "alertname": "DatasourceNoData"
+  },
+  "commonLabels": {
+    "alertname": "DatasourceNoData",
+    "severity": "warning"
+  },
+  "commonAnnotations": {
+    "summary": "No data for rule NeoLineNodeTrafficLow"
+  },
+  "version": "4",
+  "groupKey": "{}:{alertname=\"DatasourceNoData\"}",
+  "truncatedAlerts": 0,
+  "orgId": 1,
+  "title": "[FIRING:1] DatasourceNoData",
+  "state": "alerting",
+  "message": "no data"
+}
