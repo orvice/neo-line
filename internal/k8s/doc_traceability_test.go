@@ -129,14 +129,38 @@ func TestDocTestInventoryCountsAreAccurate(t *testing.T) {
 		}
 		total += actual
 	}
-	// The documented total is asserted so a new test file cannot be added without
-	// appearing in the inventory.
-	if !strings.Contains(doc, "共 184 个测试函数") {
-		t.Error("the inventory no longer states the documented total (184)")
+	// The documented total must match the inventory. It is parsed out of the prose
+	// rather than hardcoded here: a literal in the test means every added test
+	// requires editing two places, and the failure message ("the documented total is
+	// 184") becomes wrong the moment the doc is updated.
+	stated := documentedTotalRegex.FindStringSubmatch(doc)
+	if stated == nil {
+		t.Fatal("the inventory does not state a total (expected a phrase like \"共 205 个测试函数\")")
 	}
-	if total != 184 {
-		t.Errorf("inventory sums to %d tests, but the documented total is 184", total)
+	statedTotal, err := strconv.Atoi(stated[1])
+	if err != nil {
+		t.Fatalf("the stated total %q is not a number: %v", stated[1], err)
 	}
+	if total != statedTotal {
+		t.Errorf("inventory sums to %d tests, but the documented total is %d", total, statedTotal)
+	}
+	// The two places the total appears must agree with each other.
+	if len(statedTotals(doc)) != 1 {
+		t.Errorf("the documented total is stated %d times; it must appear exactly once so it cannot drift", len(statedTotals(doc)))
+	}
+}
+
+// documentedTotalRegex matches the stated inventory total.
+var documentedTotalRegex = regexp.MustCompile(`共 (\d+) 个测试函数`)
+
+// statedTotals returns every stated total in the document.
+func statedTotals(doc string) []string {
+	matches := documentedTotalRegex.FindAllStringSubmatch(doc, -1)
+	out := make([]string, 0, len(matches))
+	for _, match := range matches {
+		out = append(out, match[1])
+	}
+	return out
 }
 
 // TestDocCoversEveryKubernetesTestFile proves the inventory lists every test file
@@ -195,4 +219,79 @@ func TestDocCoversEveryKubernetesTestFile(t *testing.T) {
 	if checked < 10 {
 		t.Fatalf("only %d test files were checked, so this guard is likely misconfigured", checked)
 	}
+}
+
+// TestDocMCPWriteToolsMatchTheSchema is the B6 guard.
+//
+// The MCP write tools nest their target in a `target` object; the documentation once
+// described flat top-level fields, so an operator copying the example got a schema
+// validation error. This test reads the documented parameter table and the curl
+// example and asserts both describe the nested shape.
+func TestDocMCPWriteToolsMatchTheSchema(t *testing.T) {
+	doc := readDoc(t)
+
+	// The parameter table must describe target as a nested object.
+	if !strings.Contains(doc, "`target`（必填对象）") {
+		t.Error("the write-tool table must describe `target` as a required nested object")
+	}
+	// The four write tools must be listed with a target column.
+	for _, tool := range []string{
+		"k8s_update_workload_image",
+		"k8s_scale_workload",
+		"k8s_restart_workload",
+		"k8s_update_ingress",
+	} {
+		row := findDocRow(doc, tool)
+		if row == "" {
+			t.Errorf("the write-tool table has no row for %s", tool)
+			continue
+		}
+		if !strings.Contains(row, "resource_version") {
+			t.Errorf("the %s row must name resource_version", tool)
+		}
+	}
+
+	// The curl example must nest the target rather than listing flat fields.
+	example := extractJSONRPCCall(doc, "k8s_update_workload_image")
+	if example == "" {
+		t.Fatal("the documentation has no k8s_update_workload_image JSON-RPC example")
+	}
+	if !strings.Contains(example, `"target"`) {
+		t.Error("the write example must nest its arguments under \"target\"")
+	}
+	// A flat top-level cluster_id inside the arguments is the specific mistake.
+	if regexp.MustCompile(`"arguments"\s*:\s*\{\s*"cluster_id"`).MatchString(example) {
+		t.Error("the write example passes cluster_id at the top level; the schema requires it inside target")
+	}
+}
+
+// findDocRow returns the table row that starts with the given tool name.
+func findDocRow(doc, tool string) string {
+	for _, line := range strings.Split(doc, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "| `"+tool+"`") {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+// extractJSONRPCCall returns the single JSON-RPC call for a tool.
+//
+// The slice starts at the `"name":"<tool>"` occurrence and ends at the next `}}`
+// that closes the arguments object, NOT at the enclosing code block. A code block
+// can hold several calls (the write example shows a read followed by the write), and
+// widening to the block would make an assertion about the write see the read's
+// arguments too — which is a bug in the test, not in the documentation.
+func extractJSONRPCCall(doc, tool string) string {
+	index := strings.Index(doc, `"name":"`+tool+`"`)
+	if index < 0 {
+		return ""
+	}
+	rest := doc[index:]
+	// The call ends where the arguments object closes.
+	if end := strings.Index(rest, "}}"); end >= 0 {
+		return rest[:end+2]
+	}
+	return rest
 }

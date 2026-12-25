@@ -2,8 +2,15 @@ package k8s
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"strings"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 // Read operation names. They are the audit actions, shared by the console RPC and
@@ -263,7 +270,19 @@ func (s *Service) auditRead(ctx context.Context, p Principal, operation string, 
 	subject.Operation = operation
 	entry := AuditEntry(p, subject, err == nil, auditErrorSummary(err))
 	MergeAuditMetadata(&entry, extra)
+	// Every row carries a result, so the audit page can distinguish an accepted
+	// read from a rejected one without inferring it from success alone. The write
+	// path uses the same two values.
+	MergeAuditMetadata(&entry, map[string]string{MetadataResult: auditResult(err)})
 	s.saveAudit(ctx, entry)
+}
+
+// auditResult renders the outcome vocabulary shared by reads and writes.
+func auditResult(err error) string {
+	if err != nil {
+		return "rejected"
+	}
+	return "accepted"
 }
 
 // resourceAuditMetadata records what a detail read resolved to, so an audit row
@@ -282,17 +301,138 @@ func resourceAuditMetadata(resource Resource) map[string]string {
 	return meta
 }
 
-// translateClientError maps client-go errors onto this package's sentinels.
+// translateClientError maps a client-go failure onto a controlled sentinel.
 //
-// client-go's own errors can embed an object body for a validation failure, so
-// they are translated rather than returned. The mapping is intentionally coarse:
-// callers only need "not found" versus "everything else".
+// A sentinel this package produced is already safe — its text is a constant — so it
+// passes through untouched. Only a raw client-go error is classified and dropped.
+//
+// Nothing from the underlying error is returned. client-go's errors embed the
+// request URL, the kubeconfig path, token-file paths and sometimes the response
+// body, and those values reach the response, the structured log and the audit row's
+// error field. ADR-0008 forbids all of it.
 func translateClientError(err error) error {
 	if err == nil {
 		return nil
 	}
 	if isNotFound(err) {
-		return fmt.Errorf("%w: %s", ErrResourceNotFound, sanitizeAPIMessage(err.Error()))
+		return ErrResourceNotFound
 	}
-	return err
+	// A sentinel from this package is already sanitized. This check must come
+	// before the API-status classification, because a wrapped sentinel is not an
+	// API status and would otherwise be reported as an unclassified rejection.
+	if isOwnSentinel(err) {
+		return err
+	}
+	return classifyUpstreamError(err)
+}
+
+// isOwnSentinel reports whether err is (or wraps) one of this package's sentinels.
+//
+// The check is what keeps a precise domain error — "container not found in pod",
+// "no previous run to read" — from being flattened into a generic upstream
+// classification on its way out.
+func isOwnSentinel(err error) bool {
+	for _, sentinel := range auditableSentinels {
+		if errors.Is(err, sentinel) {
+			return true
+		}
+	}
+	return false
+}
+
+// classifyUpstreamError reduces a non-not-found client-go error to a sentinel.
+//
+// It deliberately never wraps the original: an fmt.Errorf("%w: %s", sentinel,
+// err.Error()) would put the path back into the message, which is the exact leak
+// this function exists to prevent.
+func classifyUpstreamError(err error) error {
+	if err == nil {
+		return nil
+	}
+	switch {
+	case apierrors.IsUnauthorized(err):
+		return ErrClusterAPIUnauthorized
+	case apierrors.IsForbidden(err):
+		return ErrClusterAPIForbidden
+	case apierrors.IsConflict(err):
+		// A conflict reaches here only from a path that does not translate it into
+		// a ConflictError itself; report the class rather than the body.
+		return ErrResourceVersionConflict
+	case apierrors.IsInvalid(err), apierrors.IsBadRequest(err),
+		apierrors.IsAlreadyExists(err), apierrors.IsRequestEntityTooLargeError(err),
+		apierrors.IsUnsupportedMediaType(err), apierrors.IsMethodNotSupported(err):
+		return ErrClusterAPIRejected
+	case apierrors.IsTooManyRequests(err), apierrors.IsServerTimeout(err),
+		apierrors.IsTimeout(err), apierrors.IsServiceUnavailable(err),
+		apierrors.IsInternalError(err):
+		return ErrClusterAPIUnavailable
+	}
+	// A transport-level failure (DNS, TCP, TLS, context deadline) is not an API
+	// status at all. It is still a cluster availability problem from the caller's
+	// point of view, and its message names hosts and paths, so it collapses here.
+	if isTransportError(err) {
+		return ErrClusterAPIUnavailable
+	}
+	// Anything left is an error this package did not anticipate. Reporting the
+	// catch-all keeps the guarantee: an unrecognised error never passes through.
+	return ErrClusterAPIRejected
+}
+
+// isTransportError reports whether err is a network, TLS or context failure rather
+// than an API status.
+func isTransportError(err error) bool {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return true
+	}
+	// TLS failures and certificate errors surface as their own types, none of which
+	// implement net.Error; a context deadline is the other common transport case.
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	return isTLSError(err)
+}
+
+// isTLSError reports whether err is a TLS handshake or certificate failure.
+//
+// The check is by type rather than by message so it does not depend on wording.
+func isTLSError(err error) bool {
+	var recordErr tls.RecordHeaderError
+	if errors.As(err, &recordErr) {
+		return true
+	}
+	var verifyErr *tls.CertificateVerificationError
+	if errors.As(err, &verifyErr) {
+		return true
+	}
+	var alertErr tls.AlertError
+	if errors.As(err, &alertErr) {
+		return true
+	}
+	// x509 errors are wrapped by the TLS stack; a hostname or CA failure lands here.
+	var unknownAuthority x509.UnknownAuthorityError
+	if errors.As(err, &unknownAuthority) {
+		return true
+	}
+	var hostnameErr x509.HostnameError
+	if errors.As(err, &hostnameErr) {
+		return true
+	}
+	var certInvalidErr x509.CertificateInvalidError
+	if errors.As(err, &certInvalidErr) {
+		return true
+	}
+	return false
 }

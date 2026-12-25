@@ -145,7 +145,7 @@ export function KubernetesPage() {
           <h1 className="text-2xl font-semibold">Kubernetes</h1>
         </div>
         <p className="text-muted-foreground text-sm">
-          多集群只读资源浏览与排障。每个请求显式指定集群，命名空间级资源显式指定 namespace。
+          多集群资源浏览、排障与临时修改。每个请求显式指定集群，命名空间级资源显式指定 namespace。
         </p>
       </div>
 

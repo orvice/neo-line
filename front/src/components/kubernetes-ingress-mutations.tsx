@@ -73,6 +73,10 @@ export function KubernetesIngressMutations({
   const [draft, setDraft] = useState<KubernetesIngressRoute | undefined>(baseline)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [result, setResult] = useState<KubernetesWriteResult | null>(null)
+  // conflict records that the write was refused for a stale resource_version, so the
+  // panel renders the explicit "reload latest state" notice rather than the handler
+  // discarding the result and reloading silently.
+  const [conflict, setConflict] = useState(false)
 
   // The draft is seeded from a specific version of the object. A reload brings a
   // new version, and the draft must follow it: an edit computed against a version
@@ -104,6 +108,7 @@ export function KubernetesIngressMutations({
     },
     onSuccess: (res) => {
       setConfirmOpen(false)
+      setConflict(false)
       setResult(res)
       queryClient.invalidateQueries({
         queryKey: kubernetesQueryKeys.resource(
@@ -127,10 +132,12 @@ export function KubernetesIngressMutations({
       setConfirmOpen(false)
       setResult(null)
       if (isKubernetesVersionConflict(err)) {
-        toast.error("Ingress 已被其他操作修改，本次变更未写入。请重新加载最新状态。")
-        onReload()
+        // A conflict is not a retry. The notice explains it and offers exactly one
+        // next step — reload — so the operator decides when to discard their draft.
+        setConflict(true)
         return
       }
+      setConflict(false)
       toast.error(err instanceof ApiError ? err.message : "提交失败")
     },
   })
@@ -571,15 +578,17 @@ export function KubernetesIngressMutations({
         </CardContent>
       </Card>
 
-      {result ? (
+      {result || conflict ? (
         <KubernetesWriteOutcomePanel
           clusterId={clusterId}
           kind={resource.summary.kind as KubernetesKind}
           namespace={resource.summary.namespace ?? ""}
           name={resource.summary.name}
-          result={result}
+          result={result ?? undefined}
+          conflict={conflict}
           onReload={() => {
             setResult(null)
+            setConflict(false)
             onReload()
           }}
         />

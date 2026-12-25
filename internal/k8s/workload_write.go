@@ -409,7 +409,11 @@ func buildWorkloadResult(ctx context.Context, client kubernetes.Interface, targe
 	if err != nil {
 		result.Object = updated.asResource()
 		result.Rollout = updated.rolloutStatus()
-		result.ObservedGeneration = result.Generation
+		// Report what the update response actually said about observation, not the
+		// new generation. Setting it to result.Generation would claim the controller
+		// had already observed a change nobody re-read, which is the opposite of the
+		// accepted-versus-observed distinction this response exists to make.
+		result.ObservedGeneration = updated.rolloutStatus().ObservedGeneration
 		return result, nil
 	}
 	result.Object = latest.asResource()

@@ -174,6 +174,7 @@ func workloadToProto(detail *k8s.WorkloadDetail) *pb.KubernetesWorkloadDetail {
 		Strategy:          detail.Strategy,
 		Selector:          detail.Selector,
 		RolloutStatus:     detail.RolloutStatus,
+		RestartedAt:       detail.RestartedAt,
 	}
 }
 

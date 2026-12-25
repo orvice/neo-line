@@ -5,6 +5,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // The Ingress write tests. The fixture's Ingress carries an ingressClassName, a TLS
@@ -425,5 +429,69 @@ func TestUpdateIngressRefusesAnUnchangedRoute(t *testing.T) {
 	// Nothing may have been written.
 	if writes := f.air.writesFor(objectPath(KindIngress, fixtureNamespace, fixtureApp)); len(writes) != 0 {
 		t.Errorf("an unchanged route must not be written, saw %d write(s)", len(writes))
+	}
+}
+
+// TestIngressWithNilHTTPBlockDoesNotPanic is the B2 regression.
+//
+// A networking.k8s.io/v1 Ingress rule may declare only a host with no http block.
+// Reading such a rule dereferences rule.HTTP, so a nil check placed after
+// len(rule.HTTP.Paths) panics and takes the whole RPC down. Both the read path
+// (GetResource -> ingressResource) and the write path (UpdateIngress ->
+// ingressDetailOf for the before value) must tolerate it.
+func TestIngressWithNilHTTPBlockDoesNotPanic(t *testing.T) {
+	f := newDualClusterFixture(t)
+	svc := NewService(f.reg)
+	ctx := context.Background()
+
+	// Install an Ingress whose only rule has a host and no http block.
+	pathType := networkingv1.PathTypePrefix
+	ingressClass := "air-nginx"
+	hostOnly := networkingv1.Ingress{
+		TypeMeta:   metav1.TypeMeta{Kind: "Ingress", APIVersion: "networking.k8s.io/v1"},
+		ObjectMeta: metav1.ObjectMeta{Name: fixtureApp, Namespace: fixtureNamespace, ResourceVersion: "100", UID: types.UID("air-nil-http")},
+		Spec: networkingv1.IngressSpec{
+			IngressClassName: &ingressClass,
+			Rules: []networkingv1.IngressRule{
+				// Host set, HTTP nil: the exact shape that panicked.
+				{Host: "example.com"},
+			},
+			TLS: []networkingv1.IngressTLS{{Hosts: []string{"example.com"}, SecretName: "air-tls-secret"}},
+		},
+	}
+	f.air.addObject(objectPath(KindIngress, fixtureNamespace, fixtureApp), hostOnly)
+	f.air.addObject(listPath(KindIngress, fixtureNamespace), listEnvelope("Ingress", "networking.k8s.io/v1", []any{hostOnly}))
+
+	// The read path must return the rule with an empty path list, not panic.
+	resource, err := svc.GetResource(ctx, readerPrincipal(), GetResourceInput{
+		ClusterID: "air", Kind: string(KindIngress), Namespace: fixtureNamespace, Name: fixtureApp,
+	})
+	if err != nil {
+		t.Fatalf("get ingress with a nil http block: %v", err)
+	}
+	if resource.Ingress == nil || len(resource.Ingress.Rules) != 1 {
+		t.Fatalf("rules = %+v, want the single host-only rule", resource.Ingress)
+	}
+	if got := resource.Ingress.Rules[0].Host; got != "example.com" {
+		t.Errorf("host = %q", got)
+	}
+	if paths := resource.Ingress.Rules[0].Paths; len(paths) != 0 {
+		t.Errorf("paths = %+v, want none for a rule without an http block", paths)
+	}
+
+	// The write path renders the before value from the same object, so it must not
+	// panic either.
+	_, err = svc.UpdateIngress(ctx, writerPrincipal(), UpdateIngressInput{
+		ClusterID: "air", Namespace: fixtureNamespace, Name: fixtureApp, ResourceVersion: "100",
+		Rules: []IngressRule{{
+			Host: "example.com",
+			Paths: []IngressPath{{
+				Path: "/", PathType: string(pathType), Backend: IngressBackend{ServiceName: "api", ServicePort: 80},
+			}},
+		}},
+		TLS: []IngressTLS{{Hosts: []string{"example.com"}, SecretName: "air-tls-secret"}},
+	})
+	if err != nil {
+		t.Fatalf("update an ingress that had a nil http block: %v", err)
 	}
 }

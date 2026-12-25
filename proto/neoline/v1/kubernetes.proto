@@ -89,6 +89,10 @@ message KubernetesWorkloadDetail {
   // rollout_status is "complete", "in_progress", "failed" or "unknown", derived
   // from the replica counters rather than copied from a condition.
   string rollout_status = 8;
+  // restarted_at is the pod template's kubectl.kubernetes.io/restartedAt value.
+  // It lives on the pod template rather than the object's own metadata, so it is
+  // reported here instead of in the top-level annotations map.
+  string restarted_at = 9;
 }
 
 message KubernetesPodDetail {
