@@ -27,6 +27,7 @@ func (t *tools) registerKubernetesTools(srv *mcp.Server) {
 	if t.kubernetes == nil || !t.kubernetes.Configured() {
 		return
 	}
+	t.registerKubernetesReadTools(srv)
 	addServiceAuditedTool(srv, &mcp.Tool{
 		Name: listClustersToolName,
 		Description: "List the Kubernetes clusters this MCP token may access, with a display name and API server host. " +
@@ -111,6 +112,18 @@ func mapK8sError(err error) error {
 		return errors.New("cluster_id is required")
 	case errors.Is(err, k8s.ErrNamespaceRequired):
 		return errors.New("namespace is required")
+	case errors.Is(err, k8s.ErrNamespaceNotApplicable):
+		return err
+	case errors.Is(err, k8s.ErrKindUnsupported):
+		return err
+	case errors.Is(err, k8s.ErrContainerNotFound):
+		return err
+	case errors.Is(err, k8s.ErrResourceNotFound):
+		return err
+	case errors.Is(err, k8s.ErrPodLogsUnavailable):
+		// The message explains precisely why (no previous run, container not
+		// started) and carries no credential, so it is returned as-is.
+		return err
 	default:
 		return err
 	}

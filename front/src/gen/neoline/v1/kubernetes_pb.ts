@@ -4,13 +4,15 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file neoline/v1/kubernetes.proto.
  */
 export const file_neoline_v1_kubernetes: GenFile = /*@__PURE__*/
-  fileDesc("ChtuZW9saW5lL3YxL2t1YmVybmV0ZXMucHJvdG8SCm5lb2xpbmUudjEiQgoRS3ViZXJuZXRlc0NsdXN0ZXISCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRITCgtzZXJ2ZXJfaG9zdBgDIAEoCSIVChNMaXN0Q2x1c3RlcnNSZXF1ZXN0IkcKFExpc3RDbHVzdGVyc1Jlc3BvbnNlEi8KCGNsdXN0ZXJzGAEgAygLMh0ubmVvbGluZS52MS5LdWJlcm5ldGVzQ2x1c3RlcjJoChFLdWJlcm5ldGVzU2VydmljZRJTCgxMaXN0Q2x1c3RlcnMSHy5uZW9saW5lLnYxLkxpc3RDbHVzdGVyc1JlcXVlc3QaIC5uZW9saW5lLnYxLkxpc3RDbHVzdGVyc1Jlc3BvbnNlIgBCO1o5Z2l0aHViLmNvbS9vcnZpY2UvbmVvLWxpbmUvcGtnL3Byb3RvL25lb2xpbmUvdjE7bmVvbGluZXYxYgZwcm90bzM");
+  fileDesc("ChtuZW9saW5lL3YxL2t1YmVybmV0ZXMucHJvdG8SCm5lb2xpbmUudjEiQgoRS3ViZXJuZXRlc0NsdXN0ZXISCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRITCgtzZXJ2ZXJfaG9zdBgDIAEoCSIVChNMaXN0Q2x1c3RlcnNSZXF1ZXN0IkcKFExpc3RDbHVzdGVyc1Jlc3BvbnNlEi8KCGNsdXN0ZXJzGAEgAygLMh0ubmVvbGluZS52MS5LdWJlcm5ldGVzQ2x1c3RlciLaAgoZS3ViZXJuZXRlc1Jlc291cmNlU3VtbWFyeRIMCgRraW5kGAEgASgJEgwKBG5hbWUYAiABKAkSEQoJbmFtZXNwYWNlGAMgASgJEgsKA3VpZBgEIAEoCRIYChByZXNvdXJjZV92ZXJzaW9uGAUgASgJEhIKCmdlbmVyYXRpb24YBiABKAMSLgoKY3JlYXRlZF9hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASQQoGbGFiZWxzGAggAygLMjEubmVvbGluZS52MS5LdWJlcm5ldGVzUmVzb3VyY2VTdW1tYXJ5LkxhYmVsc0VudHJ5Eg4KBnN0YXR1cxgJIAEoCRIOCgZpbWFnZXMYCiADKAkSEQoJbm9kZV9uYW1lGAsgASgJGi0KC0xhYmVsc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEidwoTS3ViZXJuZXRlc0NvbnRhaW5lchIMCgRuYW1lGAEgASgJEg0KBWltYWdlGAIgASgJEg0KBXJlYWR5GAMgASgIEhUKDXJlc3RhcnRfY291bnQYBCABKAUSDQoFc3RhdGUYBSABKAkSDgoGcmVhc29uGAYgASgJIlcKFkt1YmVybmV0ZXNQb2RDb25kaXRpb24SDAoEdHlwZRgBIAEoCRIOCgZzdGF0dXMYAiABKAkSDgoGcmVhc29uGAMgASgJEg8KB21lc3NhZ2UYBCABKAki8wEKGEt1YmVybmV0ZXNXb3JrbG9hZERldGFpbBIzCgpjb250YWluZXJzGAEgAygLMh8ubmVvbGluZS52MS5LdWJlcm5ldGVzQ29udGFpbmVyEhgKEGRlc2lyZWRfcmVwbGljYXMYAiABKAUSFgoOcmVhZHlfcmVwbGljYXMYAyABKAUSGgoSYXZhaWxhYmxlX3JlcGxpY2FzGAQgASgFEhgKEHVwZGF0ZWRfcmVwbGljYXMYBSABKAUSEAoIc3RyYXRlZ3kYBiABKAkSEAoIc2VsZWN0b3IYByABKAkSFgoOcm9sbG91dF9zdGF0dXMYCCABKAki0QIKE0t1YmVybmV0ZXNQb2REZXRhaWwSDQoFcGhhc2UYASABKAkSEQoJbm9kZV9uYW1lGAIgASgJEg4KBnBvZF9pcBgDIAEoCRIPCgdob3N0X2lwGAQgASgJEjMKCmNvbnRhaW5lcnMYBSADKAsyHy5uZW9saW5lLnYxLkt1YmVybmV0ZXNDb250YWluZXISOAoPaW5pdF9jb250YWluZXJzGAYgAygLMh8ubmVvbGluZS52MS5LdWJlcm5ldGVzQ29udGFpbmVyEjYKCmNvbmRpdGlvbnMYByADKAsyIi5uZW9saW5lLnYxLkt1YmVybmV0ZXNQb2RDb25kaXRpb24SEQoJcW9zX2NsYXNzGAggASgJEhUKDXJlc3RhcnRfY291bnQYCSABKAUSEgoKb3duZXJfa2luZBgKIAEoCRISCgpvd25lcl9uYW1lGAsgASgJIm0KFUt1YmVybmV0ZXNTZXJ2aWNlUG9ydBIMCgRuYW1lGAEgASgJEhAKCHByb3RvY29sGAIgASgJEgwKBHBvcnQYAyABKAUSEwoLdGFyZ2V0X3BvcnQYBCABKAUSEQoJbm9kZV9wb3J0GAUgASgFIpgCChdLdWJlcm5ldGVzU2VydmljZURldGFpbBIMCgR0eXBlGAEgASgJEhIKCmNsdXN0ZXJfaXAYAiABKAkSFAoMZXh0ZXJuYWxfaXBzGAMgAygJEjAKBXBvcnRzGAQgAygLMiEubmVvbGluZS52MS5LdWJlcm5ldGVzU2VydmljZVBvcnQSQwoIc2VsZWN0b3IYBSADKAsyMS5uZW9saW5lLnYxLkt1YmVybmV0ZXNTZXJ2aWNlRGV0YWlsLlNlbGVjdG9yRW50cnkSHQoVbG9hZF9iYWxhbmNlcl9pbmdyZXNzGAYgAygJGi8KDVNlbGVjdG9yRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJhChhLdWJlcm5ldGVzSW5ncmVzc0JhY2tlbmQSFAoMc2VydmljZV9uYW1lGAEgASgJEhQKDHNlcnZpY2VfcG9ydBgCIAEoBRIZChFzZXJ2aWNlX3BvcnRfbmFtZRgDIAEoCSJvChVLdWJlcm5ldGVzSW5ncmVzc1BhdGgSDAoEcGF0aBgBIAEoCRIRCglwYXRoX3R5cGUYAiABKAkSNQoHYmFja2VuZBgDIAEoCzIkLm5lb2xpbmUudjEuS3ViZXJuZXRlc0luZ3Jlc3NCYWNrZW5kIlcKFUt1YmVybmV0ZXNJbmdyZXNzUnVsZRIMCgRob3N0GAEgASgJEjAKBXBhdGhzGAIgAygLMiEubmVvbGluZS52MS5LdWJlcm5ldGVzSW5ncmVzc1BhdGgiOgoUS3ViZXJuZXRlc0luZ3Jlc3NUTFMSDQoFaG9zdHMYASADKAkSEwoLc2VjcmV0X25hbWUYAiABKAkitQEKF0t1YmVybmV0ZXNJbmdyZXNzRGV0YWlsEhoKEmluZ3Jlc3NfY2xhc3NfbmFtZRgBIAEoCRIwCgVydWxlcxgCIAMoCzIhLm5lb2xpbmUudjEuS3ViZXJuZXRlc0luZ3Jlc3NSdWxlEi0KA3RscxgDIAMoCzIgLm5lb2xpbmUudjEuS3ViZXJuZXRlc0luZ3Jlc3NUTFMSHQoVbG9hZF9iYWxhbmNlcl9pbmdyZXNzGAQgAygJIlgKF0t1YmVybmV0ZXNOb2RlQ29uZGl0aW9uEgwKBHR5cGUYASABKAkSDgoGc3RhdHVzGAIgASgJEg4KBnJlYXNvbhgDIAEoCRIPCgdtZXNzYWdlGAQgASgJIjYKFUt1YmVybmV0ZXNOb2RlQWRkcmVzcxIMCgR0eXBlGAEgASgJEg8KB2FkZHJlc3MYAiABKAkitwIKFEt1YmVybmV0ZXNOb2RlRGV0YWlsEg0KBXJlYWR5GAEgASgIEhcKD2t1YmVsZXRfdmVyc2lvbhgCIAEoCRIQCghvc19pbWFnZRgDIAEoCRIZChFjb250YWluZXJfcnVudGltZRgEIAEoCRI3Cgpjb25kaXRpb25zGAUgAygLMiMubmVvbGluZS52MS5LdWJlcm5ldGVzTm9kZUNvbmRpdGlvbhI0CglhZGRyZXNzZXMYBiADKAsyIS5uZW9saW5lLnYxLkt1YmVybmV0ZXNOb2RlQWRkcmVzcxIUCgxjYXBhY2l0eV9jcHUYByABKAkSFwoPY2FwYWNpdHlfbWVtb3J5GAggASgJEhUKDWNhcGFjaXR5X3BvZHMYCSABKAkSFQoNdW5zY2hlZHVsYWJsZRgKIAEoCCIqChlLdWJlcm5ldGVzTmFtZXNwYWNlRGV0YWlsEg0KBXBoYXNlGAEgASgJItcBChNLdWJlcm5ldGVzSm9iRGV0YWlsEg4KBmFjdGl2ZRgBIAEoBRIRCglzdWNjZWVkZWQYAiABKAUSDgoGZmFpbGVkGAMgASgFEhMKC2NvbXBsZXRpb25zGAQgASgFEhMKC3BhcmFsbGVsaXNtGAUgASgFEi4KCnN0YXJ0X3RpbWUYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjMKD2NvbXBsZXRpb25fdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiswEKF0t1YmVybmV0ZXNDcm9uSm9iRGV0YWlsEhAKCHNjaGVkdWxlGAEgASgJEhEKCXRpbWVfem9uZRgCIAEoCRIPCgdzdXNwZW5kGAMgASgIEhoKEmNvbmN1cnJlbmN5X3BvbGljeRgEIAEoCRI2ChJsYXN0X3NjaGVkdWxlX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBmFjdGl2ZRgGIAEoBSKpBQoSS3ViZXJuZXRlc1Jlc291cmNlEjYKB3N1bW1hcnkYASABKAsyJS5uZW9saW5lLnYxLkt1YmVybmV0ZXNSZXNvdXJjZVN1bW1hcnkSRAoLYW5ub3RhdGlvbnMYAiADKAsyLy5uZW9saW5lLnYxLkt1YmVybmV0ZXNSZXNvdXJjZS5Bbm5vdGF0aW9uc0VudHJ5EjYKCHdvcmtsb2FkGAMgASgLMiQubmVvbGluZS52MS5LdWJlcm5ldGVzV29ya2xvYWREZXRhaWwSLAoDcG9kGAQgASgLMh8ubmVvbGluZS52MS5LdWJlcm5ldGVzUG9kRGV0YWlsEjQKB3NlcnZpY2UYBSABKAsyIy5uZW9saW5lLnYxLkt1YmVybmV0ZXNTZXJ2aWNlRGV0YWlsEjQKB2luZ3Jlc3MYBiABKAsyIy5uZW9saW5lLnYxLkt1YmVybmV0ZXNJbmdyZXNzRGV0YWlsEi4KBG5vZGUYByABKAsyIC5uZW9saW5lLnYxLkt1YmVybmV0ZXNOb2RlRGV0YWlsEj0KDm5hbWVzcGFjZV9pbmZvGAggASgLMiUubmVvbGluZS52MS5LdWJlcm5ldGVzTmFtZXNwYWNlRGV0YWlsEiwKA2pvYhgJIAEoCzIfLm5lb2xpbmUudjEuS3ViZXJuZXRlc0pvYkRldGFpbBI1Cghjcm9uX2pvYhgKIAEoCzIjLm5lb2xpbmUudjEuS3ViZXJuZXRlc0Nyb25Kb2JEZXRhaWwSOwoMcmVsYXRlZF9wb2RzGAsgAygLMiUubmVvbGluZS52MS5LdWJlcm5ldGVzUmVzb3VyY2VTdW1tYXJ5GjIKEEFubm90YXRpb25zRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJyChRMaXN0UmVzb3VyY2VzUmVxdWVzdBISCgpjbHVzdGVyX2lkGAEgASgJEgwKBGtpbmQYAiABKAkSEQoJbmFtZXNwYWNlGAMgASgJEhEKCXBhZ2Vfc2l6ZRgEIAEoDRISCgpwYWdlX3Rva2VuGAUgASgJImoKFUxpc3RSZXNvdXJjZXNSZXNwb25zZRI4CglyZXNvdXJjZXMYASADKAsyJS5uZW9saW5lLnYxLkt1YmVybmV0ZXNSZXNvdXJjZVN1bW1hcnkSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIlcKEkdldFJlc291cmNlUmVxdWVzdBISCgpjbHVzdGVyX2lkGAEgASgJEgwKBGtpbmQYAiABKAkSEQoJbmFtZXNwYWNlGAMgASgJEgwKBG5hbWUYBCABKAkiRwoTR2V0UmVzb3VyY2VSZXNwb25zZRIwCghyZXNvdXJjZRgBIAEoCzIeLm5lb2xpbmUudjEuS3ViZXJuZXRlc1Jlc291cmNlIsgCCg9LdWJlcm5ldGVzRXZlbnQSEQoJbmFtZXNwYWNlGAEgASgJEgwKBHR5cGUYAiABKAkSDgoGcmVhc29uGAMgASgJEg8KB21lc3NhZ2UYBCABKAkSDQoFY291bnQYBSABKAUSMwoPZmlyc3RfdGltZXN0YW1wGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIyCg5sYXN0X3RpbWVzdGFtcBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFQoNaW52b2x2ZWRfa2luZBgIIAEoCRIaChJpbnZvbHZlZF9uYW1lc3BhY2UYCSABKAkSFQoNaW52b2x2ZWRfbmFtZRgKIAEoCRIUCgxpbnZvbHZlZF91aWQYCyABKAkSGwoTcmVwb3J0aW5nX2NvbXBvbmVudBgMIAEoCSKSAQoZTGlzdFJlc291cmNlRXZlbnRzUmVxdWVzdBISCgpjbHVzdGVyX2lkGAEgASgJEgwKBGtpbmQYAiABKAkSDAoEbmFtZRgDIAEoCRIRCgluYW1lc3BhY2UYBCABKAkSCwoDdWlkGAUgASgJEhEKCXBhZ2Vfc2l6ZRgGIAEoDRISCgpwYWdlX3Rva2VuGAcgASgJImIKGkxpc3RSZXNvdXJjZUV2ZW50c1Jlc3BvbnNlEisKBmV2ZW50cxgBIAMoCzIbLm5lb2xpbmUudjEuS3ViZXJuZXRlc0V2ZW50EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSKcAQoRR2V0UG9kTG9nc1JlcXVlc3QSEgoKY2x1c3Rlcl9pZBgBIAEoCRIRCgluYW1lc3BhY2UYAiABKAkSEAoIcG9kX25hbWUYAyABKAkSEQoJY29udGFpbmVyGAQgASgJEhAKCHByZXZpb3VzGAUgASgIEhIKCnRhaWxfbGluZXMYBiABKA0SFQoNc2luY2Vfc2Vjb25kcxgHIAEoAyKWAQoSR2V0UG9kTG9nc1Jlc3BvbnNlEhAKCHBvZF9uYW1lGAEgASgJEhEKCWNvbnRhaW5lchgCIAEoCRIQCghwcmV2aW91cxgDIAEoCBIPCgdjb250ZW50GAQgASgJEhEKCXRydW5jYXRlZBgFIAEoCBIRCglieXRlX3NpemUYBiABKAMSEgoKbGluZV9jb3VudBgHIAEoBTLIAwoRS3ViZXJuZXRlc1NlcnZpY2USUwoMTGlzdENsdXN0ZXJzEh8ubmVvbGluZS52MS5MaXN0Q2x1c3RlcnNSZXF1ZXN0GiAubmVvbGluZS52MS5MaXN0Q2x1c3RlcnNSZXNwb25zZSIAElYKDUxpc3RSZXNvdXJjZXMSIC5uZW9saW5lLnYxLkxpc3RSZXNvdXJjZXNSZXF1ZXN0GiEubmVvbGluZS52MS5MaXN0UmVzb3VyY2VzUmVzcG9uc2UiABJQCgtHZXRSZXNvdXJjZRIeLm5lb2xpbmUudjEuR2V0UmVzb3VyY2VSZXF1ZXN0Gh8ubmVvbGluZS52MS5HZXRSZXNvdXJjZVJlc3BvbnNlIgASZQoSTGlzdFJlc291cmNlRXZlbnRzEiUubmVvbGluZS52MS5MaXN0UmVzb3VyY2VFdmVudHNSZXF1ZXN0GiYubmVvbGluZS52MS5MaXN0UmVzb3VyY2VFdmVudHNSZXNwb25zZSIAEk0KCkdldFBvZExvZ3MSHS5uZW9saW5lLnYxLkdldFBvZExvZ3NSZXF1ZXN0Gh4ubmVvbGluZS52MS5HZXRQb2RMb2dzUmVzcG9uc2UiAEI7WjlnaXRodWIuY29tL29ydmljZS9uZW8tbGluZS9wa2cvcHJvdG8vbmVvbGluZS92MTtuZW9saW5ldjFiBnByb3RvMw", [file_google_protobuf_timestamp]);
 
 /**
  * KubernetesCluster is the redacted summary of one cluster the deployment
@@ -86,12 +88,1199 @@ export const ListClustersResponseSchema: GenMessage<ListClustersResponse> = /*@_
   messageDesc(file_neoline_v1_kubernetes, 2);
 
 /**
+ * KubernetesResourceSummary is the list-row view of one resource. It carries
+ * only identifying metadata plus the few status fields an operator scans when
+ * triaging, so a list stays cheap to render.
+ *
+ * @generated from message neoline.v1.KubernetesResourceSummary
+ */
+export type KubernetesResourceSummary = Message<"neoline.v1.KubernetesResourceSummary"> & {
+  /**
+   * kind is the resource kind, e.g. "Deployment". It is always the kind that was
+   * requested, so a caller can trust the row's type without inspecting it.
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * namespace is empty for cluster-scoped kinds.
+   *
+   * @generated from field: string namespace = 3;
+   */
+  namespace: string;
+
+  /**
+   * @generated from field: string uid = 4;
+   */
+  uid: string;
+
+  /**
+   * resource_version is the value a write must echo back for optimistic
+   * concurrency (T3). It is read-only here.
+   *
+   * @generated from field: string resource_version = 5;
+   */
+  resourceVersion: string;
+
+  /**
+   * @generated from field: int64 generation = 6;
+   */
+  generation: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 7;
+   */
+  createdAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: map<string, string> labels = 8;
+   */
+  labels: { [key: string]: string };
+
+  /**
+   * status is a short human-readable summary, e.g. "3/3 ready" for a workload or
+   * "Running" for a pod. It is derived, never a Kubernetes field verbatim.
+   *
+   * @generated from field: string status = 9;
+   */
+  status: string;
+
+  /**
+   * images lists the container images currently declared by the resource.
+   *
+   * @generated from field: repeated string images = 10;
+   */
+  images: string[];
+
+  /**
+   * node_name is set for pods only.
+   *
+   * @generated from field: string node_name = 11;
+   */
+  nodeName: string;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesResourceSummary.
+ * Use `create(KubernetesResourceSummarySchema)` to create a new message.
+ */
+export const KubernetesResourceSummarySchema: GenMessage<KubernetesResourceSummary> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 3);
+
+/**
+ * @generated from message neoline.v1.KubernetesContainer
+ */
+export type KubernetesContainer = Message<"neoline.v1.KubernetesContainer"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * image is the image currently declared in the spec, not the image ID that is
+   * running.
+   *
+   * @generated from field: string image = 2;
+   */
+  image: string;
+
+  /**
+   * @generated from field: bool ready = 3;
+   */
+  ready: boolean;
+
+  /**
+   * @generated from field: int32 restart_count = 4;
+   */
+  restartCount: number;
+
+  /**
+   * state is a short summary: "running", "waiting", "terminated" or "unknown".
+   *
+   * @generated from field: string state = 5;
+   */
+  state: string;
+
+  /**
+   * reason explains a waiting or terminated state, e.g. "CrashLoopBackOff".
+   *
+   * @generated from field: string reason = 6;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesContainer.
+ * Use `create(KubernetesContainerSchema)` to create a new message.
+ */
+export const KubernetesContainerSchema: GenMessage<KubernetesContainer> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 4);
+
+/**
+ * @generated from message neoline.v1.KubernetesPodCondition
+ */
+export type KubernetesPodCondition = Message<"neoline.v1.KubernetesPodCondition"> & {
+  /**
+   * @generated from field: string type = 1;
+   */
+  type: string;
+
+  /**
+   * @generated from field: string status = 2;
+   */
+  status: string;
+
+  /**
+   * @generated from field: string reason = 3;
+   */
+  reason: string;
+
+  /**
+   * @generated from field: string message = 4;
+   */
+  message: string;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesPodCondition.
+ * Use `create(KubernetesPodConditionSchema)` to create a new message.
+ */
+export const KubernetesPodConditionSchema: GenMessage<KubernetesPodCondition> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 5);
+
+/**
+ * KubernetesWorkloadDetail covers Deployment, StatefulSet and DaemonSet.
+ *
+ * @generated from message neoline.v1.KubernetesWorkloadDetail
+ */
+export type KubernetesWorkloadDetail = Message<"neoline.v1.KubernetesWorkloadDetail"> & {
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesContainer containers = 1;
+   */
+  containers: KubernetesContainer[];
+
+  /**
+   * @generated from field: int32 desired_replicas = 2;
+   */
+  desiredReplicas: number;
+
+  /**
+   * @generated from field: int32 ready_replicas = 3;
+   */
+  readyReplicas: number;
+
+  /**
+   * @generated from field: int32 available_replicas = 4;
+   */
+  availableReplicas: number;
+
+  /**
+   * @generated from field: int32 updated_replicas = 5;
+   */
+  updatedReplicas: number;
+
+  /**
+   * strategy is the rollout strategy name, e.g. "RollingUpdate" or "OnDelete".
+   *
+   * @generated from field: string strategy = 6;
+   */
+  strategy: string;
+
+  /**
+   * selector is the workload's label selector rendered as a string.
+   *
+   * @generated from field: string selector = 7;
+   */
+  selector: string;
+
+  /**
+   * rollout_status is "complete", "in_progress", "failed" or "unknown", derived
+   * from the replica counters rather than copied from a condition.
+   *
+   * @generated from field: string rollout_status = 8;
+   */
+  rolloutStatus: string;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesWorkloadDetail.
+ * Use `create(KubernetesWorkloadDetailSchema)` to create a new message.
+ */
+export const KubernetesWorkloadDetailSchema: GenMessage<KubernetesWorkloadDetail> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 6);
+
+/**
+ * @generated from message neoline.v1.KubernetesPodDetail
+ */
+export type KubernetesPodDetail = Message<"neoline.v1.KubernetesPodDetail"> & {
+  /**
+   * @generated from field: string phase = 1;
+   */
+  phase: string;
+
+  /**
+   * @generated from field: string node_name = 2;
+   */
+  nodeName: string;
+
+  /**
+   * @generated from field: string pod_ip = 3;
+   */
+  podIp: string;
+
+  /**
+   * @generated from field: string host_ip = 4;
+   */
+  hostIp: string;
+
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesContainer containers = 5;
+   */
+  containers: KubernetesContainer[];
+
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesContainer init_containers = 6;
+   */
+  initContainers: KubernetesContainer[];
+
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesPodCondition conditions = 7;
+   */
+  conditions: KubernetesPodCondition[];
+
+  /**
+   * qos_class is Guaranteed, Burstable or BestEffort.
+   *
+   * @generated from field: string qos_class = 8;
+   */
+  qosClass: string;
+
+  /**
+   * @generated from field: int32 restart_count = 9;
+   */
+  restartCount: number;
+
+  /**
+   * owner_kind / owner_name identify the controller that owns the pod, so a pod
+   * can be traced back to its workload.
+   *
+   * @generated from field: string owner_kind = 10;
+   */
+  ownerKind: string;
+
+  /**
+   * @generated from field: string owner_name = 11;
+   */
+  ownerName: string;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesPodDetail.
+ * Use `create(KubernetesPodDetailSchema)` to create a new message.
+ */
+export const KubernetesPodDetailSchema: GenMessage<KubernetesPodDetail> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 7);
+
+/**
+ * @generated from message neoline.v1.KubernetesServicePort
+ */
+export type KubernetesServicePort = Message<"neoline.v1.KubernetesServicePort"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string protocol = 2;
+   */
+  protocol: string;
+
+  /**
+   * @generated from field: int32 port = 3;
+   */
+  port: number;
+
+  /**
+   * @generated from field: int32 target_port = 4;
+   */
+  targetPort: number;
+
+  /**
+   * @generated from field: int32 node_port = 5;
+   */
+  nodePort: number;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesServicePort.
+ * Use `create(KubernetesServicePortSchema)` to create a new message.
+ */
+export const KubernetesServicePortSchema: GenMessage<KubernetesServicePort> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 8);
+
+/**
+ * @generated from message neoline.v1.KubernetesServiceDetail
+ */
+export type KubernetesServiceDetail = Message<"neoline.v1.KubernetesServiceDetail"> & {
+  /**
+   * @generated from field: string type = 1;
+   */
+  type: string;
+
+  /**
+   * @generated from field: string cluster_ip = 2;
+   */
+  clusterIp: string;
+
+  /**
+   * @generated from field: repeated string external_ips = 3;
+   */
+  externalIps: string[];
+
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesServicePort ports = 4;
+   */
+  ports: KubernetesServicePort[];
+
+  /**
+   * @generated from field: map<string, string> selector = 5;
+   */
+  selector: { [key: string]: string };
+
+  /**
+   * load_balancer_ingress lists the external endpoints a LoadBalancer service
+   * has been assigned.
+   *
+   * @generated from field: repeated string load_balancer_ingress = 6;
+   */
+  loadBalancerIngress: string[];
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesServiceDetail.
+ * Use `create(KubernetesServiceDetailSchema)` to create a new message.
+ */
+export const KubernetesServiceDetailSchema: GenMessage<KubernetesServiceDetail> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 9);
+
+/**
+ * @generated from message neoline.v1.KubernetesIngressBackend
+ */
+export type KubernetesIngressBackend = Message<"neoline.v1.KubernetesIngressBackend"> & {
+  /**
+   * @generated from field: string service_name = 1;
+   */
+  serviceName: string;
+
+  /**
+   * @generated from field: int32 service_port = 2;
+   */
+  servicePort: number;
+
+  /**
+   * @generated from field: string service_port_name = 3;
+   */
+  servicePortName: string;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesIngressBackend.
+ * Use `create(KubernetesIngressBackendSchema)` to create a new message.
+ */
+export const KubernetesIngressBackendSchema: GenMessage<KubernetesIngressBackend> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 10);
+
+/**
+ * @generated from message neoline.v1.KubernetesIngressPath
+ */
+export type KubernetesIngressPath = Message<"neoline.v1.KubernetesIngressPath"> & {
+  /**
+   * @generated from field: string path = 1;
+   */
+  path: string;
+
+  /**
+   * @generated from field: string path_type = 2;
+   */
+  pathType: string;
+
+  /**
+   * @generated from field: neoline.v1.KubernetesIngressBackend backend = 3;
+   */
+  backend?: KubernetesIngressBackend | undefined;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesIngressPath.
+ * Use `create(KubernetesIngressPathSchema)` to create a new message.
+ */
+export const KubernetesIngressPathSchema: GenMessage<KubernetesIngressPath> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 11);
+
+/**
+ * @generated from message neoline.v1.KubernetesIngressRule
+ */
+export type KubernetesIngressRule = Message<"neoline.v1.KubernetesIngressRule"> & {
+  /**
+   * @generated from field: string host = 1;
+   */
+  host: string;
+
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesIngressPath paths = 2;
+   */
+  paths: KubernetesIngressPath[];
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesIngressRule.
+ * Use `create(KubernetesIngressRuleSchema)` to create a new message.
+ */
+export const KubernetesIngressRuleSchema: GenMessage<KubernetesIngressRule> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 12);
+
+/**
+ * @generated from message neoline.v1.KubernetesIngressTLS
+ */
+export type KubernetesIngressTLS = Message<"neoline.v1.KubernetesIngressTLS"> & {
+  /**
+   * @generated from field: repeated string hosts = 1;
+   */
+  hosts: string[];
+
+  /**
+   * secret_name is the reference to the TLS Secret. The Secret's contents are
+   * never read.
+   *
+   * @generated from field: string secret_name = 2;
+   */
+  secretName: string;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesIngressTLS.
+ * Use `create(KubernetesIngressTLSSchema)` to create a new message.
+ */
+export const KubernetesIngressTLSSchema: GenMessage<KubernetesIngressTLS> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 13);
+
+/**
+ * @generated from message neoline.v1.KubernetesIngressDetail
+ */
+export type KubernetesIngressDetail = Message<"neoline.v1.KubernetesIngressDetail"> & {
+  /**
+   * @generated from field: string ingress_class_name = 1;
+   */
+  ingressClassName: string;
+
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesIngressRule rules = 2;
+   */
+  rules: KubernetesIngressRule[];
+
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesIngressTLS tls = 3;
+   */
+  tls: KubernetesIngressTLS[];
+
+  /**
+   * @generated from field: repeated string load_balancer_ingress = 4;
+   */
+  loadBalancerIngress: string[];
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesIngressDetail.
+ * Use `create(KubernetesIngressDetailSchema)` to create a new message.
+ */
+export const KubernetesIngressDetailSchema: GenMessage<KubernetesIngressDetail> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 14);
+
+/**
+ * @generated from message neoline.v1.KubernetesNodeCondition
+ */
+export type KubernetesNodeCondition = Message<"neoline.v1.KubernetesNodeCondition"> & {
+  /**
+   * @generated from field: string type = 1;
+   */
+  type: string;
+
+  /**
+   * @generated from field: string status = 2;
+   */
+  status: string;
+
+  /**
+   * @generated from field: string reason = 3;
+   */
+  reason: string;
+
+  /**
+   * @generated from field: string message = 4;
+   */
+  message: string;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesNodeCondition.
+ * Use `create(KubernetesNodeConditionSchema)` to create a new message.
+ */
+export const KubernetesNodeConditionSchema: GenMessage<KubernetesNodeCondition> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 15);
+
+/**
+ * @generated from message neoline.v1.KubernetesNodeAddress
+ */
+export type KubernetesNodeAddress = Message<"neoline.v1.KubernetesNodeAddress"> & {
+  /**
+   * @generated from field: string type = 1;
+   */
+  type: string;
+
+  /**
+   * @generated from field: string address = 2;
+   */
+  address: string;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesNodeAddress.
+ * Use `create(KubernetesNodeAddressSchema)` to create a new message.
+ */
+export const KubernetesNodeAddressSchema: GenMessage<KubernetesNodeAddress> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 16);
+
+/**
+ * @generated from message neoline.v1.KubernetesNodeDetail
+ */
+export type KubernetesNodeDetail = Message<"neoline.v1.KubernetesNodeDetail"> & {
+  /**
+   * @generated from field: bool ready = 1;
+   */
+  ready: boolean;
+
+  /**
+   * @generated from field: string kubelet_version = 2;
+   */
+  kubeletVersion: string;
+
+  /**
+   * @generated from field: string os_image = 3;
+   */
+  osImage: string;
+
+  /**
+   * @generated from field: string container_runtime = 4;
+   */
+  containerRuntime: string;
+
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesNodeCondition conditions = 5;
+   */
+  conditions: KubernetesNodeCondition[];
+
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesNodeAddress addresses = 6;
+   */
+  addresses: KubernetesNodeAddress[];
+
+  /**
+   * capacity is the node's allocatable CPU, memory and pod count as reported by
+   * the kubelet, rendered as strings because Kubernetes quantities are not
+   * integers.
+   *
+   * @generated from field: string capacity_cpu = 7;
+   */
+  capacityCpu: string;
+
+  /**
+   * @generated from field: string capacity_memory = 8;
+   */
+  capacityMemory: string;
+
+  /**
+   * @generated from field: string capacity_pods = 9;
+   */
+  capacityPods: string;
+
+  /**
+   * @generated from field: bool unschedulable = 10;
+   */
+  unschedulable: boolean;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesNodeDetail.
+ * Use `create(KubernetesNodeDetailSchema)` to create a new message.
+ */
+export const KubernetesNodeDetailSchema: GenMessage<KubernetesNodeDetail> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 17);
+
+/**
+ * @generated from message neoline.v1.KubernetesNamespaceDetail
+ */
+export type KubernetesNamespaceDetail = Message<"neoline.v1.KubernetesNamespaceDetail"> & {
+  /**
+   * @generated from field: string phase = 1;
+   */
+  phase: string;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesNamespaceDetail.
+ * Use `create(KubernetesNamespaceDetailSchema)` to create a new message.
+ */
+export const KubernetesNamespaceDetailSchema: GenMessage<KubernetesNamespaceDetail> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 18);
+
+/**
+ * @generated from message neoline.v1.KubernetesJobDetail
+ */
+export type KubernetesJobDetail = Message<"neoline.v1.KubernetesJobDetail"> & {
+  /**
+   * @generated from field: int32 active = 1;
+   */
+  active: number;
+
+  /**
+   * @generated from field: int32 succeeded = 2;
+   */
+  succeeded: number;
+
+  /**
+   * @generated from field: int32 failed = 3;
+   */
+  failed: number;
+
+  /**
+   * @generated from field: int32 completions = 4;
+   */
+  completions: number;
+
+  /**
+   * @generated from field: int32 parallelism = 5;
+   */
+  parallelism: number;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp start_time = 6;
+   */
+  startTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp completion_time = 7;
+   */
+  completionTime?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesJobDetail.
+ * Use `create(KubernetesJobDetailSchema)` to create a new message.
+ */
+export const KubernetesJobDetailSchema: GenMessage<KubernetesJobDetail> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 19);
+
+/**
+ * @generated from message neoline.v1.KubernetesCronJobDetail
+ */
+export type KubernetesCronJobDetail = Message<"neoline.v1.KubernetesCronJobDetail"> & {
+  /**
+   * @generated from field: string schedule = 1;
+   */
+  schedule: string;
+
+  /**
+   * @generated from field: string time_zone = 2;
+   */
+  timeZone: string;
+
+  /**
+   * @generated from field: bool suspend = 3;
+   */
+  suspend: boolean;
+
+  /**
+   * @generated from field: string concurrency_policy = 4;
+   */
+  concurrencyPolicy: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp last_schedule_time = 5;
+   */
+  lastScheduleTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: int32 active = 6;
+   */
+  active: number;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesCronJobDetail.
+ * Use `create(KubernetesCronJobDetailSchema)` to create a new message.
+ */
+export const KubernetesCronJobDetailSchema: GenMessage<KubernetesCronJobDetail> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 20);
+
+/**
+ * KubernetesResource is the detail view. Exactly one kind-specific block is
+ * populated, matching summary.kind; the others are absent. related_pods is
+ * populated for workloads so an operator can drill from a workload straight to
+ * the pods that are failing.
+ *
+ * @generated from message neoline.v1.KubernetesResource
+ */
+export type KubernetesResource = Message<"neoline.v1.KubernetesResource"> & {
+  /**
+   * @generated from field: neoline.v1.KubernetesResourceSummary summary = 1;
+   */
+  summary?: KubernetesResourceSummary | undefined;
+
+  /**
+   * annotations carries only read-only, non-sensitive annotations. The server
+   * filters out entries whose keys suggest they hold configuration material.
+   *
+   * @generated from field: map<string, string> annotations = 2;
+   */
+  annotations: { [key: string]: string };
+
+  /**
+   * @generated from field: neoline.v1.KubernetesWorkloadDetail workload = 3;
+   */
+  workload?: KubernetesWorkloadDetail | undefined;
+
+  /**
+   * @generated from field: neoline.v1.KubernetesPodDetail pod = 4;
+   */
+  pod?: KubernetesPodDetail | undefined;
+
+  /**
+   * @generated from field: neoline.v1.KubernetesServiceDetail service = 5;
+   */
+  service?: KubernetesServiceDetail | undefined;
+
+  /**
+   * @generated from field: neoline.v1.KubernetesIngressDetail ingress = 6;
+   */
+  ingress?: KubernetesIngressDetail | undefined;
+
+  /**
+   * @generated from field: neoline.v1.KubernetesNodeDetail node = 7;
+   */
+  node?: KubernetesNodeDetail | undefined;
+
+  /**
+   * @generated from field: neoline.v1.KubernetesNamespaceDetail namespace_info = 8;
+   */
+  namespaceInfo?: KubernetesNamespaceDetail | undefined;
+
+  /**
+   * @generated from field: neoline.v1.KubernetesJobDetail job = 9;
+   */
+  job?: KubernetesJobDetail | undefined;
+
+  /**
+   * @generated from field: neoline.v1.KubernetesCronJobDetail cron_job = 10;
+   */
+  cronJob?: KubernetesCronJobDetail | undefined;
+
+  /**
+   * related_pods is the pods a workload owns, resolved through the controller
+   * ownership chain (Deployment -> ReplicaSet -> Pod, CronJob -> Job -> Pod).
+   *
+   * @generated from field: repeated neoline.v1.KubernetesResourceSummary related_pods = 11;
+   */
+  relatedPods: KubernetesResourceSummary[];
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesResource.
+ * Use `create(KubernetesResourceSchema)` to create a new message.
+ */
+export const KubernetesResourceSchema: GenMessage<KubernetesResource> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 21);
+
+/**
+ * @generated from message neoline.v1.ListResourcesRequest
+ */
+export type ListResourcesRequest = Message<"neoline.v1.ListResourcesRequest"> & {
+  /**
+   * @generated from field: string cluster_id = 1;
+   */
+  clusterId: string;
+
+  /**
+   * kind must be one of the supported kinds; an unknown kind is rejected rather
+   * than silently returning an empty list.
+   *
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+
+  /**
+   * namespace is required for namespaced kinds and must be empty for
+   * cluster-scoped kinds.
+   *
+   * @generated from field: string namespace = 3;
+   */
+  namespace: string;
+
+  /**
+   * @generated from field: uint32 page_size = 4;
+   */
+  pageSize: number;
+
+  /**
+   * @generated from field: string page_token = 5;
+   */
+  pageToken: string;
+};
+
+/**
+ * Describes the message neoline.v1.ListResourcesRequest.
+ * Use `create(ListResourcesRequestSchema)` to create a new message.
+ */
+export const ListResourcesRequestSchema: GenMessage<ListResourcesRequest> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 22);
+
+/**
+ * @generated from message neoline.v1.ListResourcesResponse
+ */
+export type ListResourcesResponse = Message<"neoline.v1.ListResourcesResponse"> & {
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesResourceSummary resources = 1;
+   */
+  resources: KubernetesResourceSummary[];
+
+  /**
+   * @generated from field: string next_page_token = 2;
+   */
+  nextPageToken: string;
+};
+
+/**
+ * Describes the message neoline.v1.ListResourcesResponse.
+ * Use `create(ListResourcesResponseSchema)` to create a new message.
+ */
+export const ListResourcesResponseSchema: GenMessage<ListResourcesResponse> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 23);
+
+/**
+ * @generated from message neoline.v1.GetResourceRequest
+ */
+export type GetResourceRequest = Message<"neoline.v1.GetResourceRequest"> & {
+  /**
+   * @generated from field: string cluster_id = 1;
+   */
+  clusterId: string;
+
+  /**
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string namespace = 3;
+   */
+  namespace: string;
+
+  /**
+   * @generated from field: string name = 4;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message neoline.v1.GetResourceRequest.
+ * Use `create(GetResourceRequestSchema)` to create a new message.
+ */
+export const GetResourceRequestSchema: GenMessage<GetResourceRequest> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 24);
+
+/**
+ * @generated from message neoline.v1.GetResourceResponse
+ */
+export type GetResourceResponse = Message<"neoline.v1.GetResourceResponse"> & {
+  /**
+   * @generated from field: neoline.v1.KubernetesResource resource = 1;
+   */
+  resource?: KubernetesResource | undefined;
+};
+
+/**
+ * Describes the message neoline.v1.GetResourceResponse.
+ * Use `create(GetResourceResponseSchema)` to create a new message.
+ */
+export const GetResourceResponseSchema: GenMessage<GetResourceResponse> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 25);
+
+/**
+ * @generated from message neoline.v1.KubernetesEvent
+ */
+export type KubernetesEvent = Message<"neoline.v1.KubernetesEvent"> & {
+  /**
+   * @generated from field: string namespace = 1;
+   */
+  namespace: string;
+
+  /**
+   * @generated from field: string type = 2;
+   */
+  type: string;
+
+  /**
+   * @generated from field: string reason = 3;
+   */
+  reason: string;
+
+  /**
+   * @generated from field: string message = 4;
+   */
+  message: string;
+
+  /**
+   * @generated from field: int32 count = 5;
+   */
+  count: number;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp first_timestamp = 6;
+   */
+  firstTimestamp?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp last_timestamp = 7;
+   */
+  lastTimestamp?: Timestamp | undefined;
+
+  /**
+   * @generated from field: string involved_kind = 8;
+   */
+  involvedKind: string;
+
+  /**
+   * @generated from field: string involved_namespace = 9;
+   */
+  involvedNamespace: string;
+
+  /**
+   * @generated from field: string involved_name = 10;
+   */
+  involvedName: string;
+
+  /**
+   * @generated from field: string involved_uid = 11;
+   */
+  involvedUid: string;
+
+  /**
+   * @generated from field: string reporting_component = 12;
+   */
+  reportingComponent: string;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesEvent.
+ * Use `create(KubernetesEventSchema)` to create a new message.
+ */
+export const KubernetesEventSchema: GenMessage<KubernetesEvent> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 26);
+
+/**
+ * @generated from message neoline.v1.ListResourceEventsRequest
+ */
+export type ListResourceEventsRequest = Message<"neoline.v1.ListResourceEventsRequest"> & {
+  /**
+   * @generated from field: string cluster_id = 1;
+   */
+  clusterId: string;
+
+  /**
+   * kind and name identify the resource whose events are wanted.
+   *
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string name = 3;
+   */
+  name: string;
+
+  /**
+   * namespace is required for namespaced kinds. For a cluster-scoped kind it may
+   * be empty, and events are then searched across all namespaces because a
+   * cluster-scoped object's events are not confined to one.
+   *
+   * @generated from field: string namespace = 4;
+   */
+  namespace: string;
+
+  /**
+   * uid, when supplied, narrows the match to the exact object instance so events
+   * from a deleted and recreated object with the same name are not mixed in.
+   *
+   * @generated from field: string uid = 5;
+   */
+  uid: string;
+
+  /**
+   * @generated from field: uint32 page_size = 6;
+   */
+  pageSize: number;
+
+  /**
+   * @generated from field: string page_token = 7;
+   */
+  pageToken: string;
+};
+
+/**
+ * Describes the message neoline.v1.ListResourceEventsRequest.
+ * Use `create(ListResourceEventsRequestSchema)` to create a new message.
+ */
+export const ListResourceEventsRequestSchema: GenMessage<ListResourceEventsRequest> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 27);
+
+/**
+ * @generated from message neoline.v1.ListResourceEventsResponse
+ */
+export type ListResourceEventsResponse = Message<"neoline.v1.ListResourceEventsResponse"> & {
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesEvent events = 1;
+   */
+  events: KubernetesEvent[];
+
+  /**
+   * @generated from field: string next_page_token = 2;
+   */
+  nextPageToken: string;
+};
+
+/**
+ * Describes the message neoline.v1.ListResourceEventsResponse.
+ * Use `create(ListResourceEventsResponseSchema)` to create a new message.
+ */
+export const ListResourceEventsResponseSchema: GenMessage<ListResourceEventsResponse> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 28);
+
+/**
+ * @generated from message neoline.v1.GetPodLogsRequest
+ */
+export type GetPodLogsRequest = Message<"neoline.v1.GetPodLogsRequest"> & {
+  /**
+   * @generated from field: string cluster_id = 1;
+   */
+  clusterId: string;
+
+  /**
+   * @generated from field: string namespace = 2;
+   */
+  namespace: string;
+
+  /**
+   * @generated from field: string pod_name = 3;
+   */
+  podName: string;
+
+  /**
+   * @generated from field: string container = 4;
+   */
+  container: string;
+
+  /**
+   * previous selects the container's previous terminated run, which is what a
+   * crash loop needs. It is rejected when the container has no previous run.
+   *
+   * @generated from field: bool previous = 5;
+   */
+  previous: boolean;
+
+  /**
+   * tail_lines defaults to 200 and is capped at 2000.
+   *
+   * @generated from field: uint32 tail_lines = 6;
+   */
+  tailLines: number;
+
+  /**
+   * since_seconds bounds how far back to read. It is an alternative to
+   * tail_lines and is capped.
+   *
+   * @generated from field: int64 since_seconds = 7;
+   */
+  sinceSeconds: bigint;
+};
+
+/**
+ * Describes the message neoline.v1.GetPodLogsRequest.
+ * Use `create(GetPodLogsRequestSchema)` to create a new message.
+ */
+export const GetPodLogsRequestSchema: GenMessage<GetPodLogsRequest> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 29);
+
+/**
+ * @generated from message neoline.v1.GetPodLogsResponse
+ */
+export type GetPodLogsResponse = Message<"neoline.v1.GetPodLogsResponse"> & {
+  /**
+   * @generated from field: string pod_name = 1;
+   */
+  podName: string;
+
+  /**
+   * @generated from field: string container = 2;
+   */
+  container: string;
+
+  /**
+   * @generated from field: bool previous = 3;
+   */
+  previous: boolean;
+
+  /**
+   * content is the log text. It is truncated to the server's byte cap.
+   *
+   * @generated from field: string content = 4;
+   */
+  content: string;
+
+  /**
+   * truncated reports whether the response hit the byte cap, so a caller knows
+   * the log is incomplete rather than genuinely short.
+   *
+   * @generated from field: bool truncated = 5;
+   */
+  truncated: boolean;
+
+  /**
+   * @generated from field: int64 byte_size = 6;
+   */
+  byteSize: bigint;
+
+  /**
+   * @generated from field: int32 line_count = 7;
+   */
+  lineCount: number;
+};
+
+/**
+ * Describes the message neoline.v1.GetPodLogsResponse.
+ * Use `create(GetPodLogsResponseSchema)` to create a new message.
+ */
+export const GetPodLogsResponseSchema: GenMessage<GetPodLogsResponse> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 30);
+
+/**
  * KubernetesService is the console entrypoint for Kubernetes cluster access.
  * Every method requires a signed-in session with a Kubernetes role, and every
  * call is recorded in the shared audit log with its source and target cluster.
- *
- * Later stages add the resource read and write methods; this service is the
- * shared contract they extend.
  *
  * @generated from service neoline.v1.KubernetesService
  */
@@ -103,6 +1292,38 @@ export const KubernetesService: GenService<{
     methodKind: "unary";
     input: typeof ListClustersRequestSchema;
     output: typeof ListClustersResponseSchema;
+  },
+  /**
+   * @generated from rpc neoline.v1.KubernetesService.ListResources
+   */
+  listResources: {
+    methodKind: "unary";
+    input: typeof ListResourcesRequestSchema;
+    output: typeof ListResourcesResponseSchema;
+  },
+  /**
+   * @generated from rpc neoline.v1.KubernetesService.GetResource
+   */
+  getResource: {
+    methodKind: "unary";
+    input: typeof GetResourceRequestSchema;
+    output: typeof GetResourceResponseSchema;
+  },
+  /**
+   * @generated from rpc neoline.v1.KubernetesService.ListResourceEvents
+   */
+  listResourceEvents: {
+    methodKind: "unary";
+    input: typeof ListResourceEventsRequestSchema;
+    output: typeof ListResourceEventsResponseSchema;
+  },
+  /**
+   * @generated from rpc neoline.v1.KubernetesService.GetPodLogs
+   */
+  getPodLogs: {
+    methodKind: "unary";
+    input: typeof GetPodLogsRequestSchema;
+    output: typeof GetPodLogsResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_neoline_v1_kubernetes, 0);

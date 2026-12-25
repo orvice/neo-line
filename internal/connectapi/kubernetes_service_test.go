@@ -3,6 +3,7 @@ package connectapi
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net/http"
@@ -496,8 +497,8 @@ func TestListMcpTokensReportsHistoricalDefaultAsNone(t *testing.T) {
 func newConsoleRegistry(t *testing.T) *k8s.Registry {
 	t.Helper()
 	dir := t.TempDir()
-	air := newConsoleFakeServer(t)
-	tiger := newConsoleFakeServer(t)
+	air := newConsoleFakeServerNamed(t, "air")
+	tiger := newConsoleFakeServerNamed(t, "tiger")
 
 	airPath := writeConsoleKubeconfig(t, dir, "air", air.URL, "MARKER-air-token", air.caPEM())
 	tigerPath := writeConsoleKubeconfig(t, dir, "tiger", tiger.URL, "MARKER-tiger-token", tiger.caPEM())
@@ -514,20 +515,73 @@ func newConsoleRegistry(t *testing.T) *k8s.Registry {
 
 type consoleFakeServer struct {
 	*httptest.Server
+	name string
+
+	mu      sync.Mutex
+	objects map[string]string
+	logs    map[string]string
 }
 
 func newConsoleFakeServer(t *testing.T) *consoleFakeServer {
 	t.Helper()
-	s := &consoleFakeServer{Server: httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/version" {
-			_, _ = w.Write([]byte(`{"major":"1","minor":"31","gitVersion":"v1.31.0"}`))
+	return newConsoleFakeServerNamed(t, "air")
+}
+
+// newConsoleFakeServerNamed builds a fake Kubernetes API that serves the ten kinds
+// with content tagged by the cluster name, so a cross-cluster mix-up is visible in
+// the data.
+func newConsoleFakeServerNamed(t *testing.T, name string) *consoleFakeServer {
+	t.Helper()
+	s := &consoleFakeServer{name: name, objects: map[string]string{}, logs: map[string]string{}}
+	populateConsoleCluster(s)
+	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		body, hasBody := s.objects[r.URL.Path]
+		logBody, hasLog := s.logs[consoleLogKey(r.URL.Path, r.URL.Query().Get("previous"))]
+		s.mu.Unlock()
+
+		if strings.HasSuffix(r.URL.Path, "/log") && hasLog {
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte(logBody))
 			return
 		}
-		_, _ = w.Write([]byte(`{"kind":"APIVersions","versions":["v1"]}`))
-	}))}
+		if hasBody {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`))
+	}))
 	t.Cleanup(s.Close)
 	return s
+}
+
+// consoleLogKey identifies one log stream.
+func consoleLogKey(path, previous string) string {
+	if previous == "true" {
+		return path + "|previous"
+	}
+	return path + "|current"
+}
+
+// addObject registers a canned JSON response.
+func (s *consoleFakeServer) addObject(path string, obj any) {
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		panic(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.objects[path] = string(raw)
+}
+
+// addLog registers a canned log body.
+func (s *consoleFakeServer) addLog(path, previous, body string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.logs[consoleLogKey(path, previous)] = body
 }
 
 func (s *consoleFakeServer) caPEM() string {

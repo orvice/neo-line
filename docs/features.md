@@ -1204,6 +1204,10 @@ AuthService.Logout          # 需鉴权，吊销当前 token
 - 控制台与 MCP 共享权限阶梯 `none` < `read` < `write` 与集群白名单。`McpToken` 新增 `k8s_permission` 与 `allowed_clusters`；历史 Token、静态 `MCP_AUTH_TOKEN` 与匿名本地开发路径默认 `none`。
 - `KubernetesService.ListClusters` 与 MCP 工具 `k8s_list_clusters` 返回按调用者过滤的脱敏集群摘要；被拒绝的调用同样写入审计。
 - 审计复用 `audit_logs`，为 K8s 操作写入 `cluster_id` / `namespace` / `resource_kind` / `resource_name` / `operation` / `permission` / `source` 等规范化元数据。
+- 10 类资源的只读列表与详情（`Namespace`、`Node`、`Deployment`、`StatefulSet`、`DaemonSet`、`Job`、`CronJob`、`Pod`、`Service`、`Ingress`），Workload 详情可直接下钻到其所属 Pod；`Secret` 与 `ConfigMap` 不在可读类型内。
+- 按 involved object 匹配的关联 Kubernetes Events；集群级资源（如 Node）跨命名空间查询。
+- Pod 指定容器的当前与上一次运行日志：`tail_lines` 默认 200 / 上限 2000，内容上限 1 MiB 且在读取时生效，截断时返回 `truncated` 标记；容器不存在或没有上一次运行时给出明确错误。
+- 详情响应中的注解经允许列表过滤，配置材料类 key 一律丢弃；Ingress 的 TLS 只暴露 Secret 引用名，不读取 Secret 内容。
 
 详细配置、权限矩阵、入口契约与回滚方式见 [Kubernetes 多集群管理 — 基础能力](./kubernetes-multi-cluster.md)。
 

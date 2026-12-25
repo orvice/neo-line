@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package neoline.v1;
 
+import "google/protobuf/timestamp.proto";
+
 option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
 
 // KubernetesCluster is the redacted summary of one cluster the deployment
@@ -27,12 +29,307 @@ message ListClustersResponse {
   repeated KubernetesCluster clusters = 1;
 }
 
+// KubernetesResourceSummary is the list-row view of one resource. It carries
+// only identifying metadata plus the few status fields an operator scans when
+// triaging, so a list stays cheap to render.
+message KubernetesResourceSummary {
+  // kind is the resource kind, e.g. "Deployment". It is always the kind that was
+  // requested, so a caller can trust the row's type without inspecting it.
+  string kind = 1;
+  string name = 2;
+  // namespace is empty for cluster-scoped kinds.
+  string namespace = 3;
+  string uid = 4;
+  // resource_version is the value a write must echo back for optimistic
+  // concurrency (T3). It is read-only here.
+  string resource_version = 5;
+  int64 generation = 6;
+  google.protobuf.Timestamp created_at = 7;
+  map<string, string> labels = 8;
+  // status is a short human-readable summary, e.g. "3/3 ready" for a workload or
+  // "Running" for a pod. It is derived, never a Kubernetes field verbatim.
+  string status = 9;
+  // images lists the container images currently declared by the resource.
+  repeated string images = 10;
+  // node_name is set for pods only.
+  string node_name = 11;
+}
+
+message KubernetesContainer {
+  string name = 1;
+  // image is the image currently declared in the spec, not the image ID that is
+  // running.
+  string image = 2;
+  bool ready = 3;
+  int32 restart_count = 4;
+  // state is a short summary: "running", "waiting", "terminated" or "unknown".
+  string state = 5;
+  // reason explains a waiting or terminated state, e.g. "CrashLoopBackOff".
+  string reason = 6;
+}
+
+message KubernetesPodCondition {
+  string type = 1;
+  string status = 2;
+  string reason = 3;
+  string message = 4;
+}
+
+// KubernetesWorkloadDetail covers Deployment, StatefulSet and DaemonSet.
+message KubernetesWorkloadDetail {
+  repeated KubernetesContainer containers = 1;
+  int32 desired_replicas = 2;
+  int32 ready_replicas = 3;
+  int32 available_replicas = 4;
+  int32 updated_replicas = 5;
+  // strategy is the rollout strategy name, e.g. "RollingUpdate" or "OnDelete".
+  string strategy = 6;
+  // selector is the workload's label selector rendered as a string.
+  string selector = 7;
+  // rollout_status is "complete", "in_progress", "failed" or "unknown", derived
+  // from the replica counters rather than copied from a condition.
+  string rollout_status = 8;
+}
+
+message KubernetesPodDetail {
+  string phase = 1;
+  string node_name = 2;
+  string pod_ip = 3;
+  string host_ip = 4;
+  repeated KubernetesContainer containers = 5;
+  repeated KubernetesContainer init_containers = 6;
+  repeated KubernetesPodCondition conditions = 7;
+  // qos_class is Guaranteed, Burstable or BestEffort.
+  string qos_class = 8;
+  int32 restart_count = 9;
+  // owner_kind / owner_name identify the controller that owns the pod, so a pod
+  // can be traced back to its workload.
+  string owner_kind = 10;
+  string owner_name = 11;
+}
+
+message KubernetesServicePort {
+  string name = 1;
+  string protocol = 2;
+  int32 port = 3;
+  int32 target_port = 4;
+  int32 node_port = 5;
+}
+
+message KubernetesServiceDetail {
+  string type = 1;
+  string cluster_ip = 2;
+  repeated string external_ips = 3;
+  repeated KubernetesServicePort ports = 4;
+  map<string, string> selector = 5;
+  // load_balancer_ingress lists the external endpoints a LoadBalancer service
+  // has been assigned.
+  repeated string load_balancer_ingress = 6;
+}
+
+message KubernetesIngressBackend {
+  string service_name = 1;
+  int32 service_port = 2;
+  string service_port_name = 3;
+}
+
+message KubernetesIngressPath {
+  string path = 1;
+  string path_type = 2;
+  KubernetesIngressBackend backend = 3;
+}
+
+message KubernetesIngressRule {
+  string host = 1;
+  repeated KubernetesIngressPath paths = 2;
+}
+
+message KubernetesIngressTLS {
+  repeated string hosts = 1;
+  // secret_name is the reference to the TLS Secret. The Secret's contents are
+  // never read.
+  string secret_name = 2;
+}
+
+message KubernetesIngressDetail {
+  string ingress_class_name = 1;
+  repeated KubernetesIngressRule rules = 2;
+  repeated KubernetesIngressTLS tls = 3;
+  repeated string load_balancer_ingress = 4;
+}
+
+message KubernetesNodeCondition {
+  string type = 1;
+  string status = 2;
+  string reason = 3;
+  string message = 4;
+}
+
+message KubernetesNodeAddress {
+  string type = 1;
+  string address = 2;
+}
+
+message KubernetesNodeDetail {
+  bool ready = 1;
+  string kubelet_version = 2;
+  string os_image = 3;
+  string container_runtime = 4;
+  repeated KubernetesNodeCondition conditions = 5;
+  repeated KubernetesNodeAddress addresses = 6;
+  // capacity is the node's allocatable CPU, memory and pod count as reported by
+  // the kubelet, rendered as strings because Kubernetes quantities are not
+  // integers.
+  string capacity_cpu = 7;
+  string capacity_memory = 8;
+  string capacity_pods = 9;
+  bool unschedulable = 10;
+}
+
+message KubernetesNamespaceDetail {
+  string phase = 1;
+}
+
+message KubernetesJobDetail {
+  int32 active = 1;
+  int32 succeeded = 2;
+  int32 failed = 3;
+  int32 completions = 4;
+  int32 parallelism = 5;
+  google.protobuf.Timestamp start_time = 6;
+  google.protobuf.Timestamp completion_time = 7;
+}
+
+message KubernetesCronJobDetail {
+  string schedule = 1;
+  string time_zone = 2;
+  bool suspend = 3;
+  string concurrency_policy = 4;
+  google.protobuf.Timestamp last_schedule_time = 5;
+  int32 active = 6;
+}
+
+// KubernetesResource is the detail view. Exactly one kind-specific block is
+// populated, matching summary.kind; the others are absent. related_pods is
+// populated for workloads so an operator can drill from a workload straight to
+// the pods that are failing.
+message KubernetesResource {
+  KubernetesResourceSummary summary = 1;
+  // annotations carries only read-only, non-sensitive annotations. The server
+  // filters out entries whose keys suggest they hold configuration material.
+  map<string, string> annotations = 2;
+  KubernetesWorkloadDetail workload = 3;
+  KubernetesPodDetail pod = 4;
+  KubernetesServiceDetail service = 5;
+  KubernetesIngressDetail ingress = 6;
+  KubernetesNodeDetail node = 7;
+  KubernetesNamespaceDetail namespace_info = 8;
+  KubernetesJobDetail job = 9;
+  KubernetesCronJobDetail cron_job = 10;
+  // related_pods is the pods a workload owns, resolved through the controller
+  // ownership chain (Deployment -> ReplicaSet -> Pod, CronJob -> Job -> Pod).
+  repeated KubernetesResourceSummary related_pods = 11;
+}
+
+message ListResourcesRequest {
+  string cluster_id = 1;
+  // kind must be one of the supported kinds; an unknown kind is rejected rather
+  // than silently returning an empty list.
+  string kind = 2;
+  // namespace is required for namespaced kinds and must be empty for
+  // cluster-scoped kinds.
+  string namespace = 3;
+  uint32 page_size = 4;
+  string page_token = 5;
+}
+
+message ListResourcesResponse {
+  repeated KubernetesResourceSummary resources = 1;
+  string next_page_token = 2;
+}
+
+message GetResourceRequest {
+  string cluster_id = 1;
+  string kind = 2;
+  string namespace = 3;
+  string name = 4;
+}
+
+message GetResourceResponse {
+  KubernetesResource resource = 1;
+}
+
+message KubernetesEvent {
+  string namespace = 1;
+  string type = 2;
+  string reason = 3;
+  string message = 4;
+  int32 count = 5;
+  google.protobuf.Timestamp first_timestamp = 6;
+  google.protobuf.Timestamp last_timestamp = 7;
+  string involved_kind = 8;
+  string involved_namespace = 9;
+  string involved_name = 10;
+  string involved_uid = 11;
+  string reporting_component = 12;
+}
+
+message ListResourceEventsRequest {
+  string cluster_id = 1;
+  // kind and name identify the resource whose events are wanted.
+  string kind = 2;
+  string name = 3;
+  // namespace is required for namespaced kinds. For a cluster-scoped kind it may
+  // be empty, and events are then searched across all namespaces because a
+  // cluster-scoped object's events are not confined to one.
+  string namespace = 4;
+  // uid, when supplied, narrows the match to the exact object instance so events
+  // from a deleted and recreated object with the same name are not mixed in.
+  string uid = 5;
+  uint32 page_size = 6;
+  string page_token = 7;
+}
+
+message ListResourceEventsResponse {
+  repeated KubernetesEvent events = 1;
+  string next_page_token = 2;
+}
+
+message GetPodLogsRequest {
+  string cluster_id = 1;
+  string namespace = 2;
+  string pod_name = 3;
+  string container = 4;
+  // previous selects the container's previous terminated run, which is what a
+  // crash loop needs. It is rejected when the container has no previous run.
+  bool previous = 5;
+  // tail_lines defaults to 200 and is capped at 2000.
+  uint32 tail_lines = 6;
+  // since_seconds bounds how far back to read. It is an alternative to
+  // tail_lines and is capped.
+  int64 since_seconds = 7;
+}
+
+message GetPodLogsResponse {
+  string pod_name = 1;
+  string container = 2;
+  bool previous = 3;
+  // content is the log text. It is truncated to the server's byte cap.
+  string content = 4;
+  // truncated reports whether the response hit the byte cap, so a caller knows
+  // the log is incomplete rather than genuinely short.
+  bool truncated = 5;
+  int64 byte_size = 6;
+  int32 line_count = 7;
+}
+
 // KubernetesService is the console entrypoint for Kubernetes cluster access.
 // Every method requires a signed-in session with a Kubernetes role, and every
 // call is recorded in the shared audit log with its source and target cluster.
-//
-// Later stages add the resource read and write methods; this service is the
-// shared contract they extend.
 service KubernetesService {
   rpc ListClusters(ListClustersRequest) returns (ListClustersResponse) {}
+  rpc ListResources(ListResourcesRequest) returns (ListResourcesResponse) {}
+  rpc GetResource(GetResourceRequest) returns (GetResourceResponse) {}
+  rpc ListResourceEvents(ListResourceEventsRequest) returns (ListResourceEventsResponse) {}
+  rpc GetPodLogs(GetPodLogsRequest) returns (GetPodLogsResponse) {}
 }

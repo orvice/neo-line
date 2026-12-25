@@ -69,10 +69,20 @@ func toK8sConnectError(err error) error {
 		return nil
 	}
 	switch {
-	case errors.Is(err, k8s.ErrClusterIDRequired), errors.Is(err, k8s.ErrNamespaceRequired):
+	case errors.Is(err, k8s.ErrClusterIDRequired),
+		errors.Is(err, k8s.ErrNamespaceRequired),
+		errors.Is(err, k8s.ErrNamespaceNotApplicable),
+		errors.Is(err, k8s.ErrPermissionInvalid),
+		errors.Is(err, k8s.ErrKindUnsupported),
+		errors.Is(err, k8s.ErrContainerNotFound):
 		return connect.NewError(connect.CodeInvalidArgument, err)
-	case errors.Is(err, k8s.ErrPermissionInvalid):
-		return connect.NewError(connect.CodeInvalidArgument, err)
+	case errors.Is(err, k8s.ErrResourceNotFound):
+		return connect.NewError(connect.CodeNotFound, err)
+	case errors.Is(err, k8s.ErrPodLogsUnavailable):
+		// The message explains why a log could not be read (no previous run, the
+		// container is waiting) and carries no credential, so it is more useful
+		// than a generic failure.
+		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.Is(err, k8s.ErrPermissionDenied),
 		errors.Is(err, k8s.ErrClusterUnknown),
 		errors.Is(err, k8s.ErrClusterDisabled):

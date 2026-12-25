@@ -36,11 +36,27 @@ const (
 	// KubernetesServiceListClustersProcedure is the fully-qualified name of the KubernetesService's
 	// ListClusters RPC.
 	KubernetesServiceListClustersProcedure = "/neoline.v1.KubernetesService/ListClusters"
+	// KubernetesServiceListResourcesProcedure is the fully-qualified name of the KubernetesService's
+	// ListResources RPC.
+	KubernetesServiceListResourcesProcedure = "/neoline.v1.KubernetesService/ListResources"
+	// KubernetesServiceGetResourceProcedure is the fully-qualified name of the KubernetesService's
+	// GetResource RPC.
+	KubernetesServiceGetResourceProcedure = "/neoline.v1.KubernetesService/GetResource"
+	// KubernetesServiceListResourceEventsProcedure is the fully-qualified name of the
+	// KubernetesService's ListResourceEvents RPC.
+	KubernetesServiceListResourceEventsProcedure = "/neoline.v1.KubernetesService/ListResourceEvents"
+	// KubernetesServiceGetPodLogsProcedure is the fully-qualified name of the KubernetesService's
+	// GetPodLogs RPC.
+	KubernetesServiceGetPodLogsProcedure = "/neoline.v1.KubernetesService/GetPodLogs"
 )
 
 // KubernetesServiceClient is a client for the neoline.v1.KubernetesService service.
 type KubernetesServiceClient interface {
 	ListClusters(context.Context, *connect.Request[v1.ListClustersRequest]) (*connect.Response[v1.ListClustersResponse], error)
+	ListResources(context.Context, *connect.Request[v1.ListResourcesRequest]) (*connect.Response[v1.ListResourcesResponse], error)
+	GetResource(context.Context, *connect.Request[v1.GetResourceRequest]) (*connect.Response[v1.GetResourceResponse], error)
+	ListResourceEvents(context.Context, *connect.Request[v1.ListResourceEventsRequest]) (*connect.Response[v1.ListResourceEventsResponse], error)
+	GetPodLogs(context.Context, *connect.Request[v1.GetPodLogsRequest]) (*connect.Response[v1.GetPodLogsResponse], error)
 }
 
 // NewKubernetesServiceClient constructs a client for the neoline.v1.KubernetesService service. By
@@ -60,12 +76,40 @@ func NewKubernetesServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			connect.WithSchema(kubernetesServiceMethods.ByName("ListClusters")),
 			connect.WithClientOptions(opts...),
 		),
+		listResources: connect.NewClient[v1.ListResourcesRequest, v1.ListResourcesResponse](
+			httpClient,
+			baseURL+KubernetesServiceListResourcesProcedure,
+			connect.WithSchema(kubernetesServiceMethods.ByName("ListResources")),
+			connect.WithClientOptions(opts...),
+		),
+		getResource: connect.NewClient[v1.GetResourceRequest, v1.GetResourceResponse](
+			httpClient,
+			baseURL+KubernetesServiceGetResourceProcedure,
+			connect.WithSchema(kubernetesServiceMethods.ByName("GetResource")),
+			connect.WithClientOptions(opts...),
+		),
+		listResourceEvents: connect.NewClient[v1.ListResourceEventsRequest, v1.ListResourceEventsResponse](
+			httpClient,
+			baseURL+KubernetesServiceListResourceEventsProcedure,
+			connect.WithSchema(kubernetesServiceMethods.ByName("ListResourceEvents")),
+			connect.WithClientOptions(opts...),
+		),
+		getPodLogs: connect.NewClient[v1.GetPodLogsRequest, v1.GetPodLogsResponse](
+			httpClient,
+			baseURL+KubernetesServiceGetPodLogsProcedure,
+			connect.WithSchema(kubernetesServiceMethods.ByName("GetPodLogs")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // kubernetesServiceClient implements KubernetesServiceClient.
 type kubernetesServiceClient struct {
-	listClusters *connect.Client[v1.ListClustersRequest, v1.ListClustersResponse]
+	listClusters       *connect.Client[v1.ListClustersRequest, v1.ListClustersResponse]
+	listResources      *connect.Client[v1.ListResourcesRequest, v1.ListResourcesResponse]
+	getResource        *connect.Client[v1.GetResourceRequest, v1.GetResourceResponse]
+	listResourceEvents *connect.Client[v1.ListResourceEventsRequest, v1.ListResourceEventsResponse]
+	getPodLogs         *connect.Client[v1.GetPodLogsRequest, v1.GetPodLogsResponse]
 }
 
 // ListClusters calls neoline.v1.KubernetesService.ListClusters.
@@ -73,9 +117,33 @@ func (c *kubernetesServiceClient) ListClusters(ctx context.Context, req *connect
 	return c.listClusters.CallUnary(ctx, req)
 }
 
+// ListResources calls neoline.v1.KubernetesService.ListResources.
+func (c *kubernetesServiceClient) ListResources(ctx context.Context, req *connect.Request[v1.ListResourcesRequest]) (*connect.Response[v1.ListResourcesResponse], error) {
+	return c.listResources.CallUnary(ctx, req)
+}
+
+// GetResource calls neoline.v1.KubernetesService.GetResource.
+func (c *kubernetesServiceClient) GetResource(ctx context.Context, req *connect.Request[v1.GetResourceRequest]) (*connect.Response[v1.GetResourceResponse], error) {
+	return c.getResource.CallUnary(ctx, req)
+}
+
+// ListResourceEvents calls neoline.v1.KubernetesService.ListResourceEvents.
+func (c *kubernetesServiceClient) ListResourceEvents(ctx context.Context, req *connect.Request[v1.ListResourceEventsRequest]) (*connect.Response[v1.ListResourceEventsResponse], error) {
+	return c.listResourceEvents.CallUnary(ctx, req)
+}
+
+// GetPodLogs calls neoline.v1.KubernetesService.GetPodLogs.
+func (c *kubernetesServiceClient) GetPodLogs(ctx context.Context, req *connect.Request[v1.GetPodLogsRequest]) (*connect.Response[v1.GetPodLogsResponse], error) {
+	return c.getPodLogs.CallUnary(ctx, req)
+}
+
 // KubernetesServiceHandler is an implementation of the neoline.v1.KubernetesService service.
 type KubernetesServiceHandler interface {
 	ListClusters(context.Context, *connect.Request[v1.ListClustersRequest]) (*connect.Response[v1.ListClustersResponse], error)
+	ListResources(context.Context, *connect.Request[v1.ListResourcesRequest]) (*connect.Response[v1.ListResourcesResponse], error)
+	GetResource(context.Context, *connect.Request[v1.GetResourceRequest]) (*connect.Response[v1.GetResourceResponse], error)
+	ListResourceEvents(context.Context, *connect.Request[v1.ListResourceEventsRequest]) (*connect.Response[v1.ListResourceEventsResponse], error)
+	GetPodLogs(context.Context, *connect.Request[v1.GetPodLogsRequest]) (*connect.Response[v1.GetPodLogsResponse], error)
 }
 
 // NewKubernetesServiceHandler builds an HTTP handler from the service implementation. It returns
@@ -91,10 +159,42 @@ func NewKubernetesServiceHandler(svc KubernetesServiceHandler, opts ...connect.H
 		connect.WithSchema(kubernetesServiceMethods.ByName("ListClusters")),
 		connect.WithHandlerOptions(opts...),
 	)
+	kubernetesServiceListResourcesHandler := connect.NewUnaryHandler(
+		KubernetesServiceListResourcesProcedure,
+		svc.ListResources,
+		connect.WithSchema(kubernetesServiceMethods.ByName("ListResources")),
+		connect.WithHandlerOptions(opts...),
+	)
+	kubernetesServiceGetResourceHandler := connect.NewUnaryHandler(
+		KubernetesServiceGetResourceProcedure,
+		svc.GetResource,
+		connect.WithSchema(kubernetesServiceMethods.ByName("GetResource")),
+		connect.WithHandlerOptions(opts...),
+	)
+	kubernetesServiceListResourceEventsHandler := connect.NewUnaryHandler(
+		KubernetesServiceListResourceEventsProcedure,
+		svc.ListResourceEvents,
+		connect.WithSchema(kubernetesServiceMethods.ByName("ListResourceEvents")),
+		connect.WithHandlerOptions(opts...),
+	)
+	kubernetesServiceGetPodLogsHandler := connect.NewUnaryHandler(
+		KubernetesServiceGetPodLogsProcedure,
+		svc.GetPodLogs,
+		connect.WithSchema(kubernetesServiceMethods.ByName("GetPodLogs")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/neoline.v1.KubernetesService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case KubernetesServiceListClustersProcedure:
 			kubernetesServiceListClustersHandler.ServeHTTP(w, r)
+		case KubernetesServiceListResourcesProcedure:
+			kubernetesServiceListResourcesHandler.ServeHTTP(w, r)
+		case KubernetesServiceGetResourceProcedure:
+			kubernetesServiceGetResourceHandler.ServeHTTP(w, r)
+		case KubernetesServiceListResourceEventsProcedure:
+			kubernetesServiceListResourceEventsHandler.ServeHTTP(w, r)
+		case KubernetesServiceGetPodLogsProcedure:
+			kubernetesServiceGetPodLogsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -106,4 +206,20 @@ type UnimplementedKubernetesServiceHandler struct{}
 
 func (UnimplementedKubernetesServiceHandler) ListClusters(context.Context, *connect.Request[v1.ListClustersRequest]) (*connect.Response[v1.ListClustersResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("neoline.v1.KubernetesService.ListClusters is not implemented"))
+}
+
+func (UnimplementedKubernetesServiceHandler) ListResources(context.Context, *connect.Request[v1.ListResourcesRequest]) (*connect.Response[v1.ListResourcesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("neoline.v1.KubernetesService.ListResources is not implemented"))
+}
+
+func (UnimplementedKubernetesServiceHandler) GetResource(context.Context, *connect.Request[v1.GetResourceRequest]) (*connect.Response[v1.GetResourceResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("neoline.v1.KubernetesService.GetResource is not implemented"))
+}
+
+func (UnimplementedKubernetesServiceHandler) ListResourceEvents(context.Context, *connect.Request[v1.ListResourceEventsRequest]) (*connect.Response[v1.ListResourceEventsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("neoline.v1.KubernetesService.ListResourceEvents is not implemented"))
+}
+
+func (UnimplementedKubernetesServiceHandler) GetPodLogs(context.Context, *connect.Request[v1.GetPodLogsRequest]) (*connect.Response[v1.GetPodLogsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("neoline.v1.KubernetesService.GetPodLogs is not implemented"))
 }

@@ -97,7 +97,7 @@ func kubernetesPermission(procedure string) (k8s.Permission, bool) {
 		return k8s.PermissionNone, false
 	}
 	switch method {
-	case "ListClusters":
+	case "ListClusters", "ListResources", "GetResource", "ListResourceEvents", "GetPodLogs":
 		return k8s.PermissionRead, true
 	default:
 		return k8s.PermissionWrite, true

@@ -252,18 +252,23 @@ func TestMCPK8sToolAbsentWhenUnconfigured(t *testing.T) {
 	st := newK8sTestStore()
 	st.addToken("mcp_any", store.McpToken{ID: "tok", Name: "any", K8sPermission: "write", AllowedClusters: []string{k8s.EveryCluster}})
 
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	// No WithKubernetes: the feature is off.
-	Register(r, st, nil, nil, nil, nil)
-	ts := httptest.NewServer(r)
-	t.Cleanup(ts.Close)
-
-	env := &k8sEnv{store: st, url: ts.URL + "/api/mcp"}
+	env := newK8sEnvWithoutClusters(t, st)
 	session := env.client(t, "mcp_any")
 	if _, err := callTool(t, session, listClustersToolName, map[string]any{}); err == nil {
 		t.Fatal("the Kubernetes tool must not be registered without a configured cluster")
 	}
+}
+
+// newK8sEnvWithoutClusters mounts the MCP endpoint with no Kubernetes service at
+// all, which is what a deployment that never configured a cluster looks like.
+func newK8sEnvWithoutClusters(t *testing.T, st *k8sTestStore) *k8sEnv {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	Register(r, st, nil, nil, nil, nil)
+	ts := httptest.NewServer(r)
+	t.Cleanup(ts.Close)
+	return &k8sEnv{store: st, url: ts.URL + "/api/mcp"}
 }
 
 // TestMCPK8sResponseCarriesNoCredential proves the tool response has no
