@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/orvice/neo-line/internal/cloudsigma"
 	"github.com/orvice/neo-line/internal/grafanawebhook"
 	"github.com/orvice/neo-line/internal/iphistory"
 	"github.com/orvice/neo-line/internal/iprotation/executor"
@@ -29,7 +30,9 @@ import (
 // Options are variadic so existing callers are unaffected. WithGrafanaAlertQuery
 // adds the four read-only Grafana alert query tools; without it they are absent
 // rather than registered in an always-failing state.
+// WithCloudSigma adds the three read-only CloudSigma tools under the same rule.
 func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager, ipRotation *executor.Service, opts ...ServerOption) *mcp.Server {
+
 	srv := mcp.NewServer(&mcp.Implementation{Name: "neo-line", Version: "v1.0.0"}, nil)
 	t := &tools{store: st, ssh: ssh, jobs: jobs, ipHistory: ipHistory, ipRotation: ipRotation}
 	for _, opt := range opts {
@@ -213,6 +216,8 @@ func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistor
 		registerIPRotationTools(srv, st, t)
 	}
 
+	registerCloudSigmaTools(srv, st, t.cloudSigma)
+
 	// Read-only Grafana alert history. Registered last so the alert tools sit
 	// after the existing surface; nothing here writes.
 	registerGrafanaAlertTools(srv, t, st)
@@ -228,6 +233,13 @@ func WithGrafanaAlertQuery(query grafanawebhook.EventQuery) ServerOption {
 	return func(t *tools) { t.grafanaAlerts = query }
 }
 
+// WithCloudSigma registers the three read-only CloudSigma tools. A nil or
+// disabled registry adds nothing, so an unconfigured deployment does not
+// advertise the capability.
+func WithCloudSigma(registry *cloudsigma.Registry) ServerOption {
+	return func(t *tools) { t.cloudSigma = registry }
+}
+
 type tools struct {
 	store      store.Store
 	ssh        *nlssh.Runner
@@ -236,6 +248,8 @@ type tools struct {
 	ipRotation *executor.Service
 	// grafanaAlerts is nil unless the Grafana alert tools are enabled.
 	grafanaAlerts grafanawebhook.EventQuery
+	// cloudSigma is nil unless the CloudSigma read-only tools are enabled.
+	cloudSigma *cloudsigma.Registry
 }
 
 type emptyInput struct{}

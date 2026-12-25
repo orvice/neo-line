@@ -91,6 +91,15 @@ func mcpResourceType(toolName string) string {
 		return resourceTypeIPHistory
 	case strings.HasPrefix(toolName, "ssh"):
 		return "ssh"
+	// The CloudSigma read-only tools must be classified before the ip_rotation
+	// rule below, because precheck_cloudsigma_ip_rotation contains "ip_rotation"
+	// and would otherwise be filed under the rotation resource type. The two
+	// surfaces are different: this one only reads a supplier, while ip_rotation
+	// can submit a rotation. The prefix and the one precheck name are matched
+	// explicitly rather than by a loose "cloudsigma" substring, so a future
+	// CloudSigma write tool cannot inherit the read-only audit class.
+	case strings.HasPrefix(toolName, "get_cloudsigma_"), toolName == "precheck_cloudsigma_ip_rotation":
+		return "cloudsigma"
 	case strings.Contains(toolName, "ip_rotation"):
 		return "ip_rotation"
 	case strings.Contains(toolName, "notify_group"):

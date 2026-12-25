@@ -52,8 +52,9 @@ const ipRefreshHeaderName = "X-IP-Refresh-Token"
 // the IP rotation tools are then not registered.
 //
 // Options are variadic so existing callers are unaffected; they are forwarded to
-// NewServer, where WithGrafanaAlertQuery adds the read-only alert tools. The
-// auth middleware applies to those tools exactly as it does to every other one.
+// NewServer, where WithGrafanaAlertQuery adds the read-only alert tools and
+// WithCloudSigma adds the read-only CloudSigma tools. The auth middleware
+// applies to those tools exactly as it does to every other one.
 func Register(r *gin.Engine, st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager, ipRotation *executor.Service, opts ...ServerOption) {
 	server := NewServer(st, ssh, jobs, ipHistory, ipRotation, opts...)
 	// None of the tools use sampling, roots, elicitation or server-initiated

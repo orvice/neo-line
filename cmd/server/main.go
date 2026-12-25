@@ -19,6 +19,8 @@ import (
 	"github.com/orvice/neo-line/internal/archive"
 	"github.com/orvice/neo-line/internal/bootstrap"
 	"github.com/orvice/neo-line/internal/certmanager"
+	"github.com/orvice/neo-line/internal/cloudsigma"
+	"github.com/orvice/neo-line/internal/cloudsigmaapi"
 	"github.com/orvice/neo-line/internal/connectapi"
 	"github.com/orvice/neo-line/internal/grafanawebhook"
 	"github.com/orvice/neo-line/internal/iprotation"
@@ -36,6 +38,7 @@ type runtimeConfig struct {
 	Redis          redisConfig          `yaml:"redis"`
 	Archive        archiveConfig        `yaml:"archive"`
 	SSH            sshConfig            `yaml:"ssh"`
+	CloudSigma     cloudSigmaConfig     `yaml:"cloudsigma"`
 	IPHistory      ipHistoryConfig      `yaml:"ip_history"`
 	IPRotation     ipRotationConfig     `yaml:"ip_rotation"`
 	GrafanaWebhook grafanaWebhookConfig `yaml:"grafana_webhook"`
@@ -64,6 +67,21 @@ type grafanaWebhookConfig struct {
 	MaxBodyBytes int64 `yaml:"max_body_bytes"`
 	// MaxAlertsPerBatch caps alerts in one delivery. Zero uses 100.
 	MaxAlertsPerBatch int `yaml:"max_alerts_per_batch"`
+}
+
+// cloudSigmaConfig enables the CloudSigma Clark read-only surface. It is off
+// unless BindingsPath is set: the feature reaches an external supplier with a
+// protected credential, so an operator must opt in explicitly.
+//
+// The section intentionally has no field for a credential or an API URL. Credentials
+// are resolved by name from the environment (see internal/cloudsigma), and the API
+// root comes from the compiled-in region whitelist.
+type cloudSigmaConfig struct {
+	// BindingsPath is the local YAML file that declares which instances may be
+	// read. Empty disables the Admin API and the MCP tools entirely.
+	BindingsPath string `yaml:"bindings_path"`
+	// TimeoutSeconds bounds one upstream request. Zero uses the package default.
+	TimeoutSeconds int `yaml:"timeout_seconds"`
 }
 
 // ipHistoryConfig holds the DDNS IP tracking runtime parameters that are not
@@ -163,6 +181,7 @@ func main() {
 	var certRunnerCancel context.CancelFunc
 	var sshRunner *nlssh.Runner
 	var sshJobs *sshjob.Manager
+	var cloudSigmaRegistry *cloudsigma.Registry
 	var ipRotationExec *executor.Service
 	var archiver archive.Archiver = archive.Noop{}
 	var webhookHandler *grafanawebhook.Handler
@@ -202,8 +221,16 @@ func main() {
 			// side; it can never write, rotate an IP, or call a provider.
 			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner, ipMgr, ipRotationExec,
 				connectapi.WithGrafanaAlertQuery(grafanaAlertQuery))
+			// The MCP mount carries both optional capabilities: the read-only
+			// Grafana alert tools and the read-only CloudSigma tools. Neither can
+			// write, and both are absent when their engine is unconfigured.
 			mcpserver.Register(r, apiStore, sshRunner, sshJobs, ipMgr, ipRotationExec,
-				mcpserver.WithGrafanaAlertQuery(grafanaAlertQuery))
+				mcpserver.WithGrafanaAlertQuery(grafanaAlertQuery),
+				mcpserver.WithCloudSigma(cloudSigmaRegistry))
+			// The CloudSigma admin surface is a separate read-only route group.
+			if err := cloudsigmaapi.Register(r, apiStore, cloudSigmaRegistry); err != nil {
+				slog.Error("mount cloudsigma admin api", "error", err.Error())
+			}
 			// Grafana alert webhook receiver. Mounted only when a secret is
 			// configured: an endpoint that can only reject is not mounted, so
 			// operators are not misled into thinking it is live. Once mounted
@@ -290,6 +317,10 @@ func main() {
 					}
 					sshJobs = sshjob.NewManager(sshjob.NewRedisStore(rdb, sshjob.RedisStoreOptions{}), sshRunner, sshjob.Config{})
 					log.Println("async SSH jobs enabled")
+				}
+				cloudSigmaRegistry, err = newCloudSigmaRegistry(appCfg.CloudSigma)
+				if err != nil {
+					return fmt.Errorf("init cloudsigma: %w", err)
 				}
 				if err := initGrafanaWebhook(ctx, appCfg.GrafanaWebhook, mongoStore, &webhookHandler); err != nil {
 					return err
@@ -479,6 +510,36 @@ func newArchiver(cfg archiveConfig) (archive.Archiver, bool, error) {
 		BatchSize:     cfg.BatchSize,
 		FlushInterval: time.Duration(cfg.FlushIntervalSeconds) * time.Second,
 	}, slog.Default())
+}
+
+// newCloudSigmaRegistry loads the controlled local instance bindings. An empty
+// bindings_path leaves the feature disabled: the returned registry is non-nil but
+// refuses every lookup, so the Admin API and MCP tools are not mounted.
+//
+// The resolver is built from the credential references the binding file declares,
+// so the environment variables an operator must set are exactly the ones the file
+// names. A reference the file does not declare cannot be resolved at runtime.
+func newCloudSigmaRegistry(cfg cloudSigmaConfig) (*cloudsigma.Registry, error) {
+	if cfg.BindingsPath == "" {
+		return cloudsigma.LoadRegistry("", cloudsigma.RegistryOptions{})
+	}
+	refs, err := cloudsigma.DeclaredCredentialRefs(cfg.BindingsPath)
+	if err != nil {
+		return nil, err
+	}
+	resolver, err := cloudsigma.NewEnvCredentialResolver(refs...)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := cloudsigma.LoadRegistry(cfg.BindingsPath, cloudsigma.RegistryOptions{
+		Resolver: resolver,
+		Timeout:  time.Duration(cfg.TimeoutSeconds) * time.Second,
+	})
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("CloudSigma read-only surface enabled with %d binding(s)", len(registry.ServerIDs()))
+	return registry, nil
 }
 
 // bootstrapAdmin initializes the admin account from the environment.

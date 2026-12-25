@@ -211,6 +211,26 @@ Down > Critical > Warning > Unknown > Healthy
 
 详见 [Server IP 轮换 — 契约、执行与运维](./server-ip-rotation.md)。
 
+## CloudSigma Clark 只读接入与 PH1 预检
+
+**状态：** 已实现：只读客户端、PH1 预检引擎、受控本地绑定配置、Admin API 与 MCP 工具
+
+在不改动实例的前提下识别 CloudSigma Clark 公网 IPv4 的分配模式、绑定、订阅与可恢复条件，为后续换 IP 流程提供 **只读** 前置结论。**不** 购买、不停机、不改网卡、不释放 IP、不自动换 IP，也 **不** 修改 V1 换 IP 契约。
+
+已落地：
+
+- 受保护凭据引用（D2）：绑定只保存命名 `credential_ref`，运行时从 `NEOLINE_CLOUDSIGMA_<REF>_EMAIL` / `_PASSWORD` 解析；未注册、空引用、明文凭据与任意 URL 一律拒绝；凭据不进入 JSON、日志或错误
+- 区域与端点白名单（D3）：仅 Clark（`crk` → `https://crk.cloudsigma.com/api/2.0/`）。基础只读 `servers/{uuid}/`、`ips/detail/`、按需 `ips/{ip}/`；`drives/{uuid}/` 与 `subscriptions/{id}/` 仅在资源归属目标实例时按需只读，无法确认标 `unknown` 且不扩大权限
+- 双层防写护栏：构造层只生成白名单 `GET`，传输层 `RoundTripper` 独立复核；拒绝重定向、请求体、非白名单查询参数与外站主机
+- PH1 预检结论（D4）：**唯一** 允许 `change_allowed = true` 的是「身份与归属完整核实 + 确认无临时盘依赖 + `ip_v4_conf.conf == dhcp` + 无订阅冲突」的候选。`static`（含经 DHCP 下发）、`manual`、`unbound`、身份不符、存在或无法排除临时盘、`unauthorized`、不完整或未知一律 `false`，并输出 **「候选不是执行授权，也不保证获得新 IP」**
+- 分配模式只取云端 `ip_v4_conf.conf`，**禁止** 从来宾系统 DHCP 迹象推断；本地介质（`local_nvme` 等）优先于 `is_ephemeral` 标志，避免把自相矛盾的数据读成「可安全停机」
+- 受控本地绑定配置：`config.yaml` 的 `cloudsigma.bindings_path`，**默认关闭**，不写入 MongoDB；严格解码拒绝明文凭据字段、自定义 URL、重复 `server_id`、非 `crk` 区域、空/未注册 `credential_ref`
+- Admin API（仅管理员，严格 `GET`）：`/api/admin/cloudsigma/servers/:server_id`、`.../ip`、`.../precheck`。未认证 401、非管理员 403、非 GET 405、未绑定 404（均不触发上游请求）
+- MCP 工具：`get_cloudsigma_server`、`get_cloudsigma_ip_info`、`precheck_cloudsigma_ip_rotation`。入参仅 `server_id`；handler 层显式拒绝匿名上下文，即使 `MCP_ALLOW_ANONYMOUS=true` 也不能绕过
+- 脱敏与审计：响应丢弃 `vnc_password`、`meta`、`owner` 等字段；审计 `resource_type: "cloudsigma"`，不含凭据或上游原始响应
+
+详见 [CloudSigma Clark 只读接入与 PH1 预检](./cloudsigma-readonly-preflight.md)。
+
 ## 端口探测
 
 ### Monitor 通用模型

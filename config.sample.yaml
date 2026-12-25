@@ -57,6 +57,30 @@ redis:
 #   known_hosts_path: "/etc/neo-line/known_hosts"  # 启用 SSH 时必须配置
 #   insecure_skip_host_key: false             # 显式跳过主机密钥校验，仅限受信任内网/本地开发
 
+# CloudSigma Clark 只读预检（可选）。bindings_path 为空时不启用，
+# 不会挂载 Admin API 与 MCP 工具，也不影响现有服务启动。
+#
+# 绑定文件只记录受控元数据，不含任何凭据或 API URL：
+#   server_id / region / instance_uuid / credential_ref / expected_public_ipv4 / enabled
+#
+# credential_ref 是命名引用，运行时从环境变量解析：
+#   NEOLINE_CLOUDSIGMA_<REF>_EMAIL
+#   NEOLINE_CLOUDSIGMA_<REF>_PASSWORD
+# 其中 <REF> 为引用大写并把 "-" 换成 "_"。未在绑定文件中声明的引用无法解析。
+#
+# 绑定文件示例（仅虚构数据，请勿写入真实凭据）：
+#   bindings:
+#     - server_id: "srv-example-01"
+#       region: "crk"                       # 仅支持 Clark
+#       instance_uuid: "4e31777b-92b5-4633-9f31-c28443a63cfd"
+#       credential_ref: "clark-prod"        # 对应 NEOLINE_CLOUDSIGMA_CLARK_PROD_*
+#       expected_public_ipv4: "198.51.100.24"  # 可选，用于检测静默改号
+#       enabled: true                       # 仅显式 true 时生效
+#
+# cloudsigma:
+#   bindings_path: "/etc/neo-line/cloudsigma-bindings.yaml"
+#   timeout_seconds: 15                     # 单次上游请求超时，默认 15
+
 # Grafana 告警 Webhook 接收（可选）。
 #
 # 入口：POST /api/webhooks/grafana（落在既有 ^/(api|ping) 代理规则内，
