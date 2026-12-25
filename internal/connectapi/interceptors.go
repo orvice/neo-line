@@ -761,7 +761,31 @@ func nestedWriteTarget(msg any) *pb.KubernetesWriteRequestBase {
 // kubernetesOperation maps a procedure to the audit operation name the domain
 // service uses, so a denial and a success of the same call share one vocabulary.
 func kubernetesOperation(procedure string) string {
-	_, method := splitProcedure(procedure)
+	service, method := splitProcedure(procedure)
+	// The cluster-connection management surface has its own operation vocabulary.
+	// Without this arm a denial would record the raw PascalCase method name, which
+	// the audit page's actionLabels cannot map to a Chinese label, so an operator
+	// would see "CreateKubernetesCluster" instead of "创建集群连接".
+	if service == "KubernetesClusterService" {
+		switch method {
+		case "ListKubernetesClusters":
+			return k8s.OperationListClustersManagement
+		case "GetKubernetesCluster":
+			return k8s.OperationGetClusterManagement
+		case "CreateKubernetesCluster":
+			return k8s.OperationCreateCluster
+		case "UpdateKubernetesCluster":
+			return k8s.OperationUpdateCluster
+		case "DeleteKubernetesCluster":
+			return k8s.OperationDeleteCluster
+		case "TestKubernetesClusterConnection":
+			return k8s.OperationTestCluster
+		case "ParseKubeconfigContexts":
+			// Parsing is a read-only preview: it stores nothing and contacts no
+			// cluster, so it is filed as the read it is.
+			return k8s.OperationParseKubeconfigContexts
+		}
+	}
 	switch method {
 	case "ListClusters":
 		return k8s.OperationListClusters

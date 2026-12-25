@@ -1535,3 +1535,356 @@ func TestClusterAdminUpdateRejectsInvalidServerHost(t *testing.T) {
 // boolPtr returns a pointer to v, for the presence-carrying TLS flag the proto now
 // declares as optional.
 func boolPtr(v bool) *bool { return &v }
+
+// Review round 1 regressions at the Connect surface.
+
+// TestClusterAdminContextChangeIsProbed is review issue 1 scenario A end to end.
+func TestClusterAdminContextChangeIsProbed(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	first := newClusterTokenServer(t)
+	second := newClusterTokenServer(t)
+	// One document with two contexts pointing at two servers.
+	doc := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: first
+  cluster: {server: %s, certificate-authority-data: %s}
+- name: second
+  cluster: {server: %s, certificate-authority-data: %s}
+contexts:
+- name: first-ctx
+  context: {cluster: first, user: u}
+- name: second-ctx
+  context: {cluster: second, user: u}
+current-context: first-ctx
+users:
+- name: u
+  user: {token: MARKER-token}
+`, first.URL, first.caPEM(), second.URL, second.caPEM())
+
+	if _, err := env.client().CreateKubernetesCluster(context.Background(), withAuth(&pb.CreateKubernetesClusterRequest{
+		Id: "air", Name: "Air", Enabled: true, AuthType: store.KubernetesAuthKubeconfig,
+		Connection:        &pb.KubernetesClusterConnection{Kubeconfig: doc},
+		KubeconfigContext: "first-ctx",
+	}, "admin")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	// An invalid context is refused and nothing is overwritten.
+	_, err := env.client().UpdateKubernetesCluster(context.Background(), withAuth(&pb.UpdateKubernetesClusterRequest{
+		ClusterId: "air", Name: "Air", Enabled: true, AuthType: store.KubernetesAuthKubeconfig,
+		Connection:        &pb.KubernetesClusterConnection{},
+		KubeconfigContext: "ctx-missing",
+	}, "admin"))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument && connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("invalid context = %v, want a controlled refusal", err)
+	}
+	stored, getErr := env.store.clusters.GetKubernetesCluster(context.Background(), "air")
+	if getErr != nil {
+		t.Fatalf("get stored: %v", getErr)
+	}
+	if stored.KubeconfigContext != "first-ctx" {
+		t.Errorf("context = %q, want the original (a refused change must not persist)", stored.KubeconfigContext)
+	}
+
+	// A valid context moves the connection.
+	res, err := env.client().UpdateKubernetesCluster(context.Background(), withAuth(&pb.UpdateKubernetesClusterRequest{
+		ClusterId: "air", Name: "Air", Enabled: true, AuthType: store.KubernetesAuthKubeconfig,
+		Connection:        &pb.KubernetesClusterConnection{},
+		KubeconfigContext: "second-ctx",
+	}, "admin"))
+	if err != nil {
+		t.Fatalf("valid context: %v", err)
+	}
+	if got := res.Msg.GetCluster().GetKubeconfigContext(); got != "second-ctx" {
+		t.Errorf("context = %q", got)
+	}
+	if got := res.Msg.GetCluster().GetServerHost(); got != second.URL {
+		t.Errorf("server_host = %q, want the second server", got)
+	}
+}
+
+// TestClusterAdminKubeconfigReplacementResetsContext is review issue 1 scenario B.
+func TestClusterAdminKubeconfigReplacementResetsContext(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	first := newClusterTokenServer(t)
+	second := newClusterTokenServer(t)
+	oldDoc := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: first
+  cluster: {server: %s, certificate-authority-data: %s}
+- name: second
+  cluster: {server: %s, certificate-authority-data: %s}
+contexts:
+- name: first-ctx
+  context: {cluster: first, user: u}
+- name: second-ctx
+  context: {cluster: second, user: u}
+current-context: first-ctx
+users:
+- name: u
+  user: {token: MARKER-token}
+`, first.URL, first.caPEM(), second.URL, second.caPEM())
+
+	if _, err := env.client().CreateKubernetesCluster(context.Background(), withAuth(&pb.CreateKubernetesClusterRequest{
+		Id: "air", Name: "Air", Enabled: true, AuthType: store.KubernetesAuthKubeconfig,
+		Connection:        &pb.KubernetesClusterConnection{Kubeconfig: oldDoc},
+		KubeconfigContext: "first-ctx",
+	}, "admin")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	// The new document declares only new-ctx; the console sends an empty context
+	// because the operator picked "use the document's current-context".
+	newDoc := clusterKubeconfig("air", second.URL, "MARKER-new-token", second.caPEM())
+	res, err := env.client().UpdateKubernetesCluster(context.Background(), withAuth(&pb.UpdateKubernetesClusterRequest{
+		ClusterId: "air", Name: "Air", Enabled: true, AuthType: store.KubernetesAuthKubeconfig,
+		Connection:        &pb.KubernetesClusterConnection{Kubeconfig: newDoc},
+		KubeconfigContext: "",
+	}, "admin"))
+	if err != nil {
+		t.Fatalf("replace = %v (the old context name must not survive)", err)
+	}
+	if got := res.Msg.GetCluster().GetKubeconfigContext(); got != "" {
+		t.Errorf("context = %q, want empty", got)
+	}
+	if got := res.Msg.GetCluster().GetServerHost(); got != second.URL {
+		t.Errorf("server_host = %q, want the new document's endpoint", got)
+	}
+	if !res.Msg.GetCluster().GetAvailable() {
+		t.Errorf("available = false, status_error = %q", res.Msg.GetCluster().GetStatusError())
+	}
+}
+
+// TestClusterAdminAuthTypeSwitchDoesNotInheritInsecureTLS is review issue 2 at the
+// Connect surface.
+func TestClusterAdminAuthTypeSwitchDoesNotInheritInsecureTLS(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	server := newClusterTokenServer(t)
+	cert, key := clusterClientPair(t)
+
+	// Start at insecure=true with the token type.
+	if _, err := env.client().CreateKubernetesCluster(context.Background(), withAuth(&pb.CreateKubernetesClusterRequest{
+		Id: "air", Name: "Air", Enabled: true, AuthType: store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{
+			ApiServer:             server.URL,
+			InsecureSkipTlsVerify: boolPtr(true),
+			BearerToken:           "MARKER-token",
+		},
+	}, "admin")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	// Switch to mTLS with no TLS flag and no CA. The new connection must verify
+	// strictly, so against this self-signed server the probe fails — which is the
+	// proof that the old opt-out was not inherited. A successful switch here would
+	// mean verification had been silently downgraded.
+	_, err := env.client().UpdateKubernetesCluster(context.Background(), withAuth(&pb.UpdateKubernetesClusterRequest{
+		ClusterId: "air", Name: "Air", Enabled: true, AuthType: store.KubernetesAuthAPIServerClientCert,
+		Connection: &pb.KubernetesClusterConnection{ClientCert: cert, ClientKey: key},
+	}, "admin"))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("switch with no CA = %v, want failed_precondition (strict verification must apply)", err)
+	}
+	// The record is unchanged: a failed switch must not persist the new type.
+	stored, getErr := env.store.clusters.GetKubernetesCluster(context.Background(), "air")
+	if getErr != nil {
+		t.Fatalf("get stored: %v", getErr)
+	}
+	if stored.AuthType != store.KubernetesAuthAPIServerToken {
+		t.Errorf("auth_type = %q, want the original after a failed switch", stored.AuthType)
+	}
+	if !stored.InsecureSkipTLSVerify {
+		t.Error("the original record must keep its own TLS setting")
+	}
+
+	// A switch that supplies a CA must not be spuriously refused by a conflict with
+	// the old opt-out, and it must land with strict verification.
+	res, err := env.client().UpdateKubernetesCluster(context.Background(), withAuth(&pb.UpdateKubernetesClusterRequest{
+		ClusterId: "air", Name: "Air", Enabled: true, AuthType: store.KubernetesAuthAPIServerClientCert,
+		Connection: &pb.KubernetesClusterConnection{
+			ClientCert: cert,
+			ClientKey:  key,
+			CaCert:     server.caPEM(),
+		},
+	}, "admin"))
+	if err != nil {
+		t.Fatalf("switch with ca_cert = %v, want success", err)
+	}
+	if !res.Msg.GetCluster().GetCaConfigured() {
+		t.Error("ca_configured must be true")
+	}
+	if res.Msg.GetCluster().GetInsecureSkipTlsVerify() {
+		t.Error("a CA-supplied switch must verify strictly, not inherit the old opt-out")
+	}
+}
+
+// TestClusterAdminTestConnectionAuditIsNotARotation is review issue 3 part 2 at the
+// Connect surface: the audit row a test produces says no credential was rotated.
+func TestClusterAdminTestConnectionAuditIsNotARotation(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	server := newClusterTokenServer(t)
+	createTokenCluster(t, env, "air", "Air", server, "MARKER-token")
+	env.store.clearAudits()
+
+	if _, err := env.client().TestKubernetesClusterConnection(context.Background(), withAuth(&pb.TestKubernetesClusterConnectionRequest{ClusterId: "air"}, "admin")); err != nil {
+		t.Fatalf("test: %v", err)
+	}
+	entries := env.store.auditEntries()
+	if len(entries) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(entries))
+	}
+	if got := entries[0].Metadata[k8s.MetadataCredentialRotated]; got != "false" {
+		t.Errorf("credential_rotated = %q, want false", got)
+	}
+}
+
+// TestClusterAdminEditProbeDoesNotStampStoredRecord is review issue 3 part 3 at the
+// Connect surface.
+func TestClusterAdminEditProbeDoesNotStampStoredRecord(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	server := newClusterTokenServer(t)
+	createTokenCluster(t, env, "air", "Air", server, "MARKER-token")
+
+	// Clear the stamp so a refresh is observable.
+	stored, err := env.store.clusters.GetKubernetesCluster(context.Background(), "air")
+	if err != nil {
+		t.Fatalf("get stored: %v", err)
+	}
+	stored.LastVerifiedAt = nil
+	if _, err := env.store.clusters.UpdateKubernetesCluster(context.Background(), "air", stored); err != nil {
+		t.Fatalf("clear stamp: %v", err)
+	}
+
+	// An overriding probe tests a candidate, not the stored credential.
+	res, err := env.client().TestKubernetesClusterConnection(context.Background(), withAuth(&pb.TestKubernetesClusterConnectionRequest{
+		ClusterId:  "air",
+		AuthType:   store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{BearerToken: "MARKER-candidate"},
+	}, "admin"))
+	if err != nil {
+		t.Fatalf("test: %v", err)
+	}
+	if !res.Msg.GetReachable() {
+		t.Fatalf("reachable = false, summary = %q", res.Msg.GetErrorSummary())
+	}
+	if res.Msg.GetVerifiedAt() != nil {
+		t.Error("an overriding probe must not report a verification stamp")
+	}
+	after, getErr := env.store.clusters.GetKubernetesCluster(context.Background(), "air")
+	if getErr != nil {
+		t.Fatalf("get after: %v", getErr)
+	}
+	if after.LastVerifiedAt != nil {
+		t.Error("an overriding probe must not stamp the stored record")
+	}
+}
+
+// TestClusterAdminDeleteAuditKeepsMetadata is review issue 3 part 2: the delete row
+// names the deleted cluster.
+func TestClusterAdminDeleteAuditKeepsMetadata(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	server := newClusterTokenServer(t)
+	created := createTokenCluster(t, env, "air", "Air", server, "MARKER-token")
+	env.store.clearAudits()
+
+	if _, err := env.client().DeleteKubernetesCluster(context.Background(), withAuth(&pb.DeleteKubernetesClusterRequest{ClusterId: "air"}, "admin")); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	entries := env.store.auditEntries()
+	if len(entries) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(entries))
+	}
+	entry := entries[0]
+	if got := entry.Metadata[k8s.MetadataAuthType]; got != store.KubernetesAuthAPIServerToken {
+		t.Errorf("auth_type = %q, want the deleted cluster's type", got)
+	}
+	if got := entry.Metadata[k8s.MetadataServerHost]; got != created.GetServerHost() {
+		t.Errorf("server_host = %q, want %q", got, created.GetServerHost())
+	}
+	if got := entry.Metadata[k8s.MetadataEnabled]; got != "true" {
+		t.Errorf("enabled = %q, want true", got)
+	}
+}
+
+// TestClusterAdminDenialAuditUsesDomainOperations is review issue 4 part 3: a denied
+// management call records a domain action name the audit page can label.
+func TestClusterAdminDenialAuditUsesDomainOperations(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	server := newClusterTokenServer(t)
+	createTokenCluster(t, env, "air", "Air", server, "MARKER-token")
+
+	calls := map[string]struct {
+		action string
+		invoke func() error
+	}{
+		"CreateKubernetesCluster": {
+			action: k8s.OperationCreateCluster,
+			invoke: func() error {
+				_, err := env.client().CreateKubernetesCluster(context.Background(), withAuth(&pb.CreateKubernetesClusterRequest{
+					Id: "new", Name: "New", Enabled: true, AuthType: store.KubernetesAuthAPIServerToken,
+					Connection: tokenConnection(server, "MARKER-token"),
+				}, "viewer"))
+				return err
+			},
+		},
+		"UpdateKubernetesCluster": {
+			action: k8s.OperationUpdateCluster,
+			invoke: func() error {
+				_, err := env.client().UpdateKubernetesCluster(context.Background(), withAuth(&pb.UpdateKubernetesClusterRequest{
+					ClusterId: "air", Name: "Air", Enabled: true, AuthType: store.KubernetesAuthAPIServerToken,
+					Connection: &pb.KubernetesClusterConnection{},
+				}, "viewer"))
+				return err
+			},
+		},
+		"DeleteKubernetesCluster": {
+			action: k8s.OperationDeleteCluster,
+			invoke: func() error {
+				_, err := env.client().DeleteKubernetesCluster(context.Background(), withAuth(&pb.DeleteKubernetesClusterRequest{ClusterId: "air"}, "viewer"))
+				return err
+			},
+		},
+		"TestKubernetesClusterConnection": {
+			action: k8s.OperationTestCluster,
+			invoke: func() error {
+				_, err := env.client().TestKubernetesClusterConnection(context.Background(), withAuth(&pb.TestKubernetesClusterConnectionRequest{ClusterId: "air"}, "viewer"))
+				return err
+			},
+		},
+	}
+
+	for name, tc := range calls {
+		t.Run(name, func(t *testing.T) {
+			env.store.clearAudits()
+			if err := tc.invoke(); connect.CodeOf(err) != connect.CodePermissionDenied {
+				t.Fatalf("%s as viewer = %v, want permission_denied", name, err)
+			}
+			entries := env.store.auditEntries()
+			if len(entries) != 1 {
+				t.Fatalf("audit rows = %d, want 1", len(entries))
+			}
+			if got := entries[0].Action; got != tc.action {
+				t.Errorf("action = %q, want %q (the audit page labels by this name)", got, tc.action)
+			}
+		})
+	}
+}
+
+// TestClusterAdminRejectsServerPath proves review issue 4 part 1 through the RPC.
+func TestClusterAdminRejectsServerPath(t *testing.T) {
+	env := newClusterAdminEnv(t)
+	server := newClusterTokenServer(t)
+
+	_, err := env.client().CreateKubernetesCluster(context.Background(), withAuth(&pb.CreateKubernetesClusterRequest{
+		Id: "air", Name: "Air", Enabled: true, AuthType: store.KubernetesAuthAPIServerToken,
+		Connection: &pb.KubernetesClusterConnection{
+			ApiServer:   server.URL + "/subpath",
+			BearerToken: "MARKER-token",
+		},
+	}, "admin"))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("create with a path = %v, want invalid_argument", err)
+	}
+}

@@ -78,6 +78,9 @@ const actionLabels: Record<string, string> = {
   update_cluster: "更新集群连接",
   delete_cluster: "删除集群连接",
   test_cluster_connection: "测试集群连接",
+  list_cluster_connections: "列出集群连接",
+  get_cluster_connection: "读取集群连接详情",
+  parse_kubeconfig_contexts: "解析 kubeconfig Context",
 }
 
 const resourceTypeLabels: Record<string, string> = {

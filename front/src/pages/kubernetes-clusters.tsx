@@ -194,7 +194,7 @@ export function KubernetesClustersPage() {
       <Card className="py-0">
         <CardContent className="px-0">
           {clustersQuery.isLoading ? (
-            <TableSkeleton rows={4} columns={8} />
+            <TableSkeleton rows={4} columns={7} />
           ) : clustersQuery.isError ? (
             <div className="text-destructive flex flex-col items-center gap-2 p-10 text-center text-sm">
               <span>

@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/orvice/neo-line/internal/store"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"k8s.io/client-go/rest"
 )
 
 // The KON-352 domain tests: the credential-preserving merge and the cluster
@@ -1072,3 +1074,528 @@ func mustRecord(st *fakeClusterStore, id string) store.KubernetesCluster {
 	record, _ := st.get(id)
 	return record
 }
+
+// Review round 1 regressions.
+//
+// Four defects found by independent review: a context change that bypassed the
+// probe, a TLS setting inherited across an auth-type switch, three audit and
+// stamp-lifecycle errors, and two validation gaps.
+
+// multiContextKubeconfig builds a document with two contexts pointing at two
+// servers, so a context change is observable as a different endpoint.
+func multiContextKubeconfig(name, firstURL, secondURL, token string) string {
+	return fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: first
+  cluster: {server: %s, insecure-skip-tls-verify: true}
+- name: second
+  cluster: {server: %s, insecure-skip-tls-verify: true}
+contexts:
+- name: first-ctx
+  context: {cluster: first, user: u}
+- name: second-ctx
+  context: {cluster: second, user: u}
+current-context: first-ctx
+users:
+- name: u
+  user: {token: %s}
+`, firstURL, secondURL, token)
+}
+
+// TestMergeClusterUpdateContextChangeForcesRotation is review issue 1 scenario A:
+// changing only the context is a connection change.
+func TestMergeClusterUpdateContextChangeForcesRotation(t *testing.T) {
+	doc := multiContextKubeconfig("air", "https://first.example.test:6443", "https://second.example.test:6443", "MARKER-token")
+	existing := store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		Kubeconfig: doc, KubeconfigContext: "first-ctx",
+		ServerHost: "https://first.example.test:6443",
+	}
+
+	// A different context is a rotation.
+	merged, rotated, err := MergeClusterUpdate(existing, ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		KubeconfigContext: "second-ctx",
+	})
+	if err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	if !rotated {
+		t.Error("a context change must be a rotation, so the probe runs")
+	}
+	if merged.KubeconfigContext != "second-ctx" {
+		t.Errorf("context = %q, want the new one", merged.KubeconfigContext)
+	}
+	if merged.ServerHost != "https://second.example.test:6443" {
+		t.Errorf("server_host = %q, want the second context's endpoint", merged.ServerHost)
+	}
+
+	// The same context is not.
+	if _, rotated, err := MergeClusterUpdate(existing, ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		KubeconfigContext: "first-ctx",
+	}); err != nil {
+		t.Fatalf("merge: %v", err)
+	} else if rotated {
+		t.Error("restating the same context must not be a rotation")
+	}
+
+	// No context supplied at all is not.
+	if _, rotated, err := MergeClusterUpdate(existing, ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+	}); err != nil {
+		t.Fatalf("merge: %v", err)
+	} else if rotated {
+		t.Error("omitting the context must not be a rotation")
+	}
+}
+
+// TestManagerContextChangeProbesAndFailsClosed is review issue 1 scenario A end to
+// end: an invalid context is refused without touching the stored record or the live
+// client, and a valid one moves the connection.
+func TestManagerContextChangeProbesAndFailsClosed(t *testing.T) {
+	first := newFakeAPIServer(t, "first")
+	second := newFakeAPIServer(t, "second")
+	doc := multiContextKubeconfig("air", first.URL, second.URL, "MARKER-token")
+
+	m, st, reg := managerFor(t, nil)
+	// The real probe is required here: a stub accepts any spec, so it could not show
+	// that an unresolvable context is refused.
+	m.probe = ProbeConnection
+	st.seed(store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		Kubeconfig: doc, KubeconfigContext: "first-ctx",
+		ServerHost: first.URL,
+	})
+	if err := reg.Upsert(mustRecord(st, "air")); err != nil {
+		t.Fatalf("seed registry: %v", err)
+	}
+	before, _ := st.get("air")
+
+	// An invalid context is refused by the probe, and nothing is overwritten.
+	if _, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		KubeconfigContext: "ctx-missing",
+	}); !errors.Is(err, ErrContextNotFound) {
+		t.Fatalf("invalid context = %v, want ErrContextNotFound", err)
+	}
+	unchanged, _ := st.get("air")
+	if unchanged.KubeconfigContext != before.KubeconfigContext {
+		t.Errorf("a refused context change must not be persisted, got %q", unchanged.KubeconfigContext)
+	}
+	if _, err := reg.Get("air"); err != nil {
+		t.Errorf("the live client must survive a refused context change: %v", err)
+	}
+
+	// A valid context moves the connection and stamps it.
+	view, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		KubeconfigContext: "second-ctx",
+	})
+	if err != nil {
+		t.Fatalf("valid context: %v", err)
+	}
+	if view.KubeconfigContext != "second-ctx" {
+		t.Errorf("context = %q, want second-ctx", view.KubeconfigContext)
+	}
+	if view.ServerHost != second.URL {
+		t.Errorf("server_host = %q, want the second server", view.ServerHost)
+	}
+}
+
+// TestManagerKubeconfigReplacementResetsContext is review issue 1 scenario B: a new
+// document replaces the context selection rather than inheriting the old name.
+func TestManagerKubeconfigReplacementResetsContext(t *testing.T) {
+	first := newFakeAPIServer(t, "first")
+	second := newFakeAPIServer(t, "second")
+	oldDoc := multiContextKubeconfig("air", first.URL, second.URL, "MARKER-token")
+
+	m, st, _ := managerFor(t, nil)
+	st.seed(store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		Kubeconfig: oldDoc, KubeconfigContext: "first-ctx",
+		ServerHost: first.URL,
+	})
+
+	// The replacement document declares only new-ctx as its current-context.
+	newDoc := kubeconfigDocFor("air", second.URL, "MARKER-new-token", "new-ctx", second.caPEM())
+	view, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		Kubeconfig: newDoc,
+		// The console sends an empty context when the operator picked "use the
+		// document's current-context".
+		KubeconfigContext: "",
+	})
+	if err != nil {
+		t.Fatalf("replace: %v (the old context name must not survive)", err)
+	}
+	if view.KubeconfigContext != "" {
+		t.Errorf("context = %q, want empty so the new current-context applies", view.KubeconfigContext)
+	}
+	if view.ServerHost != second.URL {
+		t.Errorf("server_host = %q, want the new document's endpoint", view.ServerHost)
+	}
+	if !view.Available {
+		t.Errorf("available = false, status_error = %q (the new current-context must resolve)", view.StatusError)
+	}
+}
+
+// TestManagerAuthTypeSwitchDoesNotInheritInsecureTLS is review issue 2: a switch
+// must not carry the previous connection's verification opt-out across.
+func TestManagerAuthTypeSwitchDoesNotInheritInsecureTLS(t *testing.T) {
+	server := newFakeAPIServer(t, "air")
+	cert, key := clientPair(t)
+
+	t.Run("without ca_cert the new connection verifies strictly", func(t *testing.T) {
+		m, st, _ := managerFor(t, nil)
+		st.seed(store.KubernetesCluster{
+			ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+			ServerHost: server.URL, BearerToken: "MARKER-token",
+			InsecureSkipTLSVerify: true,
+		})
+
+		var probed ConnectionSpec
+		m.probe = func(_ context.Context, spec ConnectionSpec) (ProbeResult, error) {
+			probed = spec
+			return ProbeResult{Reachable: true, ServerVersion: "v1.31.0", ServerHost: spec.ServerHost}, nil
+		}
+		merged, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+			ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerClientCert, Enabled: true,
+			ClientCert: cert, ClientKey: key,
+		})
+		if err != nil {
+			t.Fatalf("switch: %v", err)
+		}
+		if probed.InsecureSkipTLSVerify {
+			t.Error("the probe must verify strictly: the old opt-out must not be inherited")
+		}
+		if merged.InsecureSkipTLSVerify {
+			t.Error("the stored record must not inherit the old opt-out")
+		}
+	})
+
+	t.Run("with ca_cert the switch is not spuriously refused", func(t *testing.T) {
+		m, st, _ := managerFor(t, nil)
+		st.seed(store.KubernetesCluster{
+			ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+			ServerHost: server.URL, BearerToken: "MARKER-token",
+			InsecureSkipTLSVerify: true,
+		})
+		m.probe = probeFunc(nil)
+
+		// A CA plus an inherited true would be ErrTLSConfigConflict. The switch must
+		// not produce that.
+		view, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+			ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerClientCert, Enabled: true,
+			ClientCert: cert, ClientKey: key, CACert: server.caPEM(),
+		})
+		if err != nil {
+			t.Fatalf("switch with ca_cert = %v, want success", err)
+		}
+		if view.InsecureSkipTLSVerify {
+			t.Error("the record must verify strictly when a CA is supplied")
+		}
+		if !view.CAConfigured {
+			t.Error("ca_configured must be true")
+		}
+	})
+}
+
+// TestManagerAuditSurvivesNilStore is review issue 3 part 1: an unauthorized call on
+// an unwired manager must not panic.
+func TestManagerAuditSurvivesNilStore(t *testing.T) {
+	sink := &captureSink{}
+	m := NewClusterManager(nil, nil, sink)
+	// A non-admin principal is rejected before Configured() is consulted, which is
+	// exactly the path that used to dereference the nil store.
+	notAdmin := Principal{Source: SourceAPI, Role: RoleK8sViewer, Permission: PermissionRead}
+
+	// None of these may panic.
+	if _, err := m.UpdateCluster(context.Background(), notAdmin, "air", ClusterInput{}); !errors.Is(err, ErrPermissionDenied) {
+		t.Errorf("update = %v, want ErrPermissionDenied", err)
+	}
+	if err := m.DeleteCluster(context.Background(), notAdmin, "air"); !errors.Is(err, ErrPermissionDenied) {
+		t.Errorf("delete = %v, want ErrPermissionDenied", err)
+	}
+	if _, err := m.TestConnection(context.Background(), notAdmin, "air", ClusterInput{}); !errors.Is(err, ErrPermissionDenied) {
+		t.Errorf("test = %v, want ErrPermissionDenied", err)
+	}
+	// The denials were still audited.
+	if got := len(sink.entries()); got == 0 {
+		t.Error("a denial on an unwired manager must still be audited")
+	}
+}
+
+// TestManagerTestConnectionAuditReportsNoRotation is review issue 3 part 2: a test
+// never rotates a credential.
+func TestManagerTestConnectionAuditReportsNoRotation(t *testing.T) {
+	m, _, _ := managerFor(t, nil)
+	sink := m.audit.(*captureSink)
+	if _, err := m.CreateCluster(context.Background(), adminTestPrincipal(), tokenInput("air", "Air")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	sink.stored = nil
+
+	if _, err := m.TestConnection(context.Background(), adminTestPrincipal(), "air", ClusterInput{}); err != nil {
+		t.Fatalf("test: %v", err)
+	}
+	entries := sink.entries()
+	if len(entries) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(entries))
+	}
+	if got := entries[0].Metadata[MetadataCredentialRotated]; got != "false" {
+		t.Errorf("credential_rotated = %q, want false (a test never rotates)", got)
+	}
+}
+
+// TestManagerEditProbeDoesNotStampStoredRecord is review issue 3 part 3: an edit
+// probe of an unsaved candidate must not claim the stored credential was verified.
+func TestManagerEditProbeDoesNotStampStoredRecord(t *testing.T) {
+	m, st, _ := managerFor(t, nil)
+	if _, err := m.CreateCluster(context.Background(), adminTestPrincipal(), tokenInput("air", "Air")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// Clear the stamp so a refresh would be visible.
+	record, _ := st.get("air")
+	record.LastVerifiedAt = nil
+	st.seed(record)
+	st.mu.Lock()
+	st.touchCalls = 0
+	st.mu.Unlock()
+
+	// An edit probe that overrides the credential tests a candidate, not the stored
+	// record.
+	result, err := m.TestConnection(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+		AuthType: store.KubernetesAuthAPIServerToken, BearerToken: "MARKER-candidate-token",
+	})
+	if err != nil {
+		t.Fatalf("test: %v", err)
+	}
+	if !result.Probe.Reachable {
+		t.Error("the candidate must be reachable")
+	}
+	if result.VerifiedAt != nil {
+		t.Error("an overriding probe must not report a verification stamp")
+	}
+	if st.touchCalls != 0 {
+		t.Errorf("touch calls = %d, want 0 (the stored record was not tested)", st.touchCalls)
+	}
+	stored, _ := st.get("air")
+	if stored.LastVerifiedAt != nil {
+		t.Error("an overriding probe must not stamp the stored record")
+	}
+
+	// A probe with no overrides does stamp it.
+	st.mu.Lock()
+	st.touchCalls = 0
+	st.mu.Unlock()
+	result, err = m.TestConnection(context.Background(), adminTestPrincipal(), "air", ClusterInput{})
+	if err != nil {
+		t.Fatalf("plain test: %v", err)
+	}
+	if result.VerifiedAt == nil {
+		t.Error("a plain probe must report a stamp")
+	}
+	if st.touchCalls != 1 {
+		t.Errorf("touch calls = %d, want 1", st.touchCalls)
+	}
+}
+
+// TestManagerDeleteAuditKeepsMetadata is review issue 3 part 2: the delete row names
+// the deleted cluster rather than an empty record.
+func TestManagerDeleteAuditKeepsMetadata(t *testing.T) {
+	m, _, _ := managerFor(t, nil)
+	sink := m.audit.(*captureSink)
+	created, err := m.CreateCluster(context.Background(), adminTestPrincipal(), tokenInput("air", "Air"))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	sink.stored = nil
+
+	if err := m.DeleteCluster(context.Background(), adminTestPrincipal(), "air"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	entries := sink.entries()
+	if len(entries) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(entries))
+	}
+	entry := entries[0]
+	if entry.Action != OperationDeleteCluster {
+		t.Errorf("action = %q", entry.Action)
+	}
+	if got := entry.Metadata[MetadataAuthType]; got != store.KubernetesAuthAPIServerToken {
+		t.Errorf("auth_type = %q, want the deleted cluster's type", got)
+	}
+	if got := entry.Metadata[MetadataServerHost]; got != created.ServerHost {
+		t.Errorf("server_host = %q, want %q", got, created.ServerHost)
+	}
+	if got := entry.Metadata[MetadataEnabled]; got != "true" {
+		t.Errorf("enabled = %q, want true (the record was enabled)", got)
+	}
+}
+
+// TestAPIServerRejectsNonRootPath is review issue 4 part 1.
+func TestAPIServerRejectsNonRootPath(t *testing.T) {
+	for _, host := range []string{
+		"https://air.example.test:6443/subpath",
+		"https://air.example.test:6443/k8s/clusters/c-1",
+	} {
+		if _, err := BuildRESTConfig(ConnectionSpec{
+			ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+			ServerHost: host, BearerToken: "MARKER-token",
+		}); !errors.Is(err, ErrAPIServerInvalid) {
+			t.Errorf("build(%q) = %v, want ErrAPIServerInvalid", host, err)
+		}
+	}
+	// A bare root path is still accepted: it is the same endpoint written explicitly.
+	if _, err := BuildRESTConfig(ConnectionSpec{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		ServerHost: "https://air.example.test:6443/", BearerToken: "MARKER-token",
+	}); err != nil {
+		t.Errorf("a root path must be accepted: %v", err)
+	}
+}
+
+// TestKubeconfigRejectsImpersonateUID is review issue 4 part 2.
+func TestKubeconfigRejectsImpersonateUID(t *testing.T) {
+	doc := `apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster: {server: "https://air.example.test"}
+contexts:
+- name: c
+  context: {cluster: c, user: u}
+current-context: c
+users:
+- name: u
+  user:
+    token: MARKER-token
+    as-uid: "1000"
+`
+	_, err := BuildRESTConfig(ConnectionSpec{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		Kubeconfig: doc,
+	})
+	if !errors.Is(err, ErrKubeconfigUnsafe) {
+		t.Fatalf("build = %v, want ErrKubeconfigUnsafe for as-uid", err)
+	}
+}
+
+// TestKubeconfigRejectsSingleSidedClientCert is review issue 4 part 2: a certificate
+// without its key is refused before any request.
+func TestKubeconfigRejectsSingleSidedClientCert(t *testing.T) {
+	cert, _ := clientPair(t)
+	// clientcmd only reads inline data through the *-data fields, so the document is
+	// written as base64.
+	encoded := base64Std(cert)
+	doc := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster: {server: "https://air.example.test", insecure-skip-tls-verify: true}
+contexts:
+- name: c
+  context: {cluster: c, user: u}
+current-context: c
+users:
+- name: u
+  user:
+    client-certificate-data: %s
+`, encoded)
+	_, err := BuildRESTConfig(ConnectionSpec{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		Kubeconfig: doc,
+	})
+	// Either sentinel is acceptable here: the point is that the document is refused
+	// before a request is attempted. clientcmd itself rejects an unmatched pair, and
+	// checkUsable refuses it too when it is reached — see
+	// TestCheckUsableRequiresBothHalvesOfAClientPair.
+	if err == nil {
+		t.Fatal("a certificate without its key must be refused")
+	}
+	if !errors.Is(err, ErrCredentialUnavailable) && !errors.Is(err, ErrKubeconfigInvalid) {
+		t.Fatalf("build = %v, want a controlled sentinel", err)
+	}
+}
+
+// TestCheckUsableRequiresBothHalvesOfAClientPair is review issue 4 part 2 at the
+// unit level: a config carrying a certificate and no key is not "usable".
+func TestCheckUsableRequiresBothHalvesOfAClientPair(t *testing.T) {
+	certOnly := &rest.Config{Host: "https://air.example.test"}
+	certOnly.CertData = []byte("MARKER-cert")
+	if err := checkUsable(certOnly); !errors.Is(err, ErrCredentialUnavailable) {
+		t.Errorf("cert without key = %v, want ErrCredentialUnavailable", err)
+	}
+
+	keyOnly := &rest.Config{Host: "https://air.example.test"}
+	keyOnly.KeyData = []byte("MARKER-key")
+	if err := checkUsable(keyOnly); !errors.Is(err, ErrCredentialUnavailable) {
+		t.Errorf("key without cert = %v, want ErrCredentialUnavailable", err)
+	}
+
+	both := &rest.Config{Host: "https://air.example.test"}
+	both.CertData = []byte("MARKER-cert")
+	both.KeyData = []byte("MARKER-key")
+	if err := checkUsable(both); err != nil {
+		t.Errorf("a complete pair = %v, want nil", err)
+	}
+}
+
+// TestKubeconfigRejectsExtensions is review issue 4 part 2: top-level and context
+// extensions are refused.
+func TestKubeconfigRejectsExtensions(t *testing.T) {
+	base := `apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster: {server: "https://air.example.test"}
+contexts:
+- name: c
+  context: {cluster: c, user: u}
+current-context: c
+users:
+- name: u
+  user: {token: MARKER-token}
+%s
+`
+	cases := map[string]string{
+		"top-level extension": "\nextensions:\n- name: plugin\n  extension: {x: 1}",
+		"context extension":   "",
+	}
+	for name, extra := range cases {
+		t.Run(name, func(t *testing.T) {
+			doc := fmt.Sprintf(base, extra)
+			if name == "context extension" {
+				doc = `apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster: {server: "https://air.example.test"}
+contexts:
+- name: c
+  context:
+    cluster: c
+    user: u
+    extensions:
+    - name: plugin
+      extension: {x: 1}
+current-context: c
+users:
+- name: u
+  user: {token: MARKER-token}
+`
+			}
+			if _, err := BuildRESTConfig(ConnectionSpec{
+				ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+				Kubeconfig: doc,
+			}); !errors.Is(err, ErrKubeconfigUnsafe) {
+				t.Errorf("build = %v, want ErrKubeconfigUnsafe", err)
+			}
+		})
+	}
+}
+
+// base64Std encodes a PEM document the way a kubeconfig's *-data field expects.
+func base64Std(pemText string) string { return base64.StdEncoding.EncodeToString([]byte(pemText)) }

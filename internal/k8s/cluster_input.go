@@ -240,7 +240,19 @@ func MergeClusterUpdate(existing store.KubernetesCluster, in ClusterInput) (stor
 	// Rotating is decided from the submission, not by comparing the merged record
 	// with the stored one: a caller that re-submits the same token is asking for a
 	// rotation and should get one, including a fresh verification stamp.
-	rotated := authChanged || serverChanged || in.carriesCredentialFor(targetAuth) ||
+	//
+	// A kubeconfig context change counts too. Selecting a different context inside
+	// the same document selects a different endpoint and often a different
+	// credential, so it is a connection change: without this the console could
+	// point a cluster at a context that does not exist and the RPC would report
+	// success while the live clientset silently went unavailable.
+	contextChanged := targetAuth == store.KubernetesAuthKubeconfig &&
+		strings.TrimSpace(in.Kubeconfig) == "" &&
+		strings.TrimSpace(in.KubeconfigContext) != "" &&
+		strings.TrimSpace(in.KubeconfigContext) != strings.TrimSpace(existing.KubeconfigContext)
+
+	rotated := authChanged || serverChanged || contextChanged ||
+		in.carriesCredentialFor(targetAuth) ||
 		in.tlsExplicitlyChanged(existing.InsecureSkipTLSVerify)
 
 	if authChanged {
@@ -250,18 +262,31 @@ func MergeClusterUpdate(existing store.KubernetesCluster, in ClusterInput) (stor
 		merged.Kubeconfig, merged.BearerToken = "", ""
 		merged.ClientCert, merged.ClientKey = "", ""
 		merged.CACert = ""
+		merged.KubeconfigContext = ""
 		// The stored TLS opt-out belongs to the old connection. It is reset here and
 		// re-resolved below from the submission, so switching to a type that
 		// inherits nothing cannot carry the previous endpoint's setting across.
+		//
+		// The resolution below reads merged.InsecureSkipTLSVerify, not
+		// existing.InsecureSkipTLSVerify: inheriting the old value here would
+		// silently downgrade a new connection to unverified TLS, or spuriously
+		// conflict with a CA bundle supplied for the new type.
 		merged.InsecureSkipTLSVerify = false
 	}
 
 	switch targetAuth {
 	case store.KubernetesAuthKubeconfig:
 		if raw := in.Kubeconfig; strings.TrimSpace(raw) != "" {
+			// A replacement document is a different cluster: its context selection is
+			// whatever the submission says, and an empty value means "use the new
+			// document's current-context". Keeping the stored context here would
+			// resolve a name that may not exist in the new document, which fails on
+			// every subsequent use.
 			merged.Kubeconfig = raw
-		}
-		if ctx := strings.TrimSpace(in.KubeconfigContext); ctx != "" {
+			merged.KubeconfigContext = strings.TrimSpace(in.KubeconfigContext)
+		} else if ctx := strings.TrimSpace(in.KubeconfigContext); ctx != "" {
+			// Same document, different context: an ordinary field update. The probe
+			// that contextChanged forces is what proves the name resolves.
 			merged.KubeconfigContext = ctx
 		}
 	case store.KubernetesAuthAPIServerToken:
@@ -271,7 +296,7 @@ func MergeClusterUpdate(existing store.KubernetesCluster, in ClusterInput) (stor
 		if ca := strings.TrimSpace(in.CACert); ca != "" {
 			merged.CACert = ca
 		}
-		merged.InsecureSkipTLSVerify = in.insecureSkipVerify(existing.InsecureSkipTLSVerify)
+		merged.InsecureSkipTLSVerify = in.insecureSkipVerify(merged.InsecureSkipTLSVerify)
 		merged.KubeconfigContext = ""
 	case store.KubernetesAuthAPIServerClientCert:
 		cert, key := strings.TrimSpace(in.ClientCert), strings.TrimSpace(in.ClientKey)
@@ -288,7 +313,7 @@ func MergeClusterUpdate(existing store.KubernetesCluster, in ClusterInput) (stor
 		if ca := strings.TrimSpace(in.CACert); ca != "" {
 			merged.CACert = ca
 		}
-		merged.InsecureSkipTLSVerify = in.insecureSkipVerify(existing.InsecureSkipTLSVerify)
+		merged.InsecureSkipTLSVerify = in.insecureSkipVerify(merged.InsecureSkipTLSVerify)
 		merged.KubeconfigContext = ""
 	}
 

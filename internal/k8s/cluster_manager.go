@@ -31,6 +31,18 @@ const (
 	OperationUpdateCluster = "update_cluster"
 	OperationDeleteCluster = "delete_cluster"
 	OperationTestCluster   = "test_cluster_connection"
+	// OperationListClustersManagement is the management-side listing. It is
+	// distinct from OperationListClusters, which the resource-access surface uses:
+	// the two read different things (every stored connection, including unusable
+	// ones, versus the caller's usable clusters), and an audit filter that
+	// conflated them could not tell an administrator's inventory from a viewer's
+	// cluster picker.
+	OperationListClustersManagement = "list_cluster_connections"
+	// OperationGetClusterManagement is the single-cluster management read.
+	OperationGetClusterManagement = "get_cluster_connection"
+	// OperationParseKubeconfigContexts is the kubeconfig context preview. It is a
+	// read-only operation: it stores nothing and contacts no cluster.
+	OperationParseKubeconfigContexts = "parse_kubeconfig_contexts"
 )
 
 // Cluster management audit metadata keys beyond the shared subject fields.
@@ -328,9 +340,19 @@ func (m *ClusterManager) DeleteCluster(ctx context.Context, p Principal, id stri
 		m.auditCluster(ctx, p, OperationDeleteCluster, id, ClusterInput{}, false, err, false)
 		return err
 	}
+	// The stored record is handed to the audit writer so the row can name the
+	// cluster's real auth type, enabled flag and host. Re-reading it after the
+	// delete would fail, leaving every delete row with empty metadata.
+	deleted := ClusterInput{
+		ID:         existing.ID,
+		Name:       existing.Name,
+		AuthType:   existing.AuthType,
+		Enabled:    existing.Enabled,
+		ServerHost: existing.ServerHost,
+	}
 	if err := m.store.DeleteKubernetesCluster(ctx, id); err != nil {
 		err = clusterStoreError(err)
-		m.auditCluster(ctx, p, OperationDeleteCluster, id, ClusterInput{}, false, err, false)
+		m.auditCluster(ctx, p, OperationDeleteCluster, id, deleted, false, err, false)
 		return err
 	}
 	m.registry.Remove(id)
@@ -338,7 +360,7 @@ func (m *ClusterManager) DeleteCluster(ctx context.Context, p Principal, id stri
 		m.logger.InfoContext(ctx, "kubernetes cluster deleted",
 			"cluster_id", id, "auth_type", existing.AuthType)
 	}
-	m.auditCluster(ctx, p, OperationDeleteCluster, id, ClusterInput{}, true, nil, false)
+	m.auditCluster(ctx, p, OperationDeleteCluster, id, deleted, true, nil, false)
 	return nil
 }
 
@@ -365,7 +387,7 @@ func (m *ClusterManager) TestConnection(ctx context.Context, p Principal, id str
 	}
 	id = strings.TrimSpace(id)
 
-	spec, persisted, err := m.testSpec(ctx, id, in)
+	spec, persisted, overridden, err := m.testSpec(ctx, id, in)
 	if err != nil {
 		m.auditCluster(ctx, p, OperationTestCluster, id, in, false, err, false)
 		return ClusterTestResult{}, err
@@ -373,16 +395,22 @@ func (m *ClusterManager) TestConnection(ctx context.Context, p Principal, id str
 
 	result, probeErr := m.probe(ctx, spec)
 	if probeErr != nil {
-		m.auditCluster(ctx, p, OperationTestCluster, id, in, false, probeErr, persisted)
+		// A test never rotates a credential: it reads one, or probes a candidate
+		// without saving it. Recording a rotation here would tell the audit page a
+		// credential was replaced when nothing was written.
+		m.auditCluster(ctx, p, OperationTestCluster, id, in, false, probeErr, false)
 		return ClusterTestResult{Probe: result}, probeErr
 	}
 
+	// The stamp is only refreshed when the probe tested exactly the stored
+	// connection. An edit-mode probe that overrode any connection field tested a
+	// candidate the operator has not saved yet, so stamping the stored record would
+	// claim the old, possibly broken credential was just verified.
 	var verifiedAt *time.Time
-	if persisted {
-		// A probe of a stored cluster records the stamp. The write is best-effort
-		// for the response: the probe already succeeded, and failing the call
-		// because a timestamp could not be written would report the connection as
-		// broken when it is not.
+	if persisted && !overridden {
+		// The write is best-effort for the response: the probe already succeeded, and
+		// failing the call because a timestamp could not be written would report the
+		// connection as broken when it is not.
 		at := MarkVerified(m.now())
 		if err := m.store.TouchKubernetesClusterVerifiedAt(ctx, id, at); err != nil {
 			if m.logger != nil {
@@ -399,8 +427,8 @@ func (m *ClusterManager) TestConnection(ctx context.Context, p Principal, id str
 		}
 	}
 	m.logCluster(ctx, "kubernetes cluster connection tested",
-		store.KubernetesCluster{ID: id, AuthType: spec.AuthType}, result, persisted)
-	m.auditCluster(ctx, p, OperationTestCluster, id, in, true, nil, persisted)
+		store.KubernetesCluster{ID: id, AuthType: spec.AuthType}, result, false)
+	m.auditCluster(ctx, p, OperationTestCluster, id, in, true, nil, false)
 	return ClusterTestResult{Probe: result, VerifiedAt: verifiedAt}, nil
 }
 
@@ -413,7 +441,12 @@ type ClusterTestResult struct {
 }
 
 // testSpec resolves which connection a test should probe.
-func (m *ClusterManager) testSpec(ctx context.Context, id string, in ClusterInput) (ConnectionSpec, bool, error) {
+//
+// It reports whether the probe targets a stored cluster (persisted) and whether it
+// overrode any connection field (overridden). The second flag is what keeps an
+// unsaved edit from stamping the stored record: a probe of a candidate the operator
+// has not saved proves nothing about the credential currently stored.
+func (m *ClusterManager) testSpec(ctx context.Context, id string, in ClusterInput) (spec ConnectionSpec, persisted, overridden bool, err error) {
 	if id == "" {
 		// Draft: validate and probe exactly what was submitted. A draft has no id
 		// or name yet — the operator is still filling the form — so both are
@@ -427,19 +460,19 @@ func (m *ClusterManager) testSpec(ctx context.Context, id string, in ClusterInpu
 			draft.Name = draftClusterID
 		}
 		if err := draft.Validate(); err != nil {
-			return ConnectionSpec{}, false, err
+			return ConnectionSpec{}, false, false, err
 		}
-		return draft.Spec(), false, nil
+		return draft.Spec(), false, false, nil
 	}
 
 	if !m.Configured() {
-		return ConnectionSpec{}, false, ErrRegistryNotConfigured
+		return ConnectionSpec{}, false, false, ErrRegistryNotConfigured
 	}
 	existing, err := m.storedCluster(ctx, id)
 	if err != nil {
-		return ConnectionSpec{}, false, err
+		return ConnectionSpec{}, false, false, err
 	}
-	merged, _, err := MergeClusterUpdate(existing, ClusterInput{
+	merged, rotated, err := MergeClusterUpdate(existing, ClusterInput{
 		ID:       id,
 		Name:     existing.Name,
 		AuthType: firstNonEmpty(in.AuthType, existing.AuthType),
@@ -457,9 +490,11 @@ func (m *ClusterManager) testSpec(ctx context.Context, id string, in ClusterInpu
 		ClientKey:             in.ClientKey,
 	})
 	if err != nil {
-		return ConnectionSpec{}, false, err
+		return ConnectionSpec{}, false, false, err
 	}
-	return SpecFromRecord(merged), true, nil
+	// MergeClusterUpdate reports a connection change exactly when the submission
+	// overrode something, so its rotation flag doubles as the override signal here.
+	return SpecFromRecord(merged), true, rotated, nil
 }
 
 // draftClusterID stands in for the id of an unsaved cluster during a draft probe.
@@ -644,13 +679,20 @@ func (m *ClusterManager) auditCluster(ctx context.Context, p Principal, operatio
 	entry := AuditEntry(p, subject, success, safeErrorText(cause))
 
 	authType := strings.TrimSpace(in.AuthType)
-	serverHost := ""
-	if clusterID != "" {
+	serverHost := strings.TrimSpace(in.ServerHost)
+	// The stored record fills in what the submission left blank — the common case
+	// for a metadata-only update, where the caller sends only a name and an enabled
+	// flag. The read is skipped when there is no store: an unauthorized call on an
+	// unwired manager must still produce its audit row rather than panicking, which
+	// is the whole point of the nil-store contract.
+	if m.store != nil && clusterID != "" && (authType == "" || serverHost == "") {
 		if existing, err := m.store.GetKubernetesCluster(ctx, clusterID); err == nil {
 			if authType == "" {
 				authType = existing.AuthType
 			}
-			serverHost = existing.ServerHost
+			if serverHost == "" {
+				serverHost = existing.ServerHost
+			}
 		}
 	}
 	if serverHost == "" {

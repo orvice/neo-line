@@ -326,10 +326,19 @@ export function KubernetesClusterForm({
     const storedServer = cluster?.server_host?.trim() ?? ""
     if (trimmedServer && trimmedServer !== storedServer) base.api_server = trimmedServer
 
-    // The TLS opt-out is only sent when it differs from the stored value. On a
-    // create, sending false is harmless (verification is the default), but sending
-    // nothing is cleaner: the server then resolves it to false.
-    if (cluster) {
+    // The TLS opt-out is only sent when it differs from the stored value for the
+    // *same* auth type. On a create, sending false is harmless (verification is the
+    // default), but sending nothing is cleaner: the server then resolves it to
+    // false.
+    //
+    // When the operator switches auth type the comparison is meaningless: the
+    // stored value belongs to the previous connection, and the server deliberately
+    // does not inherit it. Treating it as a change would send nothing and leave the
+    // server to resolve the flag from a record it has just cleared, which is
+    // correct but hides the operator's intent; treating it as a create states it
+    // explicitly, so the new connection's TLS posture is what the switch shows.
+    const sameAuthType = !!cluster && form.authType === cluster.auth_type
+    if (sameAuthType) {
       if (form.insecureSkipTlsVerify !== cluster.insecure_skip_tls_verify) {
         base.insecure_skip_tls_verify = form.insecureSkipTlsVerify
       }

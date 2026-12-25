@@ -130,11 +130,24 @@
 | --- | --- | --- |
 | 仅 `name` / `enabled` | 否 | **否**，且保留 `last_verified_at`（未重新证明的事不该声称刚验证过） |
 | 凭据字段留空 | 否 | 否（空 = 保留已存凭据） |
-| 提交新凭据 / 切换 `auth_type` | 是 | **是**；失败不覆写 MongoDB 旧凭据，也不动内存 `Clientset` |
-| 提交与已存 `server_host` 不同的非空 `api_server` | 是 | **是**；先做 URL 形状校验（仅 http/https、禁 userinfo/query/fragment），失败不覆写旧端点 |
+| 提交新凭据 | 是 | **是**；失败不覆写 MongoDB 旧凭据，也不动内存 `Clientset` |
+| 切换 `auth_type` | 是 | **是**；必须提供新方式的完整凭据，旧方式字段全部清空，且**不继承**旧连接的 `insecure_skip_tls_verify`（新连接按提交值或默认严格校验） |
+| 提交与已存 `server_host` 不同的非空 `api_server` | 是 | **是**；先做 URL 形状校验（仅 http/https、禁 userinfo/query/fragment/**非根 path**），失败不覆写旧端点 |
+| `kubeconfig` 留空、仅把 `kubeconfig_context` 改为**不同**的值 | 是 | **是**；同一文档内换 context 会换端点与凭据，且能挡住「误填不存在的 context」 |
+| 提交**新的 kubeconfig 文档** | 是 | **是**；`kubeconfig_context` 直接取提交值（空串 = 用新文档的 `current-context`），**不残留**旧 context |
 | `insecure_skip_tls_verify` 未传（`nil`） | 否 | 否 |
 | `insecure_skip_tls_verify` 传与已存值**相同**的值 | 否 | 否 |
 | `insecure_skip_tls_verify` 传与已存值**不同**的值 | 是 | **是**；与 `ca_cert` 互斥校验 |
+
+> **场景 A（仅改 `kubeconfig_context`）**：例如已存 `kubeconfig_context="old-ctx"`，提交
+> `kubeconfig` 留空 + `kubeconfig_context="new-ctx"`。这会被判定为连接变更并探测：有效
+> context 换到新端点，无效 context 直接失败、**不写入**数据库、也不把原本健康的活
+> `Clientset` 覆写成 `available=false`。
+>
+> **场景 B（换新 kubeconfig 文档）**：前端上传/粘贴新文档时会把 context 选择重置为
+> 「使用文档 current-context」（提交空串）。服务端据此把 `kubeconfig_context` 一并清空，
+> 因此新文档里的 `current-context` 会被正确采用，而不会因为残留旧 context 名而报
+> `ErrContextNotFound`。
 
 `insecure_skip_tls_verify` 在 proto 中是 `optional bool`（带 presence），这正是上表
 后三行能够区分的前提。普通的 proto3 `bool` 没有 presence，`false` 与「未传」不可区分，
@@ -822,13 +835,13 @@ kubectl -n neo-line create serviceaccount neoline-k8s-viewer
 # 2. 绑定上面的 ClusterRole。
 kubectl apply -f neoline-k8s-viewer-rbac.yaml
 
-# 3. 为它生成一个 kubeconfig，写到部署环境挂载的路径。
+# 3. 为它生成一个 kubeconfig 文档并打印到标准输出。
 #    使用 TokenRequest 签发短期 token（1.24+ 默认不再自动创建长期 Secret）。
 TOKEN=$(kubectl -n neo-line create token neoline-k8s-viewer --duration=8760h)
 APISERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
 CA=$(kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
 
-cat > /etc/neo-line/kubeconfig/air <<EOF
+cat <<EOF
 apiVersion: v1
 kind: Config
 clusters:
@@ -844,10 +857,20 @@ users:
   - name: air-viewer
     user: { token: ${TOKEN} }
 EOF
-chmod 600 /etc/neo-line/kubeconfig/air
 ```
 
-每个集群各自生成一份、各自挂载，**不要**复用同一份 kubeconfig 指向不同集群——代码只能保证每个集群只使用自己声明的来源，无法阻止运维把两个集群配成同一份文件（见 ADR-0008）。
+# 4. 在控制台 `/kubernetes/clusters` 点击「添加集群」，选择 kubeconfig 方式，
+#    把上面输出的整份文档粘贴进文本框（或保存为 .yaml 后上传），填写集群 ID
+#    与名称，先「测试连接」再保存。
+```
+
+该文档**不需要**保存到宿主机任何路径，也不需要挂载进容器：服务端没有任何接受
+文件路径或环境变量名的字段，凭据只存在于 MongoDB 与内存中的 `RestConfig`。
+同一个集群若要换用另一份 kubeconfig，直接在控制台编辑并粘贴新文档即可。
+
+每个集群各自上传一份、各自独立的 `RestConfig` 与 `Clientset`，**不要**复用同一份
+kubeconfig 指向不同集群——代码只能保证每个集群只使用自己声明的来源，无法阻止
+运维把两个集群配成同一份文件（见 [ADR-0010](./adr/0010-kubernetes-cluster-console-management.md)）。
 
 ## MCP 工具清单与调用示例
 
@@ -1214,7 +1237,7 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 | `internal/k8s/annotations_test.go` | 8 | 注解允许列表与敏感标记二次拦截 |
 | `internal/k8s/events_test.go` | 3 | `Event.Series.Count` 不被覆写为 1（B4） |
 | `internal/k8s/upstream_error_test.go` | 7 | 上游运行期错误分类为受控 sentinel，响应/日志/审计不泄露路径（B3） |
-| `internal/k8s/cluster_manager_test.go` | 30 | 凭据留空保留与轮换原子性（失败不覆写）、auth_type 切换清理、创建/更新/删除/测试连接生命周期、admin 独占、审计脱敏、`insecure_skip_tls_verify` presence 语义与 `api_server` 可更新 |
+| `internal/k8s/cluster_manager_test.go` | 43 | 凭据留空保留与轮换原子性（失败不覆写）、auth_type 切换清理、创建/更新/删除/测试连接生命周期、admin 独占、审计脱敏、`insecure_skip_tls_verify` presence 语义与 `api_server` 可更新 |
 | `internal/k8s/connection_test.go` | 25 | 三种认证方式构建、防 LFI/RCE 安全负向矩阵、集群 id slug 校验、`ProbeConnection`、`Registry` 热刷新与并发安全、0 集群空列表语义 |
 | `internal/k8s/manual_recovery_test.go` | 3 | 镜像/副本/Ingress 的手动恢复闭环 |
 | `internal/k8s/leak_test.go` | 3 | 错误/日志/审计/响应的凭据扫描 |
@@ -1225,7 +1248,7 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 | `internal/connectapi/kubernetes_write_service_test.go` | 6 | Connect 写入口：镜像/扩缩容/重启/Ingress、冲突 |
 | `internal/connectapi/kubernetes_write_auth_test.go` | 4 | Connect 写权限与 `resource_version` 要求 |
 | `internal/connectapi/kubernetes_audit_test.go` | 10 | Connect 单次调用恰好一行审计、`CodeAborted→409`、写方法动作映射、越权拒绝仍含目标元数据（B5） |
-| `internal/connectapi/kubernetes_cluster_service_test.go` | 35 | 集群连接管理 Admin RPC：三种认证方式创建、列表/详情脱敏、留空保留、轮换失败不覆写、auth_type 切换、测试连接三态、context 解析、非 admin 全 RPC 拒绝与审计、TLS presence 与端点更新 |
+| `internal/connectapi/kubernetes_cluster_service_test.go` | 43 | 集群连接管理 Admin RPC：三种认证方式创建、列表/详情脱敏、留空保留、轮换失败不覆写、auth_type 切换、测试连接三态、context 解析、非 admin 全 RPC 拒绝与审计、TLS presence 与端点更新 |
 | `internal/connectapi/data_service_kubernetes_isolation_test.go` | 5 | `ExportConfig` 零集群凭据、`ImportConfig` 拒绝 `kubernetes_clusters` 顶层键、导出审计与资源分类隔离 |
 | `internal/connectapi/kubernetes_audit_r1_test.go` | 7 | 拒权审计记录真实操作者与权限、未知/禁用集群恰好 1 行、`UpdateIngress`/`GetPodLogs` 目标字段补齐、handler 标记判定（R1） |
 | `internal/mcpserver/kubernetes_test.go` | 11 | MCP 集群列表、Token 默认 none、0 集群默认挂载与未接线缺失 |
@@ -1235,7 +1258,7 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 | `internal/connectapi/kubernetes_cross_entrypoint_test.go` | 5 | 跨入口安全：MCP Token 不是控制台会话、非 admin 角色无法触达集群管理、非法 kubeconfig 全矩阵拒绝、动态创建后导出零凭据、拒绝审计零凭据 |
 | `internal/k8s/fixture_test.go` 等 | — | 双集群夹具（两个独立 `httptest` TLS Server、同名 namespace 与 10 类同名资源、假 API Server 执行 PUT 并校验 `resourceVersion`） |
 
-以上共 320 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
+以上共 341 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
 
 ## 回滚
 

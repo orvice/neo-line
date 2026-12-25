@@ -314,6 +314,12 @@ func checkKubeconfigSafe(apiConfig *clientcmdapi.Config) error {
 	if apiConfig == nil {
 		return ErrKubeconfigInvalid
 	}
+	if len(apiConfig.Extensions) > 0 {
+		// Top-level extensions are the same opaque plugin payload as the per-object
+		// ones below. They are refused for the same reason: this feature cannot
+		// vouch for a construct it does not interpret.
+		return ErrKubeconfigUnsafe
+	}
 	for _, cluster := range apiConfig.Clusters {
 		if cluster == nil {
 			continue
@@ -351,13 +357,28 @@ func checkKubeconfigSafe(apiConfig *clientcmdapi.Config) error {
 			return ErrKubeconfigUnsafe
 		}
 		if strings.TrimSpace(authInfo.Impersonate) != "" ||
+			strings.TrimSpace(authInfo.ImpersonateUID) != "" ||
 			len(authInfo.ImpersonateGroups) > 0 ||
 			authInfo.ImpersonateUserExtra != nil {
 			// Impersonation would make every request carry an identity the
 			// operator never granted, which defeats per-cluster attribution.
+			// ImpersonateUID is the act-as-uid field: it is checked explicitly
+			// because it is a separate member from the act-as name and groups, so a
+			// document that set only the UID would otherwise pass.
 			return ErrKubeconfigUnsafe
 		}
 		if len(authInfo.Extensions) > 0 {
+			return ErrKubeconfigUnsafe
+		}
+	}
+	for _, context := range apiConfig.Contexts {
+		if context == nil {
+			continue
+		}
+		if len(context.Extensions) > 0 {
+			// Context extensions are plugin payloads too. The scan covers them so a
+			// document cannot smuggle an unvetted construct in through the one object
+			// type that is otherwise only a name-to-cluster mapping.
 			return ErrKubeconfigUnsafe
 		}
 	}
@@ -443,6 +464,15 @@ func normalizeAPIServer(raw string) (string, error) {
 		// A query or fragment on the API server root is not part of the
 		// Kubernetes endpoint contract and would be forwarded verbatim to every
 		// request.
+		return "", ErrAPIServerInvalid
+	}
+	if path := parsed.Path; path != "" && path != "/" {
+		// A path on the API server root is refused rather than stripped. Stripping
+		// it would make the three entrypoints disagree: a create would probe the
+		// trimmed endpoint, a draft test the untrimmed one, and an update would
+		// persist the path into server_host — breaking the "server_host is
+		// scheme://host" contract the read surface relies on. Refusing is the only
+		// answer that keeps them consistent.
 		return "", ErrAPIServerInvalid
 	}
 	return server, nil
@@ -563,7 +593,11 @@ func checkUsable(cfg *rest.Config) error {
 	}
 	hasAuth := cfg.BearerToken != "" ||
 		cfg.Username != "" ||
-		len(cfg.CertData) > 0
+		// Both halves are required. client-go would otherwise build a transport with
+		// a certificate and no key (or vice versa), which fails only at the first
+		// request — long after the operator could connect the mistake to the field
+		// they filled in.
+		(len(cfg.CertData) > 0 && len(cfg.KeyData) > 0)
 	if !hasAuth {
 		return ErrCredentialUnavailable
 	}
