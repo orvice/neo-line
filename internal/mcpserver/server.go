@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/orvice/neo-line/internal/cloudsigma"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/sshjob"
 	"github.com/orvice/neo-line/internal/statusview"
@@ -20,6 +21,22 @@ import (
 // when jobs is also non-nil, the asynchronous long-running command tools
 // (ssh_exec_start, ssh_job_get, ssh_job_cancel, ssh_job_list) are registered.
 func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager) *mcp.Server {
+	return NewServerWithOptions(st, ssh, jobs, ServerOptions{})
+}
+
+// ServerOptions carries the optional capabilities a caller can add to an MCP
+// server. The zero value registers exactly the tools NewServer always has, so an
+// existing caller is unaffected.
+type ServerOptions struct {
+	// CloudSigma, when non-nil and enabled, registers the three read-only
+	// CloudSigma tools. A nil or disabled registry registers nothing, so an
+	// unconfigured deployment does not advertise the capability.
+	CloudSigma *cloudsigma.Registry
+}
+
+// NewServerWithOptions builds an MCP server with the base tools plus any optional
+// capability the caller supplies.
+func NewServerWithOptions(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, opts ServerOptions) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "neo-line", Version: "v1.0.0"}, nil)
 	t := &tools{store: st, ssh: ssh, jobs: jobs}
 
@@ -189,6 +206,8 @@ func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager) *mcp.Ser
 			}, st, t.sshJobList)
 		}
 	}
+
+	registerCloudSigmaTools(srv, st, opts.CloudSigma)
 
 	return srv
 }

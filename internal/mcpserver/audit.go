@@ -74,6 +74,13 @@ func mcpResourceType(toolName string) string {
 	switch {
 	case strings.HasPrefix(toolName, "ssh"):
 		return "ssh"
+	case strings.HasPrefix(toolName, "get_cloudsigma_"), toolName == "precheck_cloudsigma_ip_rotation":
+		// The CloudSigma read-only tools audit under their own resource type so an
+		// operator can isolate supplier reads from monitoring data. The prefix and
+		// the one precheck name are matched explicitly: a loose "cloudsigma"
+		// substring rule would also capture a future write tool, which must not
+		// share the read-only audit class.
+		return "cloudsigma"
 	case strings.Contains(toolName, "notify_group"):
 		return "notify_group"
 	case strings.Contains(toolName, "monitor_group"):

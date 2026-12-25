@@ -18,6 +18,8 @@ import (
 	"github.com/orvice/neo-line/internal/archive"
 	"github.com/orvice/neo-line/internal/bootstrap"
 	"github.com/orvice/neo-line/internal/certmanager"
+	"github.com/orvice/neo-line/internal/cloudsigma"
+	"github.com/orvice/neo-line/internal/cloudsigmaapi"
 	"github.com/orvice/neo-line/internal/connectapi"
 	"github.com/orvice/neo-line/internal/mcpserver"
 	"github.com/orvice/neo-line/internal/scheduler"
@@ -27,10 +29,26 @@ import (
 )
 
 type runtimeConfig struct {
-	Mongo   mongoConfig   `yaml:"mongo"`
-	Redis   redisConfig   `yaml:"redis"`
-	Archive archiveConfig `yaml:"archive"`
-	SSH     sshConfig     `yaml:"ssh"`
+	Mongo      mongoConfig      `yaml:"mongo"`
+	Redis      redisConfig      `yaml:"redis"`
+	Archive    archiveConfig    `yaml:"archive"`
+	SSH        sshConfig        `yaml:"ssh"`
+	CloudSigma cloudSigmaConfig `yaml:"cloudsigma"`
+}
+
+// cloudSigmaConfig enables the CloudSigma Clark read-only surface. It is off
+// unless BindingsPath is set: the feature reaches an external supplier with a
+// protected credential, so an operator must opt in explicitly.
+//
+// The section intentionally has no field for a credential or an API URL. Credentials
+// are resolved by name from the environment (see internal/cloudsigma), and the API
+// root comes from the compiled-in region whitelist.
+type cloudSigmaConfig struct {
+	// BindingsPath is the local YAML file that declares which instances may be
+	// read. Empty disables the Admin API and the MCP tools entirely.
+	BindingsPath string `yaml:"bindings_path"`
+	// TimeoutSeconds bounds one upstream request. Zero uses the package default.
+	TimeoutSeconds int `yaml:"timeout_seconds"`
 }
 
 type sshConfig struct {
@@ -84,6 +102,7 @@ func main() {
 	var certRunnerCancel context.CancelFunc
 	var sshRunner *nlssh.Runner
 	var sshJobs *sshjob.Manager
+	var cloudSigmaRegistry *cloudsigma.Registry
 	var archiver archive.Archiver = archive.Noop{}
 	archiveEnabled := false
 	appCfg := &runtimeConfig{}
@@ -104,7 +123,12 @@ func main() {
 			// cached status overviews immediately (visibility can tighten).
 			apiStore := store.WithStatusViewInvalidation(mongoStore)
 			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner)
-			mcpserver.Register(r, apiStore, sshRunner, sshJobs)
+			mcpserver.RegisterWithOptions(r, apiStore, sshRunner, sshJobs, mcpserver.ServerOptions{
+				CloudSigma: cloudSigmaRegistry,
+			})
+			if err := cloudsigmaapi.Register(r, apiStore, cloudSigmaRegistry); err != nil {
+				slog.Error("mount cloudsigma admin api", "error", err.Error())
+			}
 		},
 		InitFunc: []func() error{
 			func() error {
@@ -173,6 +197,10 @@ func main() {
 					}
 					sshJobs = sshjob.NewManager(sshjob.NewRedisStore(rdb, sshjob.RedisStoreOptions{}), sshRunner, sshjob.Config{})
 					log.Println("async SSH jobs enabled")
+				}
+				cloudSigmaRegistry, err = newCloudSigmaRegistry(appCfg.CloudSigma)
+				if err != nil {
+					return fmt.Errorf("init cloudsigma: %w", err)
 				}
 				certRuntime = bootstrap.InitCertificates(mongoStore, corelog.FromContext(context.Background()))
 				return nil
@@ -268,6 +296,36 @@ func newArchiver(cfg archiveConfig) (archive.Archiver, bool, error) {
 		BatchSize:     cfg.BatchSize,
 		FlushInterval: time.Duration(cfg.FlushIntervalSeconds) * time.Second,
 	}, slog.Default())
+}
+
+// newCloudSigmaRegistry loads the controlled local instance bindings. An empty
+// bindings_path leaves the feature disabled: the returned registry is non-nil but
+// refuses every lookup, so the Admin API and MCP tools are not mounted.
+//
+// The resolver is built from the credential references the binding file declares,
+// so the environment variables an operator must set are exactly the ones the file
+// names. A reference the file does not declare cannot be resolved at runtime.
+func newCloudSigmaRegistry(cfg cloudSigmaConfig) (*cloudsigma.Registry, error) {
+	if cfg.BindingsPath == "" {
+		return cloudsigma.LoadRegistry("", cloudsigma.RegistryOptions{})
+	}
+	refs, err := cloudsigma.DeclaredCredentialRefs(cfg.BindingsPath)
+	if err != nil {
+		return nil, err
+	}
+	resolver, err := cloudsigma.NewEnvCredentialResolver(refs...)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := cloudsigma.LoadRegistry(cfg.BindingsPath, cloudsigma.RegistryOptions{
+		Resolver: resolver,
+		Timeout:  time.Duration(cfg.TimeoutSeconds) * time.Second,
+	})
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("CloudSigma read-only surface enabled with %d binding(s)", len(registry.ServerIDs()))
+	return registry, nil
 }
 
 // bootstrapAdmin initializes the admin account from the environment.
