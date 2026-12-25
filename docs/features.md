@@ -213,7 +213,7 @@ Down > Critical > Warning > Unknown > Healthy
 
 ## 自动化策略与审批（Grafana 告警驱动）
 
-**状态：** 进行中：T1（领域模型、MongoDB 持久化与 Protobuf 契约）与 T2（策略评估引擎、护栏校验、预演与解耦异步消费管道）已实现；Admin API / MCP 接线、端到端验收与运维 ADR 在后续阶段交付
+**状态：** 进行中：T1（领域模型、MongoDB 持久化与 Protobuf 契约）、T2（策略评估引擎、护栏校验、预演与解耦异步消费管道）与 T3（Admin Connect API、审批操作、权限审计、MCP 只读对齐与运行时装配）已实现；端到端验收与运维 ADR 在后续阶段交付
 
 目标是把可信的 Grafana 告警事件关联到按 Server 配置的策略，并复用既有 IP Rotation 执行入口，使「收到告警」到「换 IP」之间有可审计、可暂停、可人工拦截的显式路径。Webhook 接收器保持与执行解耦：接收链路只落库，任何动作都由独立的后台消费者发起，绝不在 HTTP 请求里调用 Provider。
 
@@ -242,6 +242,14 @@ Down > Critical > Warning > Unknown > Healthy
 - **发前二次重查（TOCTOU 闭合）**：`executor` 新增可选 `AutomationGuard`，在领取 dispatch 标记之前重查暂停/授权/策略版本/周期活动/断采/事件超期；拦截时以 `automation_blocked` 结束且从未进入 `DISPATCHING`（槽位释放）。**nil guard 为 fail-closed**；手动路径完全不经过该护栏
 - **通知**：复用 `NotifyGroup` + `notify.Notifier`，载荷仅含标识与脱敏摘要；投递尽力而为，失败不回滚决策
 - 新增 `IP_ROTATION_ERROR_CODE_AUTOMATION_BLOCKED(16)`、`IP_ROTATION_POLICY_REASON_CODE_AUTOMATION_ABORTED(25)` 与消费器游标集合 `ip_rotation_policy_consumer_cursor`
+
+已落地（T3 Admin API、审批操作与 MCP 对齐）：
+
+- **Connect Admin RPC**（`internal/connectapi/ip_rotation_policy_service.go`）：按冻结 Proto 实现全部 18 个 RPC。审批通过/拒绝只做鉴权与地址一致性校验，随后**委托** `automation.ApprovalService.Approve/Reject`，因此护栏重查顺序与 CAS 消费只有一处实现
+- **D5 权限矩阵**（`interceptors.go`，fail-closed 默认 `admin`）：`view` 读策略/全局暂停/审批/决策与只读预演；`configure` 策略 Upsert/Delete 与单机暂停；`execute` 审批通过/拒绝；**`admin` 专属**授予/撤销自动授权与全局紧急暂停。匿名 `401`、普通 `viewer` `403`、公开状态页零暴露；放行与被拒调用全部落审计且脱敏，动作词区分 `grant`/`revoke`/`pause`/`execute`/`preflight`
+- **MCP 只读与零绕过**：新增 `get_ip_rotation_policy`、`get_ip_rotation_auto_authorization`、`list_ip_rotation_approvals`、`list_ip_rotation_policy_decisions`、`simulate_ip_rotation_policy`（均走 `addAuditedTool`，未接线时不注册）。工具拿到的是**没有任何写方法**的只读投影类型，写策略/授授权/批审批在类型上不可达。**回归断言**：即便某 Server 已配 `mode=automatic` 且存在有效自动授权，旧 `submit_ip_rotation` 缺少人类 `confirmed_by` 时依然被拒绝且零操作，旧 `preflight_ip_rotation` 依然不签发 `confirmation_id`
+- **运行时装配**（`cmd/server/main.go`、`config.sample.yaml`）：启动补齐 `EnsureIPRotationPolicyCursorIndexes`；用晚绑定 `AutomationGuardSlot` 把 T2 的发前重查注入执行器（未填充前 fail-closed）；用晚绑定 `WakeupSinkSlot` 给 Grafana 接收端挂非阻塞唤醒信号（永不返回错误、未填充为 no-op）；新增 `ip_rotation_policy.disabled` 开关（关闭时 Connect 全部 `failed_precondition`、MCP 不注册、不启消费器）；停机顺序为**先停消费器 → 再等执行器在途 POST → 最后关 MongoDB**
+- **`DataService` 回归**：导出文档 schema 无任何策略/授权/暂停/审批字段（递归字段名断言），携带自动化键的导入文档不会被静默接受
 
 详见 [自动化策略与审批 — 领域模型、存储与契约](./ip-rotation-automation-policy.md)。
 

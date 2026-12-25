@@ -334,31 +334,81 @@ func (s *MongoStore) GetIPRotationGlobalPause(ctx context.Context) (policy.Globa
 // expectedRevision is optional: zero means "whatever it is now". A non-zero
 // value is honoured as a compare-and-set for callers that want it.
 //
-// The write is retried a few times on a lost race so that two operators pressing
-// stop at the same moment both succeed rather than one of them being told the
-// emergency stop failed.
+// With expectedRevision == 0 the write is a single atomic upsert with $inc, not a
+// read-modify-write retry loop. That distinction is the whole point: an emergency
+// stop pressed by several operators at once must not fail, and a bounded retry
+// loop over a CAS can exhaust under contention and tell one of them the stop
+// failed. An unconditional $inc cannot conflict at all, and it still records one
+// revision bump per successful stop.
 func (s *MongoStore) SetIPRotationGlobalPause(ctx context.Context, paused bool, actor, reason string, expectedRevision uint64) (policy.GlobalPause, error) {
-	const attempts = 4
-	var lastErr error
-	for i := 0; i < attempts; i++ {
-		next, err := s.setGlobalPauseOnce(ctx, paused, actor, reason, expectedRevision)
-		if err == nil {
-			return next, nil
-		}
-		if !errors.Is(err, ErrIPRotationGlobalPauseConflict) {
-			return policy.GlobalPause{}, err
-		}
-		lastErr = err
+	if expectedRevision == 0 {
+		return s.setGlobalPauseUnconditional(ctx, paused, actor, reason)
 	}
-	return policy.GlobalPause{}, lastErr
+	// A caller that supplied a revision asked for a real compare-and-set, so a
+	// lost race is reported rather than papered over. One attempt is enough: the
+	// retry loop only ever existed to protect the no-revision emergency path.
+	next, err := s.setGlobalPauseOnce(ctx, paused, actor, reason, expectedRevision)
+	if err != nil {
+		return policy.GlobalPause{}, err
+	}
+	return next, nil
 }
 
+// setGlobalPauseUnconditional writes the pause document without a revision
+// precondition, so concurrent emergency stops all succeed.
+func (s *MongoStore) setGlobalPauseUnconditional(ctx context.Context, paused bool, actor, reason string) (policy.GlobalPause, error) {
+	now := time.Now().UTC()
+	next, err := policy.NormalizeGlobalPause(policy.GlobalPause{
+		Paused: paused, PausedBy: actor, Reason: reason,
+	}, now)
+	if err != nil {
+		return policy.GlobalPause{}, err
+	}
+	update := bson.M{
+		"$set": bson.M{
+			"paused":     next.Paused,
+			"paused_by":  next.PausedBy,
+			"paused_at":  next.PausedAt,
+			"reason":     next.Reason,
+			"updated_at": next.UpdatedAt,
+		},
+		"$inc": bson.M{"revision": 1},
+	}
+	var stored policy.GlobalPause
+	err = s.policyGlobal().FindOneAndUpdate(ctx,
+		bson.M{"_id": policyGlobalDocID},
+		update,
+		options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After),
+	).Decode(&stored)
+	if err != nil {
+		// Two concurrent upserts of the same fixed _id can race on the insert; the
+		// loser retries against the now-existing document, where $inc always
+		// applies.
+		if mongo.IsDuplicateKeyError(err) {
+			err = s.policyGlobal().FindOneAndUpdate(ctx,
+				bson.M{"_id": policyGlobalDocID},
+				update,
+				options.FindOneAndUpdate().SetReturnDocument(options.After),
+			).Decode(&stored)
+		}
+		if err != nil {
+			return policy.GlobalPause{}, err
+		}
+	}
+	// NormalizeGlobalPause fills PausedAt from the clock; the stored value is the
+	// authority for everything else, so return it as read back.
+	return stored, nil
+}
+
+// setGlobalPauseOnce performs a real compare-and-set for a caller that supplied a
+// revision. It is only reachable with a non-zero expectedRevision; the emergency
+// path never gets here.
 func (s *MongoStore) setGlobalPauseOnce(ctx context.Context, paused bool, actor, reason string, expectedRevision uint64) (policy.GlobalPause, error) {
 	current, err := s.GetIPRotationGlobalPause(ctx)
 	if err != nil {
 		return policy.GlobalPause{}, err
 	}
-	if expectedRevision != 0 && current.Revision != expectedRevision {
+	if current.Revision != expectedRevision {
 		return policy.GlobalPause{}, ErrIPRotationGlobalPauseConflict
 	}
 	next, err := policy.NormalizeGlobalPause(policy.GlobalPause{
@@ -368,17 +418,8 @@ func (s *MongoStore) setGlobalPauseOnce(ctx context.Context, paused bool, actor,
 		return policy.GlobalPause{}, err
 	}
 	next.Revision = current.Revision + 1
-	filter := bson.M{"_id": policyGlobalDocID}
-	upsert := current.Revision == 0
-	if upsert {
-		// No document yet: the fixed _id is the only thing the insert needs, and
-		// an equality on a field the document will carry keeps the upsert
-		// deterministic.
-		filter["revision"] = bson.M{"$exists": false}
-	} else {
-		filter["revision"] = current.Revision
-	}
-	res, err := s.policyGlobal().ReplaceOne(ctx, filter,
+	res, err := s.policyGlobal().ReplaceOne(ctx,
+		bson.M{"_id": policyGlobalDocID, "revision": current.Revision},
 		bson.M{
 			"_id":        policyGlobalDocID,
 			"paused":     next.Paused,
@@ -388,7 +429,6 @@ func (s *MongoStore) setGlobalPauseOnce(ctx context.Context, paused bool, actor,
 			"revision":   next.Revision,
 			"updated_at": next.UpdatedAt,
 		},
-		options.Replace().SetUpsert(upsert),
 	)
 	if err != nil {
 		if mongo.IsDuplicateKeyError(err) {
@@ -396,7 +436,7 @@ func (s *MongoStore) setGlobalPauseOnce(ctx context.Context, paused bool, actor,
 		}
 		return policy.GlobalPause{}, err
 	}
-	if res.MatchedCount == 0 && res.UpsertedCount == 0 {
+	if res.MatchedCount == 0 {
 		return policy.GlobalPause{}, ErrIPRotationGlobalPauseConflict
 	}
 	return next, nil

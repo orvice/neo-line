@@ -13,6 +13,7 @@ import (
 	"github.com/orvice/neo-line/internal/grafanawebhook"
 	"github.com/orvice/neo-line/internal/iphistory"
 	"github.com/orvice/neo-line/internal/iprotation/executor"
+	"github.com/orvice/neo-line/internal/iprotation/policy/automation"
 	"github.com/orvice/neo-line/internal/k8s"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/sshjob"
@@ -227,6 +228,11 @@ func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistor
 	// after the existing surface; nothing here writes.
 	registerGrafanaAlertTools(srv, t, st)
 
+	// Read-only automation policy. Like the alert tools this adds nothing that
+	// can act: it inspects policies, grants, approvals and decisions, and previews
+	// a policy without side effects.
+	registerIPRotationPolicyTools(srv, st, t)
+
 	return srv
 }
 
@@ -251,6 +257,21 @@ func WithKubernetes(svc *k8s.Service) ServerOption {
 	return func(t *tools) { t.kubernetes = svc }
 }
 
+// WithIPRotationPolicy attaches the read-only automation policy surface. Without
+// it, none of the policy tools are registered: an unconfigured deployment
+// advertises no capability it cannot serve.
+//
+// The policy store is the read-only projection, not the wide store, so no tool
+// registered from this option can write a policy, grant an auto-authorization,
+// set the global pause or decide an approval even if its handler were changed
+// carelessly: those methods are not reachable through the type.
+func WithIPRotationPolicy(policies store.IPRotationPolicyReadStore, engine *automation.Engine) ServerOption {
+	return func(t *tools) {
+		t.ipRotationPolicy = policies
+		t.ipRotationPolicyEngine = engine
+	}
+}
+
 type tools struct {
 	store      store.Store
 	ssh        *nlssh.Runner
@@ -263,6 +284,13 @@ type tools struct {
 	cloudSigma *cloudsigma.Registry
 	// kubernetes is nil unless the Kubernetes tools are enabled.
 	kubernetes *k8s.Service
+	// ipRotationPolicy is the read-only automation policy projection. It is nil
+	// unless the automation surface is enabled, and it has no write method: the
+	// MCP layer cannot alter a policy, a grant or an approval even by mistake.
+	ipRotationPolicy store.IPRotationPolicyReadStore
+	// ipRotationPolicyEngine computes a read-only preview. It is the same engine
+	// the background consumer runs, so a preview cannot disagree with a live pass.
+	ipRotationPolicyEngine *automation.Engine
 }
 
 type emptyInput struct{}

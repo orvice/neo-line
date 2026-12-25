@@ -105,6 +105,14 @@ func mcpResourceType(toolName string) string {
 	// CloudSigma write tool cannot inherit the read-only audit class.
 	case strings.HasPrefix(toolName, "get_cloudsigma_"), toolName == "precheck_cloudsigma_ip_rotation":
 		return "cloudsigma"
+	// The automation policy tools are matched before the generic ip_rotation
+	// rule so a policy read is filed under the policy resource rather than the
+	// rotation one: they audit a different collection and never touch an
+	// operation.
+	case toolName == "get_ip_rotation_policy", toolName == "get_ip_rotation_auto_authorization",
+		toolName == "list_ip_rotation_approvals", toolName == "list_ip_rotation_policy_decisions",
+		toolName == "simulate_ip_rotation_policy":
+		return resourceTypeIPRotationPolicy
 	case strings.Contains(toolName, "ip_rotation"):
 		return "ip_rotation"
 	case strings.Contains(toolName, "notify_group"):
@@ -178,6 +186,10 @@ const (
 	getServerIPToolName         = "get_server_ip"
 	listServerIPHistoryToolName = "list_server_ip_history"
 	refreshServerIPToolName     = "refresh_server_ip"
+	// resourceTypeIPRotationPolicy classifies the read-only automation policy
+	// tools. It is a distinct resource from "ip_rotation" because a policy read
+	// touches the policy collections and never an operation or a provider.
+	resourceTypeIPRotationPolicy = "ip_rotation_policy"
 )
 
 // applyIPRefreshAudit annotates a refresh_server_ip audit entry with the

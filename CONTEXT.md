@@ -194,7 +194,11 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 
 ## IPRotationGlobalPause
 
-**IPRotationGlobalPause** 是 `ip_rotation_policy_global` 中的**单文档**全局紧急停止（固定 `_id = "global"`），对所有 Server 的自动化一次性生效。它是紧急操作，因此 `expected_revision` 可选：不指定表示「无论当前是什么版本都要停」，不会因并发编辑而失败。
+**IPRotationGlobalPause** 是 `ip_rotation_policy_global` 中的**单文档**全局紧急停止（固定 `_id = "global"`），对所有 Server 的自动化一次性生效。它是紧急操作，因此 `expected_revision` 可选：不指定表示「无论当前是什么版本都要停」，写入是**无条件 `$inc` upsert**（不是读改写 CAS），所以多名操作者同时按下停止一定全部成功；指定 revision 时才走真正的 compare-and-set，陈旧 revision 会被如实拒绝。
+
+## IPRotationPolicyReadStore
+
+**IPRotationPolicyReadStore** 是自动化策略的**只读投影**，MCP 工具拿到的就是这个类型。它**没有任何写方法**，因此「MCP 不能改策略、授自动授权、批审批」是类型层面的保证，而不是纪律约定。`store.ReadOnlyIPRotationPolicy` 负责投影，并能穿透状态页缓存包装器（生产环境所有 handler 都经由该包装器，缺少转发会让整个只读面误报「不可用」）。
 
 ## IPRotationApprovalRequest
 

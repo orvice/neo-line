@@ -1,18 +1,19 @@
-# 自动化策略与审批 — 领域模型、存储与契约
+# 自动化策略与审批 — 领域模型、存储、引擎与入口边界
 
-本文档描述 **ZOO-16（KON-324）** 第一阶段（`KON-329`）冻结的自动化策略与审批契约：领域模型、MongoDB 集合与索引、Protobuf 契约、以及它们与既有手动 IP Rotation 的关系。
+本文档描述 **ZOO-16（KON-324）** 自动化策略与审批的完整契约与实现：领域模型、MongoDB 集合与索引、Protobuf 契约、策略评估引擎与解耦消费管道（T2）、Admin Connect API / 审批操作 / 权限审计 / MCP 只读对齐与运行时装配（T3），以及它们与既有手动 IP Rotation 的关系。
 
-本阶段**只交付契约**，不接线后台消费循环、不新增 Connect/MCP 路由、不发送任何 Provider 请求。策略评估引擎（T2）、Admin API 与 MCP 对齐（T3）、端到端验收（T4）、运维文档与 ADR（T5）都在后续阶段基于本契约实现。
+阅读顺序建议：先看第 1 节红线，再看第 7 节权限与入口边界（运维最常查阅），其余按需。
 
 ## 1. 范围与红线
 
-- 只定义领域模型、状态机、MongoDB 持久化（含唯一索引与 CAS 语义）与向后兼容的 Protobuf 契约。
+- 定义领域模型、状态机、MongoDB 持久化（含唯一索引与 CAS 语义）、向后兼容的 Protobuf 契约、策略评估引擎、解耦消费管道、Admin API 与只读 MCP 面。
 - **不**新增前端业务页面；仅同步 `buf generate` 产出的 `front/src/gen/neoline/v1/`。
 - **不**涉及统一历史 UI、`ZOO-17`（TW1 迁移）、`ZOO-18`（CloudSigma PH1 写入）。
-- **不**修改 `servers`、`monitors`、`grafana_alert_*` 等既有集合结构。
+- **不**修改 `servers`、`monitors`、`grafana_alert_*` 等既有集合结构；`internal/grafanawebhook` 在 T2/T3 全程零修改。
 - 严格遵守 [ADR-0006](./adr/0006-ip-rotation-no-authorization-in-mongodb.md)：任何策略、授权、审批、决策文档都**不保存**内联凭据或完整授权 URL。
 - **TW1 / VN1 / PH1 默认关闭**：无策略文档即 `disabled`，禁止硬编码启用。
-- 至多一次执行仍由既有 `executor.Service` 的槽位互斥与 `uniq_inflight_per_slot` 保证；本阶段不新增执行路径。
+- 至多一次执行仍由既有 `executor.Service` 的槽位互斥与 `uniq_inflight_per_slot` 保证；自动化**不新增执行路径**，只复用同一条受控提交入口。
+- **MCP 绝不提供**写策略、授予/撤销自动授权、审批裁决或直接提交换 IP 的能力。
 
 ## 2. 领域模型（`internal/iprotation/policy`）
 
@@ -222,17 +223,51 @@ pending -> approved | rejected | expired | cancelled
 
 `ip_rotation_policy_consumer_cursor`（固定 `_id = "consumer"`）：`received_at` 水位线、`seen_at_watermark`（同一时间戳已评估的 event id，最多 256 条）、`revision` CAS 令牌。`EnsureIPRotationPolicyCursorIndexes` 幂等。
 
-## 7. 权限与入口边界（已定稿，T3 落地）
+## 7. 权限与入口边界（T3 已落地）
 
-| 能力 | 权限 |
-| --- | --- |
-| 读策略 / 读审批 / 读决策 / 只读预演 | `view` |
-| 配置策略 / 单机暂停 | `configure` |
-| 审批通过 / 拒绝 | `execute` |
-| 授予 / 撤销自动授权 / 全局紧急暂停 | `admin` |
+### 7.1 Connect Admin RPC 权限矩阵
 
-- **MCP 只保留只读查询与只读预演**，绝不允许自批、授予或撤销自动授权。
-- 审批通过/拒绝只走 Connect Admin RPC，且必须是人类管理员会话。
+`IPRotationPolicyService` 的 18 个 RPC 在 `internal/connectapi/interceptors.go` 中逐一映射，**不是**按方法名前缀推断。未列出的方法默认落到 `admin`，因此新增方法天然安全。
+
+| 权限 | 角色 | RPC |
+| --- | --- | --- |
+| `view` | `admin`、`ip_rotation_viewer`、`ip_rotation_configurator`、`ip_rotation_operator` | `GetIPRotationPolicy`、`ListIPRotationPolicies`、`GetIPRotationGlobalPause`、`GetIPRotationAutoAuthorization`、`ListIPRotationApprovals`、`GetIPRotationApproval`、`ListIPRotationPolicyDecisions`、`GetIPRotationPolicyDecision`、`ListIPRotationPolicyEpisodes`、`DryRunIPRotationPolicy` |
+| `configure` | `admin`、`ip_rotation_configurator` | `UpsertIPRotationPolicy`、`DeleteIPRotationPolicy`、`PauseIPRotationPolicy` |
+| `execute` | `admin`、`ip_rotation_operator` | `ApproveIPRotationApproval`、`RejectIPRotationApproval` |
+| `admin` | 仅 `admin` | `GrantIPRotationAutoAuthorization`、`RevokeIPRotationAutoAuthorization`、`SetIPRotationGlobalPause` |
+
+- 匿名调用一律 `401`，普通 `viewer` 一律 `403`；公开状态页（`StatusService.GetStatusOverview`）不暴露任何自动化状态。
+- 授权与撤销自动授权、全局紧急暂停这三项**显式限定 `admin`**：前两者让人类离开回路，后者一次停掉所有 Server。审批通过刻意**不**要求 `admin`，否则"四眼原则"会塌陷成单人操作。
+- 审计：`auditInterceptor` 位于 `authInterceptor` 外层，放行与被拒调用都写入 `audit_logs`（`resource_type=ip_rotation_policy`）。动作词区分 `grant` / `revoke` / `pause` / `execute` / `preflight`，使"暂停"不会与"改配置"混同。
+- 关闭态（`ip_rotation_policy.disabled`，或不写本段）：18 个 RPC 全部返回 `failed_precondition`。**刻意不返回空列表**——空列表会被读成"已配置但关闭"，与"本部署不可用"是两回事。
+
+### 7.2 审批执行：委托而非重实现
+
+`ApproveIPRotationApproval` 只做三件事：鉴权、校验审批人断言的当前 IP 与审批单冻结值一致、委托 `automation.ApprovalService.Approve`。护栏重查（策略/配置 revision、告警仍 `firing`、断采、暂停、授权、槽位、当前 IP）与 CAS 消费、失败退回 pending 全部在服务层完成，因此 Connect 层不可能把顺序写错。
+
+护栏拒绝时返回 `failed_precondition`，审批单**保持 pending**（人类并未批准一个被拒绝的动作）；一旦护栏解除，同一审批单仍可批准。
+
+### 7.3 MCP 只读与零绕过
+
+`internal/mcpserver/ip_rotation_policy.go` 注册 5 个只读工具，全部经 `addAuditedTool` 落审计：
+
+- `get_ip_rotation_policy`（含派生 `actionable`、全局暂停、授权派生状态）
+- `get_ip_rotation_auto_authorization`
+- `list_ip_rotation_approvals`
+- `list_ip_rotation_policy_decisions`
+- `simulate_ip_rotation_policy`（只读预演，`side_effects=false`）
+
+**零绕过是类型保证而非约定**：工具拿到的是 `store.IPRotationPolicyReadStore`，这个接口**没有任何写方法**，写策略/授自动授权/批审批在类型上不可达。`TestNoPolicyWriteToolExists` 另作黑名单断言，防止未来新增工具绕过投影。
+
+**关键回归断言**：即使某 Server 已配 `mode=automatic` 且存在绑定当前配置 revision 的有效 `AutoAuthorization`，旧 `submit_ip_rotation` 缺少人类 `confirmed_by` 时依然被拒绝，且不产生任何操作（`TestAutomaticPolicyStillCannotLaunderAnMCPSubmit`）；旧 `preflight_ip_rotation` 在同样状态下依然不签发 `confirmation_id`。
+
+### 7.4 运行时装配与优雅停机
+
+- **启动**：`EnsureIPRotationPolicyIndexes` + `EnsureIPRotationPolicyCursorIndexes`（游标集合独立，需单独建索引）。
+- **Guard 注入**：`AutomationGuardSlot` 是晚绑定槽位——执行器先于引擎构造（引擎需要执行器作为 submitter），槽位在执行器构造时安装、在引擎就绪后填充。**未填充前一律拒绝自动化操作**（fail-closed），手动路径完全不经过 guard。
+- **Webhook 唤醒**：`WakeupSinkSlot` 同样是晚绑定槽位，`DeliverEvent` 只发非阻塞信号，**永不返回错误**。未填充时是纯 no-op。Grafana 接收端因此从不依赖自动化是否开启。
+- **停机顺序**（重要）：先停策略 `Consumer`（它才会提交新操作）→ 再等 `ipRotationExec`（可能在途 POST）→ 最后关 MongoDB。先排空消费器可确保等待执行器期间不会因新提交而无限延长。
+- **关闭开关**：`ip_rotation_policy.disabled: true` 时不启消费器、不注册 MCP 工具、Connect 全部 `failed_precondition`。执行器未启用时自动化同样不启动（没有执行器的自动化只会记录无人派发的操作）。
 
 ## 8. 验收与测试
 
@@ -261,6 +296,10 @@ pending -> approved | rejected | expired | cancelled
 - 删除 `NotifyGroup` 级联 `$pull` 策略引用且不损坏策略其余字段。
 - 所有策略/授权/审批/决策文档的 BSON 中不含端点、凭据或原始载荷。
 - **T2 新增**：消费器游标 CAS（8 并发严格 1 赢家）、审批取消（一次性、不覆盖人工裁决）、审批退回（仅 approved 且未执行可退回，已执行拒绝）、占坑退还后可重新占坑。
+- **T3 新增（Connect API）**：全角色权限矩阵逐角色逐 RPC 实测（匿名 `401`、`viewer` `403`、三个 rotation 角色按能力放行/拒绝、`admin` 全权），且"被放行"的角色断言得到的是业务结果而非权限拒绝——防止映射过度收紧。18 个 RPC 映射完整性断言（新增 RPC 必须显式决定权限）。策略 CAS（重复创建/陈旧 revision 拒绝）。授权绑定实时配置 revision、配置变更后派生为 `revision_mismatch`。撤销幂等且不改动 mode/规则。审批：地址不一致拒绝且审批单保持 pending；过期/已裁决不可批；**全局暂停后审批被拒且审批单仍 pending、零操作**，解除暂停后同一审批单可批准。预演零写入且拒绝跨 Server 事件。审计：放行与被拒均落库，行内不含端点、`credential_ref` 或 URL。
+- **T3 新增（MCP）**：未接线时 5 个工具全部不注册；无任何写工具（黑名单断言）；只读工具审计归入 `ip_rotation_policy` 而非 `ip_rotation`；预演零写入；未知审批状态过滤被拒。
+- **T3 新增（DataService 回归）**：导出文档 schema 断言（递归遍历 JSON 字段名，不含任何策略/授权/暂停/审批字段），以及携带 `ip_rotation_policies` 的导入文档不会被静默接受、不产生任何策略写入。
+- **T3 新增（运行时装配）**：`AutomationGuardSlot` 空槽 fail-closed、填充后双向透传；`WakeupSinkSlot` 在空槽、填充后、以及已取消 context 下均不返回错误，50 次突发投递合并而非排队；半配置的初始化被拒绝。
 
 ## 9. 回滚
 
@@ -271,3 +310,6 @@ pending -> approved | rejected | expired | cancelled
 - 数据回滚：新增集合与既有集合完全独立，可直接 `drop` 而无需迁移；既有 `ip_rotation_*` 集合不受影响。
 - 枚举兼容：`IP_ROTATION_TRIGGER_AUTOMATIC(2)` / `APPROVAL(3)` 只在策略引擎写入；回滚后旧代码会把它们当作未知触发源拒绝，不会误执行。
 - 运行期兜底：如需立即停止一切自动化，先调用全局紧急暂停（`SetIPRotationGlobalPause`），它独立于任何单机配置。
+- **T3 代码回滚**：删除 `internal/connectapi/ip_rotation_policy_service.go` 与 `internal/mcpserver/ip_rotation_policy.go`，并移除 `WithIPRotationPolicy` 的接线即可。两个 `Register` 的可选参数是变参 Option，不传即行为完全不变；`IPRotationPolicyService` 仍挂载但全部返回 `failed_precondition`，因此前端若已生成客户端也不会 404。
+- **T3 数据回滚**：本阶段不新增集合（复用 T1 的 6 个集合与 T2 的游标集合），因此无 schema 迁移。已写入的策略/授权/审批在回滚后成为不可达的惰性数据，不会被任何代码路径读取或执行。
+- **紧急停止优先级**：三种停止手段互相独立且可叠加——① `ip_rotation_policy.disabled: true`（重启生效，全停）；② 全局紧急暂停（运行期生效，全停，仅 admin）；③ 单机暂停（运行期生效，按 Server）。日常应急首选 ②。

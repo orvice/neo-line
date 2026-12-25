@@ -50,20 +50,59 @@ const (
 	ipRotationPermAdmin     ipRotationPermission = "admin"
 )
 
+// ipRotationRequiredPermission maps an IP rotation procedure to the permission
+// its caller must hold. It covers both rotation services:
+//
+//   - IPRotationService is the manual rotation surface (view / configure /
+//     execute).
+//   - IPRotationPolicyService is the automation surface. Its mapping is
+//     deliberately exhaustive rather than prefix-based: policy configuration is
+//     configure, approving is execute, and the two highest-risk acts — granting
+//     an explicit auto-authorization and the global emergency pause — are admin
+//     only, because both can cause a rotation with no further human in the loop.
+//     The default arm is admin, so a future method is safe by default.
 func ipRotationRequiredPermission(procedure string) (ipRotationPermission, bool) {
 	service, method := splitProcedure(procedure)
-	if service != "IPRotationService" {
-		return "", false
-	}
-	switch method {
-	case "GetIPRotationConfig", "GetIPRotationOperation", "ListIPRotationOperations":
-		return ipRotationPermView, true
-	case "UpsertIPRotationConfig", "DeleteIPRotationConfig", "SetIPRotationCurrentIP":
-		return ipRotationPermConfigure, true
-	case "PreflightIPRotation", "SubmitIPRotation", "ResolveIPRotationOperation":
-		return ipRotationPermExecute, true
+	switch service {
+	case "IPRotationService":
+		switch method {
+		case "GetIPRotationConfig", "GetIPRotationOperation", "ListIPRotationOperations":
+			return ipRotationPermView, true
+		case "UpsertIPRotationConfig", "DeleteIPRotationConfig", "SetIPRotationCurrentIP":
+			return ipRotationPermConfigure, true
+		case "PreflightIPRotation", "SubmitIPRotation", "ResolveIPRotationOperation":
+			return ipRotationPermExecute, true
+		default:
+			return ipRotationPermAdmin, true
+		}
+	case "IPRotationPolicyService":
+		switch method {
+		// Reads and the read-only preview: any of the three rotation roles may
+		// look, and none of them changes anything by looking.
+		case "GetIPRotationPolicy", "ListIPRotationPolicies",
+			"GetIPRotationGlobalPause", "GetIPRotationAutoAuthorization",
+			"ListIPRotationApprovals", "GetIPRotationApproval",
+			"ListIPRotationPolicyDecisions", "GetIPRotationPolicyDecision",
+			"ListIPRotationPolicyEpisodes", "DryRunIPRotationPolicy":
+			return ipRotationPermView, true
+		// Policy shape and the per-Server pause: a configurator's job.
+		case "UpsertIPRotationPolicy", "DeleteIPRotationPolicy", "PauseIPRotationPolicy":
+			return ipRotationPermConfigure, true
+		// The human decision that lets a rotation execute: an operator's job.
+		case "ApproveIPRotationApproval", "RejectIPRotationApproval":
+			return ipRotationPermExecute, true
+		// Granting/revoking the standing permission that removes the human from
+		// the loop, and the switch that stops every Server at once. Both are
+		// admin-only by design (D5), not by fallthrough alone: they are named here
+		// so the split is auditable at a glance.
+		case "GrantIPRotationAutoAuthorization", "RevokeIPRotationAutoAuthorization",
+			"SetIPRotationGlobalPause":
+			return ipRotationPermAdmin, true
+		default:
+			return ipRotationPermAdmin, true
+		}
 	default:
-		return ipRotationPermAdmin, true
+		return "", false
 	}
 }
 
@@ -118,13 +157,20 @@ func kubernetesPermission(procedure string) (k8s.Permission, bool) {
 // entirely admin-only: its four procedures are all reads (List*/Get*), so the
 // method-prefix rule below would otherwise leave alert history — including
 // per-server incident timing — readable by any signed-in viewer.
+//
+// IPRotationPolicyService is listed for the same defensive reason: its
+// permission matrix lives in ipRotationRequiredPermission and is consulted
+// first, so this arm is only a backstop. Without it, a policy write whose method
+// name did not start with Create/Update/Delete would fall through to "not admin
+// only", which is the wrong direction for a surface that can authorize a
+// rotation with no human in the loop.
 func requiresAdmin(procedure string) bool {
 	service, method := splitProcedure(procedure)
 	if adminProcedureExempt[service] {
 		return false
 	}
 	switch service {
-	case "SshService", "McpTokenService", "DataService", "CertificateAccessTokenService", "DNSProviderAccountService", "CertificateIssuerService", "ManagedCertificateService", "GrafanaAlertService", "IPRotationService":
+	case "SshService", "McpTokenService", "DataService", "CertificateAccessTokenService", "DNSProviderAccountService", "CertificateIssuerService", "ManagedCertificateService", "GrafanaAlertService", "IPRotationService", "IPRotationPolicyService":
 		return true
 	}
 	// Kubernetes access is decided by the shared permission ladder below, not by
@@ -280,6 +326,19 @@ func auditAction(procedure string) string {
 		return "delete"
 	case method == "SubmitIPRotation", method == "ResolveIPRotationOperation":
 		return "execute"
+	// Deciding an approval is the human act that lets a rotation execute, so it
+	// is recorded as an execute rather than as a generic update.
+	case method == "ApproveIPRotationApproval", method == "RejectIPRotationApproval":
+		return "execute"
+	// A preview changes nothing, so it is filed as a preflight, like the manual
+	// preflight it mirrors.
+	case method == "DryRunIPRotationPolicy":
+		return "preflight"
+	// A pause is its own act: it stops automation without changing the policy's
+	// configured mode, and an operator scanning the audit must be able to tell
+	// "paused" from "edited".
+	case method == "PauseIPRotationPolicy", method == "SetIPRotationGlobalPause":
+		return "pause"
 	case method == "PreflightIPRotation":
 		return "preflight"
 	case method == "UpsertIPRotationConfig", method == "SetIPRotationCurrentIP":
@@ -334,6 +393,11 @@ func auditResourceType(procedure string) string {
 		return "ssh"
 	case "IPRotationService":
 		return "ip_rotation"
+	case "IPRotationPolicyService":
+		// Automation state is its own resource: it audits the policy
+		// collections, never an operation or a provider, so filing it under
+		// ip_rotation would hide which surface an operator touched.
+		return "ip_rotation_policy"
 	case "DataService":
 		return "config"
 	case "ServerIPHistoryService":
