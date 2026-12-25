@@ -1,7 +1,9 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -100,6 +102,10 @@ type e2eEnv struct {
 	registry *k8s.Registry
 	service  *k8s.Service
 	manager  *k8s.ClusterManager
+	// logs captures every structured log line the domain services and the manager
+	// emit, so a test can scan them for a credential. It is a real slog handler, not
+	// a stub: a line that is logged in production is logged here.
+	logs *bytes.Buffer
 }
 
 // newE2EEnv starts the process with zero clusters, which is the post-migration
@@ -109,9 +115,11 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	t.Setenv("MCP_AUTH_TOKEN", "")
 	t.Setenv("MCP_ALLOW_ANONYMOUS", "")
 	st := newE2EStore()
-	registry := k8s.NewRegistry()
-	service := k8s.NewService(registry, k8s.WithAuditSink(st))
-	manager := k8s.NewClusterManager(st.clusters, registry, st)
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	registry := k8s.NewRegistry(k8s.WithLogger(logger))
+	service := k8s.NewService(registry, k8s.WithAuditSink(st), k8s.WithServiceLogger(logger))
+	manager := k8s.NewClusterManager(st.clusters, registry, st, k8s.WithClusterManagerLogger(logger))
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -125,7 +133,13 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 		registry: registry,
 		service:  service,
 		manager:  manager,
+		logs:     &logBuf,
 	}
+}
+
+// logText returns everything the domain services and manager logged so far.
+func (e *e2eEnv) logText() string {
+	return e.logs.String()
 }
 
 // client connects one MCP session with the given bearer token.

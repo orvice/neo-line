@@ -981,7 +981,7 @@ curl -sN https://neo-line.example.com/api/mcp \
 | 0 集群启动 → 动态创建三种认证集群 → 控制台与 MCP 即时联动 | `TestE2EZeroClustersThenThreeAuthTypesGoLive`、`TestE2EAllowedClustersTracksConsoleChanges` | A1、H1 |
 | 轮换/启停/删除即时生效且不串集群 | `TestE2ERotationSwitchesTheCredentialImmediately`、`TestE2EDisableAndDeleteFailClosedImmediately`、`TestE2EDynamicClustersStayIsolated` | A1–A2 |
 | MCP 无集群连接管理能力（工具层与域层双重） | `TestE2EMCPTokenCannotManageClusters`、`TestMCPTokenIsNotAConsoleSession`、`TestNonAdminRolesCannotReachClusterManagement` | G3、H2 |
-| 全链路零凭据泄露（含跨入口审计） | `TestE2ECredentialsNeverReachMCPResponsesOrAudit`、`TestEveryRefusalIsAuditedWithoutCredential`、`TestUnsafeKubeconfigsAreRefusedAtEveryDoor` | G1–G4 |
+| 全链路零凭据泄露（含跨入口审计） | `TestE2ECredentialsNeverReachMCPResponsesOrAudit`、`TestEveryRefusalIsAuditedWithoutCredential`、`TestUnsafeKubeconfigsAreRefusedAtEveryDoor`、`TestExportAfterDynamicCreateCarriesNoClusterCredential` | G1–G4 |
 | 集群列表按调用者过滤 | `TestListVisibleFiltersByAllowlist`、`TestConsoleListClustersAllowsEveryK8sRole`、`TestMCPK8sListClustersFiltersByTokenGrant` | A2 |
 | 10 类资源列表/详情 | `TestEveryKindIsReachableInBothClusters`（10 类 × 2 集群）、`TestListResourcesRoutesToSelectedCluster`、`TestGetResourceRoutesToSelectedCluster` | A3 |
 | Secret / ConfigMap 不可达 | `TestSecretKindIsNeverReachable`、`TestSecretsAreUnreachableByAnyKind` | — |
@@ -1087,10 +1087,10 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 | `internal/mcpserver/kubernetes_read_test.go` | 10 | MCP 只读工具：隔离、授权、审计、错误、0 集群挂载 |
 | `internal/mcpserver/kubernetes_write_test.go` | 11 | MCP 写工具：冲突、权限、审计、响应、0 集群挂载 |
 | `internal/mcpserver/kubernetes_e2e_scenarios_test.go` | 9 | 0 集群启动 → 动态创建三种认证集群 → 控制台/MCP 即时联动的端到端场景、轮换/启停/删除即时生效、动态双集群隔离、MCP Token 无管理能力、零凭据泄露 |
-| `internal/connectapi/kubernetes_cross_entrypoint_test.go` | 4 | 跨入口安全：MCP Token 不是控制台会话、非 admin 角色无法触达集群管理、非法 kubeconfig 全矩阵拒绝、拒绝审计零凭据 |
+| `internal/connectapi/kubernetes_cross_entrypoint_test.go` | 5 | 跨入口安全：MCP Token 不是控制台会话、非 admin 角色无法触达集群管理、非法 kubeconfig 全矩阵拒绝、动态创建后导出零凭据、拒绝审计零凭据 |
 | `internal/k8s/fixture_test.go` 等 | — | 双集群夹具（两个独立 `httptest` TLS Server、同名 namespace 与 10 类同名资源、假 API Server 执行 PUT 并校验 `resourceVersion`） |
 
-以上共 306 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
+以上共 307 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
 
 ## 回滚
 

@@ -2,6 +2,8 @@ package connectapi
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -116,6 +118,65 @@ func (s *crossEntryStore) SaveAuditLog(_ context.Context, entry store.AuditLog) 
 	defer s.mu.Unlock()
 	s.audits = append(s.audits, entry)
 	return nil
+}
+
+// The export path needs the monitoring configuration too. These are minimal
+// answers, not the store under test: what matters here is that a cluster in the
+// collection is invisible to the document ExportConfig produces.
+func (s *crossEntryStore) GetSettings(context.Context) (store.Settings, error) {
+	return store.Settings{SiteName: store.DefaultSiteName, StatusPageTitle: store.DefaultStatusPageTitle}, nil
+}
+
+func (s *crossEntryStore) UpdateSettings(_ context.Context, settings store.Settings) (store.Settings, error) {
+	return settings, nil
+}
+
+func (s *crossEntryStore) ListNotifyGroups(context.Context, int64, string) ([]store.NotifyGroup, string, error) {
+	return nil, "", nil
+}
+
+func (s *crossEntryStore) CreateNotifyGroup(_ context.Context, group store.NotifyGroup) (store.NotifyGroup, error) {
+	return group, nil
+}
+
+func (s *crossEntryStore) UpdateNotifyGroup(_ context.Context, _ string, group store.NotifyGroup) (store.NotifyGroup, error) {
+	return group, nil
+}
+
+func (s *crossEntryStore) ListMonitorGroups(context.Context, int64, string) ([]store.MonitorGroup, string, error) {
+	return nil, "", nil
+}
+
+func (s *crossEntryStore) CreateMonitorGroup(_ context.Context, group store.MonitorGroup) (store.MonitorGroup, error) {
+	return group, nil
+}
+
+func (s *crossEntryStore) UpdateMonitorGroup(_ context.Context, _ string, group store.MonitorGroup) (store.MonitorGroup, error) {
+	return group, nil
+}
+
+func (s *crossEntryStore) ListServers(context.Context, string, []string, int64, string) ([]store.Server, string, error) {
+	return nil, "", nil
+}
+
+func (s *crossEntryStore) CreateServer(_ context.Context, server store.Server) (store.Server, error) {
+	return server, nil
+}
+
+func (s *crossEntryStore) UpdateServer(_ context.Context, _ string, server store.Server) (store.Server, error) {
+	return server, nil
+}
+
+func (s *crossEntryStore) ListMonitors(context.Context, string, int64, string) ([]store.Monitor, string, error) {
+	return nil, "", nil
+}
+
+func (s *crossEntryStore) CreateMonitor(_ context.Context, _ string, monitor store.Monitor) (store.Monitor, error) {
+	return monitor, nil
+}
+
+func (s *crossEntryStore) UpdateMonitor(_ context.Context, _, _ string, monitor store.Monitor) (store.Monitor, error) {
+	return monitor, nil
 }
 
 func (s *crossEntryStore) auditEntries() []store.AuditLog {
@@ -490,6 +551,75 @@ users:
 	if len(list) != 0 {
 		t.Errorf("a refused create stored %d cluster(s)", len(list))
 	}
+}
+
+// TestExportAfterDynamicCreateCarriesNoClusterCredential closes the export loop
+// with the dynamic lifecycle: a cluster created through the manager — the same call
+// the console makes — must not appear in ExportConfig, and the document must still
+// carry the monitoring configuration it exists for.
+//
+// The Stage 2 isolation tests seed the cluster collection directly. This one goes
+// through the real create path, so a field the create adds cannot reach the export
+// by a route the seeded tests never exercise.
+func TestExportAfterDynamicCreateCarriesNoClusterCredential(t *testing.T) {
+	env := newCrossEntryEnv(t)
+
+	// A real TLS API server, so the create's mandatory probe succeeds and the
+	// record is genuinely persisted.
+	server := newCrossEntryTokenServer(t)
+	const tokenMarker = "MARKER-export-dynamic-DO-NOT-LEAK"
+	if _, err := env.manager.CreateCluster(context.Background(), k8s.ConsolePrincipal(store.Session{
+		Token: "admin", UserID: "u-admin", Email: "admin@example.com", Role: store.RoleAdmin,
+	}), k8s.ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		ServerHost: server.URL, CACert: server.caPEM(), BearerToken: tokenMarker,
+	}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if env.registry.Len() != 1 {
+		t.Fatalf("the create must register the cluster, registry has %d", env.registry.Len())
+	}
+
+	res, err := neolinev1connect.NewDataServiceClient(env.http, env.base+BasePath).
+		ExportConfig(context.Background(), withAuth(&pb.ExportConfigRequest{}, "admin"))
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	document := string(res.Msg.GetData())
+	for _, leaked := range []string{
+		tokenMarker, "air", "kubernetes_clusters", "kubeconfig", "certificate-authority-data",
+	} {
+		if strings.Contains(document, leaked) {
+			t.Errorf("ExportConfig leaked %q after a dynamic create:\n%s", leaked, document)
+		}
+	}
+}
+
+// newCrossEntryTokenServer is a minimal TLS API server that answers the discovery
+// probe, so a create through the manager can succeed without a real cluster.
+func newCrossEntryTokenServer(t *testing.T) *crossEntryTokenServer {
+	t.Helper()
+	s := &crossEntryTokenServer{}
+	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/version" {
+			_, _ = w.Write([]byte(`{"major":"1","minor":"31","gitVersion":"v1.31.0"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"kind":"APIVersions","versions":["v1"]}`))
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+type crossEntryTokenServer struct{ *httptest.Server }
+
+func (s *crossEntryTokenServer) caPEM() string {
+	cert := s.Certificate()
+	if cert == nil {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
 }
 
 // TestEveryRefusalIsAuditedWithoutCredential proves each denied management attempt

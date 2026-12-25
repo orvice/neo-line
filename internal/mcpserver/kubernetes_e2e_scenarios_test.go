@@ -473,6 +473,10 @@ func TestE2ECredentialsNeverReachMCPResponsesOrAudit(t *testing.T) {
 	for _, entry := range env.store.auditEntries() {
 		fmt.Fprintf(&haystack, "audit=%+v\n", entry)
 	}
+	// The structured log is the third surface a credential could reach. It is
+	// scanned too, so "no credential in any log line" is asserted at the
+	// entrypoint rather than only in the domain tests.
+	fmt.Fprintf(&haystack, "logs=%s\n", env.logText())
 
 	text := haystack.String()
 	// "kubeconfig" is deliberately NOT scanned: it is the legitimate value of
