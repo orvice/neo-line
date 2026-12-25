@@ -1599,3 +1599,101 @@ users:
 
 // base64Std encodes a PEM document the way a kubeconfig's *-data field expects.
 func base64Std(pemText string) string { return base64.StdEncoding.EncodeToString([]byte(pemText)) }
+
+// TestManagerAuditRedactsRejectedServerHost is the review round 2 regression.
+//
+// A rejected submission is exactly where a credential gets planted: an operator or
+// attacker who puts userinfo or a query parameter into api_server has the request
+// refused, and the refusal writes the audit row. Copying the raw value would
+// persist the secret into audit_logs and render it on /audit-logs, so every path
+// into MetadataServerHost must go through displayServer.
+func TestManagerAuditRedactsRejectedServerHost(t *testing.T) {
+	const (
+		userinfoSecret = "MARKER-userinfo-secret"
+		querySecret    = "MARKER-query-secret"
+		wantHost       = "https://air.example.test:6443"
+	)
+	poisoned := "https://user:" + userinfoSecret + "@air.example.test:6443/p?token=" + querySecret
+
+	t.Run("create", func(t *testing.T) {
+		m, _, _ := managerFor(t, nil)
+		sink := m.audit.(*captureSink)
+		in := tokenInput("air", "Air")
+		in.ServerHost = poisoned
+		if _, err := m.CreateCluster(context.Background(), adminTestPrincipal(), in); !errors.Is(err, ErrAPIServerInvalid) {
+			t.Fatalf("create = %v, want ErrAPIServerInvalid", err)
+		}
+		assertRedactedAuditHost(t, sink, OperationCreateCluster, wantHost, userinfoSecret, querySecret)
+	})
+
+	t.Run("update", func(t *testing.T) {
+		m, st, _ := managerFor(t, nil)
+		sink := m.audit.(*captureSink)
+		st.seed(store.KubernetesCluster{
+			ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+			ServerHost: wantHost, BearerToken: "MARKER-token",
+		})
+		if _, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+			ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, ServerHost: poisoned,
+		}); !errors.Is(err, ErrAPIServerInvalid) {
+			t.Fatalf("update = %v, want ErrAPIServerInvalid", err)
+		}
+		assertRedactedAuditHost(t, sink, OperationUpdateCluster, wantHost, userinfoSecret, querySecret)
+	})
+
+	t.Run("test connection", func(t *testing.T) {
+		m, st, _ := managerFor(t, nil)
+		sink := m.audit.(*captureSink)
+		st.seed(store.KubernetesCluster{
+			ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+			ServerHost: wantHost, BearerToken: "MARKER-token",
+		})
+		if _, err := m.TestConnection(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+			AuthType: store.KubernetesAuthAPIServerToken, ServerHost: poisoned,
+		}); !errors.Is(err, ErrAPIServerInvalid) {
+			t.Fatalf("test = %v, want ErrAPIServerInvalid", err)
+		}
+		assertRedactedAuditHost(t, sink, OperationTestCluster, wantHost, userinfoSecret, querySecret)
+	})
+
+	// The stored record's host is redacted too: a legacy row written before this
+	// fix could carry a credential, and reading it back must not re-publish it.
+	t.Run("stored record with a credential", func(t *testing.T) {
+		m, st, _ := managerFor(t, nil)
+		sink := m.audit.(*captureSink)
+		st.seed(store.KubernetesCluster{
+			ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+			ServerHost: poisoned, BearerToken: "MARKER-token",
+		})
+		// A metadata-only update is audited from the stored record.
+		if _, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+			ID: "air", Name: "Renamed", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		}); err != nil {
+			t.Fatalf("update: %v", err)
+		}
+		assertRedactedAuditHost(t, sink, OperationUpdateCluster, wantHost, userinfoSecret, querySecret)
+	})
+}
+
+// assertRedactedAuditHost proves the audit row for operation names only the redacted
+// host and carries no fragment of the submitted credential.
+func assertRedactedAuditHost(t *testing.T, sink *captureSink, operation, wantHost string, secrets ...string) {
+	t.Helper()
+	entries := sink.entries()
+	if len(entries) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(entries))
+	}
+	entry := entries[0]
+	if entry.Action != operation {
+		t.Errorf("action = %q, want %q", entry.Action, operation)
+	}
+	if got := entry.Metadata[MetadataServerHost]; got != wantHost {
+		t.Errorf("metadata server_host = %q, want %q", got, wantHost)
+	}
+	rendered := fmt.Sprintf("%+v", entry)
+	for _, secret := range append([]string{"MARKER", "user:", "@air.example.test:6443/p", "token="}, secrets...) {
+		if strings.Contains(rendered, secret) {
+			t.Errorf("the audit row leaked %q: %s", secret, rendered)
+		}
+	}
+}

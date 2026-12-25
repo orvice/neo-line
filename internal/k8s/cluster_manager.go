@@ -679,7 +679,12 @@ func (m *ClusterManager) auditCluster(ctx context.Context, p Principal, operatio
 	entry := AuditEntry(p, subject, success, safeErrorText(cause))
 
 	authType := strings.TrimSpace(in.AuthType)
-	serverHost := strings.TrimSpace(in.ServerHost)
+	// The submitted endpoint is redacted through displayServer, never copied. It
+	// arrives straight from the request, and a rejected submission is exactly where
+	// an attacker puts a credential: a URL carrying userinfo or a query parameter is
+	// refused by validation, but the refusal itself writes this row. Copying the raw
+	// value would persist the secret into audit_logs and render it on /audit-logs.
+	serverHost := displayServer(in.ServerHost)
 	// The stored record fills in what the submission left blank — the common case
 	// for a metadata-only update, where the caller sends only a name and an enabled
 	// flag. The read is skipped when there is no store: an unauthorized call on an
@@ -691,7 +696,7 @@ func (m *ClusterManager) auditCluster(ctx context.Context, p Principal, operatio
 				authType = existing.AuthType
 			}
 			if serverHost == "" {
-				serverHost = existing.ServerHost
+				serverHost = displayServer(existing.ServerHost)
 			}
 		}
 	}

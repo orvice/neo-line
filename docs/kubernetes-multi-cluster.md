@@ -859,10 +859,9 @@ users:
 EOF
 ```
 
-# 4. 在控制台 `/kubernetes/clusters` 点击「添加集群」，选择 kubeconfig 方式，
-#    把上面输出的整份文档粘贴进文本框（或保存为 .yaml 后上传），填写集群 ID
-#    与名称，先「测试连接」再保存。
-```
+4. 在控制台 `/kubernetes/clusters` 点击「添加集群」，选择 kubeconfig 方式，
+   把上面输出的整份文档粘贴进文本框（或保存为 `.yaml` 后上传），填写集群 ID
+   与名称，先「测试连接」再保存。
 
 该文档**不需要**保存到宿主机任何路径，也不需要挂载进容器：服务端没有任何接受
 文件路径或环境变量名的字段，凭据只存在于 MongoDB 与内存中的 `RestConfig`。
@@ -870,7 +869,7 @@ EOF
 
 每个集群各自上传一份、各自独立的 `RestConfig` 与 `Clientset`，**不要**复用同一份
 kubeconfig 指向不同集群——代码只能保证每个集群只使用自己声明的来源，无法阻止
-运维把两个集群配成同一份文件（见 [ADR-0010](./adr/0010-kubernetes-cluster-console-management.md)）。
+运维把两个集群配成同一份文件（见 [ADR-0010](./adr/0010-kubernetes-clusters-console-mongodb.md)）。
 
 ## MCP 工具清单与调用示例
 
@@ -1237,7 +1236,7 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 | `internal/k8s/annotations_test.go` | 8 | 注解允许列表与敏感标记二次拦截 |
 | `internal/k8s/events_test.go` | 3 | `Event.Series.Count` 不被覆写为 1（B4） |
 | `internal/k8s/upstream_error_test.go` | 7 | 上游运行期错误分类为受控 sentinel，响应/日志/审计不泄露路径（B3） |
-| `internal/k8s/cluster_manager_test.go` | 43 | 凭据留空保留与轮换原子性（失败不覆写）、auth_type 切换清理、创建/更新/删除/测试连接生命周期、admin 独占、审计脱敏、`insecure_skip_tls_verify` presence 语义与 `api_server` 可更新 |
+| `internal/k8s/cluster_manager_test.go` | 44 | 凭据留空保留与轮换原子性（失败不覆写）、auth_type 切换清理、创建/更新/删除/测试连接生命周期、admin 独占、审计脱敏、`insecure_skip_tls_verify` presence 语义与 `api_server` 可更新 |
 | `internal/k8s/connection_test.go` | 25 | 三种认证方式构建、防 LFI/RCE 安全负向矩阵、集群 id slug 校验、`ProbeConnection`、`Registry` 热刷新与并发安全、0 集群空列表语义 |
 | `internal/k8s/manual_recovery_test.go` | 3 | 镜像/副本/Ingress 的手动恢复闭环 |
 | `internal/k8s/leak_test.go` | 3 | 错误/日志/审计/响应的凭据扫描 |
@@ -1258,7 +1257,7 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 | `internal/connectapi/kubernetes_cross_entrypoint_test.go` | 5 | 跨入口安全：MCP Token 不是控制台会话、非 admin 角色无法触达集群管理、非法 kubeconfig 全矩阵拒绝、动态创建后导出零凭据、拒绝审计零凭据 |
 | `internal/k8s/fixture_test.go` 等 | — | 双集群夹具（两个独立 `httptest` TLS Server、同名 namespace 与 10 类同名资源、假 API Server 执行 PUT 并校验 `resourceVersion`） |
 
-以上共 341 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
+以上共 342 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
 
 ## 回滚
 
