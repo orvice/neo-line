@@ -296,6 +296,46 @@ pending -> approved | rejected | expired | cancelled
 - 删除 `NotifyGroup` 级联 `$pull` 策略引用且不损坏策略其余字段。
 - 所有策略/授权/审批/决策文档的 BSON 中不含端点、凭据或原始载荷。
 - **T2 新增**：消费器游标 CAS（8 并发严格 1 赢家）、审批取消（一次性、不覆盖人工裁决）、审批退回（仅 approved 且未执行可退回，已执行拒绝）、占坑退还后可重新占坑。
+
+### 8.1 端到端验收矩阵（T4，11 项场景）
+
+同一矩阵有两份实现，逐项一一对应，便于评审并排阅读：
+
+- **离线半**：`internal/iprotation/policy/automation/acceptance_test.go`，`go test ./...` 默认必跑，零数据库。
+- **真实 MongoDB 半**：`internal/store/acceptance_s*_test.go`，`NEOLINE_TEST_MONGO_URI` 下执行，**0 skip**。
+
+真实 MongoDB 半驱动**完整生产链路**，只有三处刻意替身（假 Provider 端点、DNS/HTTPS 观察者、通知发送器）：
+
+```
+POST /api/webhooks/grafana   真实 Gin handler + 真实 Bearer 认证
+  → grafanawebhook.Processor  真实 normalizer / classifier / mapper / store
+  → MongoDB                   真实，一次性临时库（结束 drop）
+  → WakeupSinkSlot            真实晚绑定 sink（只发信号）
+  → automation.Consumer       真实游标扫描
+  → automation.Engine         真实护栏管道
+  → automation.ApprovalService 真实审批 CAS + 补偿
+  → executor.Service          真实至多一次派发 + 真实 AutomationGuard
+  → httppost.Provider         真实 Provider，指向本地 httptest 假端点
+```
+
+| # | 场景 | 离线测试 | MongoDB 测试 | 假 Provider POST 断言 |
+| --- | --- | --- | --- | --- |
+| 1 | 默认关闭与未授权拦截（TW1/VN1/PH1） | `TestAcceptanceOffline01DefaultOffAndUnauthorized` | `TestAcceptance01DefaultOffAndUnauthorizedIsIntercepted`（3 受保护 Server × 4 状态 = 12 子测） | 严格 `0` |
+| 1b | MCP 无法借自动化洗白 | — | `TestAcceptance01MCPCannotLaunderThroughAutomation` | 严格 `0` |
+| 2 | 重复告警与同周期至多一次 | `TestAcceptanceOffline02DuplicateActsOnce` | `TestAcceptance02DuplicateAlertActsOnce`（含 8 并发副本） | 合法同周期严格 `1`；notify_only / require_approval 严格 `0` |
+| 3 | 已恢复告警（A 评估前 / B 待审批 / C 入队发前） | `TestAcceptanceOffline03RecoveredNeverActs` | `TestAcceptance03RecoveredAlertNeverRotates` | 严格 `0` |
+| 4 | 断采 / 采集状态异常 | `TestAcceptanceOffline04CollectionGapNeverActs` | `TestAcceptance04CollectionGapNeverRotates` | 严格 `0` |
+| 5 | 事件过期与审批过期 | `TestAcceptanceOffline05StaleEventAndExpiredApproval` | `TestAcceptance05StaleEventAndExpiredApprovalNeverRotate`（含 299s 边界放行） | 严格 `0` |
+| 6 | 并发与互斥（同机 `rotation_group`、手自并发） | `TestAcceptanceOffline06OneOperationPerSlot` | `TestAcceptance06ConcurrencyAdmitsOneOperationPerSlot` | 全槽位至多 `1` |
+| 7 | 权限撤销与暂停（含入队后发前） | `TestAcceptanceOffline07RevocationAndPause` | `TestAcceptance07RevocationAndPauseStopThePost` | 严格 `0` |
+| 8 | 配置变化与旧 IP 变化 | `TestAcceptanceOffline08ConfigAndAddressInvalidate` | `TestAcceptance08ConfigAndAddressChangesInvalidate` | 严格 `0` |
+| 9 | 结果未知锁 `outcome_unknown` | `TestAcceptanceOffline09UnknownOutcomeLock` | `TestAcceptance09UnknownOutcomeLocksTheSlot` | 严格 `0`（锁后新周期） |
+| 10 | Webhook 接收器完全解耦 | `TestAcceptanceOffline10WakeupIsDecoupled` | `TestAcceptance10WebhookReceiverIsDecoupled` | 入站严格 `0`；后台路径严格 `1` |
+| 11 | 预演与脱敏审计 | `TestAcceptanceOffline11DryRunAndRedaction` | `TestAcceptance11DryRunAndRedaction` | 预演严格 `0` |
+
+补充：`TestAcceptanceOfflineEngineHasNoProviderPort` 断言引擎本身没有任何 Provider 端口——它的全部输出只是一次数据库写入，派发是执行器的职责。
+
+脱敏断言（`assertNoLeak`）在 MongoDB 半逐场景执行，扫描决策审计、审批单、操作记录、通知内容与 Webhook 审计日志，断言不含测试凭据、完整端点 URL、`Bearer` 头值或原始敏感头。
 - **T3 新增（Connect API）**：全角色权限矩阵逐角色逐 RPC 实测（匿名 `401`、`viewer` `403`、三个 rotation 角色按能力放行/拒绝、`admin` 全权），且"被放行"的角色断言得到的是业务结果而非权限拒绝——防止映射过度收紧。18 个 RPC 映射完整性断言（新增 RPC 必须显式决定权限）。策略 CAS（重复创建/陈旧 revision 拒绝）。授权绑定实时配置 revision、配置变更后派生为 `revision_mismatch`。撤销幂等且不改动 mode/规则。审批：地址不一致拒绝且审批单保持 pending；过期/已裁决不可批；**全局暂停后审批被拒且审批单仍 pending、零操作**，解除暂停后同一审批单可批准。预演零写入且拒绝跨 Server 事件。审计：放行与被拒均落库，行内不含端点、`credential_ref` 或 URL。
 - **T3 新增（MCP）**：未接线时 5 个工具全部不注册；无任何写工具（黑名单断言）；只读工具审计归入 `ip_rotation_policy` 而非 `ip_rotation`；预演零写入；未知审批状态过滤被拒。
 - **T3 新增（DataService 回归）**：导出文档 schema 断言（递归遍历 JSON 字段名，不含任何策略/授权/暂停/审批字段），以及携带 `ip_rotation_policies` 的导入文档不会被静默接受、不产生任何策略写入。

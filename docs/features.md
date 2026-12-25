@@ -213,7 +213,7 @@ Down > Critical > Warning > Unknown > Healthy
 
 ## 自动化策略与审批（Grafana 告警驱动）
 
-**状态：** 进行中：T1（领域模型、MongoDB 持久化与 Protobuf 契约）、T2（策略评估引擎、护栏校验、预演与解耦异步消费管道）与 T3（Admin Connect API、审批操作、权限审计、MCP 只读对齐与运行时装配）已实现；端到端验收与运维 ADR 在后续阶段交付
+**状态：** 进行中：T1（领域模型、MongoDB 持久化与 Protobuf 契约）、T2（策略评估引擎、护栏校验、预演与解耦异步消费管道）、T3（Admin Connect API、审批操作、权限审计、MCP 只读对齐与运行时装配）与 T4（端到端验收矩阵）已实现；中文运维文档与 ADR 在 T5 交付
 
 目标是把可信的 Grafana 告警事件关联到按 Server 配置的策略，并复用既有 IP Rotation 执行入口，使「收到告警」到「换 IP」之间有可审计、可暂停、可人工拦截的显式路径。Webhook 接收器保持与执行解耦：接收链路只落库，任何动作都由独立的后台消费者发起，绝不在 HTTP 请求里调用 Provider。
 
