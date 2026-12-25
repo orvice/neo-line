@@ -49,16 +49,14 @@ const ipRefreshHeaderName = "X-IP-Refresh-Token"
 // ipHistory may be nil when the DDNS observation worker is disabled; the three
 // IP tracking tools are then not registered at all, so a caller cannot mistake a
 // missing capability for a permission failure. ipRotation may be nil as well;
-// the IP rotation tools are then not registered. Callers that also want the
-// CloudSigma read-only tools use RegisterWithOptions.
-func Register(r *gin.Engine, st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager, ipRotation *executor.Service) {
-	RegisterWithOptions(r, st, ssh, jobs, ipHistory, ipRotation, ServerOptions{})
-}
-
-// RegisterWithOptions mounts the endpoint with optional capabilities. The zero
-// options value behaves exactly like Register.
-func RegisterWithOptions(r *gin.Engine, st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager, ipRotation *executor.Service, opts ServerOptions) {
-	server := NewServerWithOptions(st, ssh, jobs, ipHistory, ipRotation, opts)
+// the IP rotation tools are then not registered.
+//
+// Options are variadic so existing callers are unaffected; they are forwarded to
+// NewServer, where WithGrafanaAlertQuery adds the read-only alert tools and
+// WithCloudSigma adds the read-only CloudSigma tools. The auth middleware
+// applies to those tools exactly as it does to every other one.
+func Register(r *gin.Engine, st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager, ipRotation *executor.Service, opts ...ServerOption) {
+	server := NewServer(st, ssh, jobs, ipHistory, ipRotation, opts...)
 	// None of the tools use sampling, roots, elicitation or server-initiated
 	// notifications, so run stateless with plain JSON responses. This avoids a
 	// silent standalone SSE stream (GET) that proxies idle-time out, and avoids

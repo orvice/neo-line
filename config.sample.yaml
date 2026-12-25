@@ -81,6 +81,35 @@ redis:
 #   bindings_path: "/etc/neo-line/cloudsigma-bindings.yaml"
 #   timeout_seconds: 15                     # 单次上游请求超时，默认 15
 
+# Grafana 告警 Webhook 接收（可选）。
+#
+# 入口：POST /api/webhooks/grafana（落在既有 ^/(api|ping) 代理规则内，
+# 无需修改 Nginx 或前端）。
+#
+# 安全语义（fail-closed，不可降级）：
+#   - bearer_token 与 hmac_secret 均未配置时，入口**不会挂载**；
+#     一旦挂载，未携带正确密钥的请求一律 401，不存在匿名放行路径。
+#   - 配置 hmac_secret 后，签名与 X-Webhook-Timestamp 时间窗校验为**强制**：
+#     缺头、超窗、签名不匹配均 401，绝不降级为仅校验 Bearer。
+#   - 本入口只认自己的密钥；Admin session / MCP token / nlct_* 证书 token
+#     均无法通过。
+#   - Redis 不可用时限流与防重放直接返回 503，不降级为本地内存。
+#   - MongoDB 落库失败返回 5xx，绝不误报接收成功。
+#
+# 密钥只通过运行时配置或环境变量注入，不入 MongoDB、不进配置导入导出。
+# 环境变量优先级高于本文件：
+#   GRAFANA_WEBHOOK_BEARER_TOKEN
+#   GRAFANA_WEBHOOK_HMAC_SECRET
+#
+# 严禁在版本库中写入真实凭据；以下均为占位符。
+# grafana_webhook:
+#   bearer_token: "REPLACE_WITH_RANDOM_SECRET"   # 上游 Grafana 出示的共享密钥
+#   hmac_secret: ""                              # 可选；非空即启用强制签名校验
+#   timestamp_window_seconds: 300                # 签名时间窗，默认 300 秒（±5 分钟）
+#   rate_limit_per_minute: 120                   # 每来源 IP 每分钟配额，默认 120
+#   max_body_bytes: 1048576                      # 请求体上限，默认 1 MiB（超限 413）
+#   max_alerts_per_batch: 100                    # 单批告警上限，默认 100
+
 # Server 公网 IP 轮换执行器（可选）。默认启用；凭据只从环境变量读取，
 # 不写入 MongoDB 或本文件。credential_ref "tw1-token" 对应
 # NEOLINE_IP_ROTATION_CREDENTIAL_TW1_TOKEN。

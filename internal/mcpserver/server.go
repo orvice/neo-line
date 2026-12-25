@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/orvice/neo-line/internal/cloudsigma"
+	"github.com/orvice/neo-line/internal/grafanawebhook"
 	"github.com/orvice/neo-line/internal/iphistory"
 	"github.com/orvice/neo-line/internal/iprotation/executor"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
@@ -22,30 +23,23 @@ import (
 // is non-nil, SSH command tools (ssh_exec, ssh_test_connection) are registered;
 // when jobs is also non-nil, the asynchronous long-running command tools
 // (ssh_exec_start, ssh_job_get, ssh_job_cancel, ssh_job_list) are registered.
+//
 // When ipRotation is non-nil, the IP rotation tools are registered. When
 // ipHistory is nil the DDNS tracking tools are not registered at all.
 //
-// This is the primary entry point. Callers that also want the CloudSigma
-// read-only tools use NewServerWithOptions.
-func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager, ipRotation *executor.Service) *mcp.Server {
-	return NewServerWithOptions(st, ssh, jobs, ipHistory, ipRotation, ServerOptions{})
-}
+// Options are variadic so existing callers are unaffected. WithGrafanaAlertQuery
+// adds the four read-only Grafana alert query tools; without it they are absent
+// rather than registered in an always-failing state.
+// WithCloudSigma adds the three read-only CloudSigma tools under the same rule.
+func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager, ipRotation *executor.Service, opts ...ServerOption) *mcp.Server {
 
-// ServerOptions carries the optional capabilities a caller can add to an MCP
-// server beyond the ones NewServer takes as arguments. The zero value registers
-// exactly the tools NewServer always has, so an existing caller is unaffected.
-type ServerOptions struct {
-	// CloudSigma, when non-nil and enabled, registers the three read-only
-	// CloudSigma tools. A nil or disabled registry registers nothing, so an
-	// unconfigured deployment does not advertise the capability.
-	CloudSigma *cloudsigma.Registry
-}
-
-// NewServerWithOptions builds an MCP server with the base tools plus any optional
-// capability the caller supplies.
-func NewServerWithOptions(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager, ipRotation *executor.Service, opts ServerOptions) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "neo-line", Version: "v1.0.0"}, nil)
 	t := &tools{store: st, ssh: ssh, jobs: jobs, ipHistory: ipHistory, ipRotation: ipRotation}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(t)
+		}
+	}
 
 	addAuditedTool(srv, &mcp.Tool{
 		Name:        "list_servers",
@@ -222,9 +216,28 @@ func NewServerWithOptions(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manage
 		registerIPRotationTools(srv, st, t)
 	}
 
-	registerCloudSigmaTools(srv, st, opts.CloudSigma)
+	registerCloudSigmaTools(srv, st, t.cloudSigma)
+
+	// Read-only Grafana alert history. Registered last so the alert tools sit
+	// after the existing surface; nothing here writes.
+	registerGrafanaAlertTools(srv, t, st)
 
 	return srv
+}
+
+// ServerOption customises the MCP server at construction time.
+type ServerOption func(*tools)
+
+// WithGrafanaAlertQuery backs the read-only Grafana alert tools with query.
+func WithGrafanaAlertQuery(query grafanawebhook.EventQuery) ServerOption {
+	return func(t *tools) { t.grafanaAlerts = query }
+}
+
+// WithCloudSigma registers the three read-only CloudSigma tools. A nil or
+// disabled registry adds nothing, so an unconfigured deployment does not
+// advertise the capability.
+func WithCloudSigma(registry *cloudsigma.Registry) ServerOption {
+	return func(t *tools) { t.cloudSigma = registry }
 }
 
 type tools struct {
@@ -233,6 +246,10 @@ type tools struct {
 	jobs       *sshjob.Manager
 	ipHistory  *iphistory.Manager
 	ipRotation *executor.Service
+	// grafanaAlerts is nil unless the Grafana alert tools are enabled.
+	grafanaAlerts grafanawebhook.EventQuery
+	// cloudSigma is nil unless the CloudSigma read-only tools are enabled.
+	cloudSigma *cloudsigma.Registry
 }
 
 type emptyInput struct{}

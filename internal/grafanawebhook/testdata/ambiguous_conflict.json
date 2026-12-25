@@ -1,0 +1,45 @@
+{
+  "receiver": "neoline-alerts",
+  "status": "firing",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "NeoLineMonitorDown",
+        "severity": "critical",
+        "rule_uid": "rule-tcp-down",
+        "server_id": "srv_11111111-1111-1111-1111-111111111111",
+        "node": "tw2",
+        "job": "neoline-probe",
+        "host": "edge-tw1.example.com",
+        "name": "edge-tw1"
+      },
+      "annotations": {
+        "summary": "Conflicting server identity labels"
+      },
+      "startsAt": "2026-12-24T15:00:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "fp-conflict-tw",
+      "values": {
+        "A": 0
+      }
+    }
+  ],
+  "groupLabels": {
+    "alertname": "NeoLineMonitorDown"
+  },
+  "commonLabels": {
+    "alertname": "NeoLineMonitorDown",
+    "severity": "critical"
+  },
+  "commonAnnotations": {
+    "summary": "Conflicting server identity labels"
+  },
+  "version": "4",
+  "groupKey": "{}:{alertname=\"NeoLineMonitorDown\"}",
+  "truncatedAlerts": 0,
+  "orgId": 1,
+  "title": "[FIRING:1] NeoLineMonitorDown",
+  "state": "alerting",
+  "message": "conflict"
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/orvice/neo-line/internal/cloudsigma"
 	"github.com/orvice/neo-line/internal/cloudsigma/cloudsigmatest"
+	"github.com/orvice/neo-line/internal/grafanawebhook"
 	"github.com/orvice/neo-line/internal/iphistory"
 	"github.com/orvice/neo-line/internal/store"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -111,7 +112,7 @@ func callCloudSigmaTool(t *testing.T, server *mcp.Server, tokenSource, toolName 
 // newServerWithCloudSigma builds an MCP server that carries the CloudSigma tools.
 func newServerWithCloudSigma(t *testing.T, env *cloudSigmaEnv) *mcp.Server {
 	t.Helper()
-	return NewServerWithOptions(nil, nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
+	return NewServer(nil, nil, nil, nil, nil, WithCloudSigma(env.registry))
 }
 
 // toolText renders a tool result body for assertions.
@@ -140,7 +141,7 @@ func TestCloudSigmaToolsAreNotRegisteredWhenDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadRegistry: %v", err)
 	}
-	server := NewServerWithOptions(nil, nil, nil, nil, nil, ServerOptions{CloudSigma: disabled})
+	server := NewServer(nil, nil, nil, nil, nil, WithCloudSigma(disabled))
 
 	for _, name := range cloudSigmaToolNames {
 		_, err := callCloudSigmaTool(t, server, "env", name, map[string]any{"server_id": "srv-1"})
@@ -598,7 +599,7 @@ func TestCloudSigmaToolResourceTypeIsAudited(t *testing.T) {
 func TestCloudSigmaToolsWriteAuditEntries(t *testing.T) {
 	env := newCloudSigmaEnv(t, func(f *cloudsigmatest.Fixture) { f.SystemDriveOnly = true })
 	audits := &memoryAuditStore{}
-	server := NewServerWithOptions(audits, nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
+	server := NewServer(audits, nil, nil, nil, nil, WithCloudSigma(env.registry))
 
 	result, err := callCloudSigmaTool(t, server, "stored", "precheck_cloudsigma_ip_rotation", map[string]any{"server_id": "srv-1"})
 	if err != nil {
@@ -697,7 +698,7 @@ func TestCloudSigmaToolsOverHTTPRejectAnAnonymousOptIn(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterWithOptions(router, nil, nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
+	Register(router, nil, nil, nil, nil, nil, WithCloudSigma(env.registry))
 
 	// Initialize a session, then call the tool in the same stream. The stateless
 	// handler accepts a standalone tools/call, so one request is enough.
@@ -738,7 +739,7 @@ func TestCloudSigmaToolsOverHTTPAcceptAToken(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterWithOptions(router, nil, nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
+	Register(router, nil, nil, nil, nil, nil, WithCloudSigma(env.registry))
 
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_cloudsigma_server","arguments":{"server_id":"srv-1"}}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/mcp", strings.NewReader(body))
@@ -765,7 +766,7 @@ func TestCloudSigmaToolsOverHTTPAcceptAToken(t *testing.T) {
 func TestMemoryAuditStoreSessionPathIsUnused(t *testing.T) {
 	env := newCloudSigmaEnv(t, func(f *cloudsigmatest.Fixture) { f.SystemDriveOnly = true })
 	// Passing nil for the store proves the tools do not touch it.
-	server := NewServerWithOptions(nil, nil, nil, nil, nil, ServerOptions{CloudSigma: env.registry})
+	server := NewServer(nil, nil, nil, nil, nil, WithCloudSigma(env.registry))
 	result, err := callCloudSigmaTool(t, server, "stored", "get_cloudsigma_server", map[string]any{"server_id": "srv-1"})
 	if err != nil {
 		t.Fatalf("call: %v", err)
@@ -876,7 +877,7 @@ bindings:
 	if err != nil {
 		t.Fatalf("ParseRegistry: %v", err)
 	}
-	server := NewServerWithOptions(nil, nil, nil, nil, nil, ServerOptions{CloudSigma: registry})
+	server := NewServer(nil, nil, nil, nil, nil, WithCloudSigma(registry))
 	mock.Reset()
 
 	for _, name := range cloudSigmaToolNames {
@@ -941,7 +942,7 @@ bindings:
 		t.Fatal("a file with only disabled bindings must leave the feature off")
 	}
 
-	server := NewServerWithOptions(nil, nil, nil, nil, nil, ServerOptions{CloudSigma: registry})
+	server := NewServer(nil, nil, nil, nil, nil, WithCloudSigma(registry))
 	for _, name := range cloudSigmaToolNames {
 		if _, err := callCloudSigmaTool(t, server, "stored", name, map[string]any{"server_id": "srv-parked"}); err == nil {
 			t.Fatalf("%s was registered although every binding is disabled", name)
@@ -962,9 +963,7 @@ func TestAllThreeIPToolFamiliesCoexist(t *testing.T) {
 	historyMgr.SetReplicaID("replica-cloudsigma-coexistence")
 	rotationExec := executorStub()
 
-	server := NewServerWithOptions(nil, nil, nil, historyMgr, rotationExec, ServerOptions{
-		CloudSigma: env.registry,
-	})
+	server := NewServer(nil, nil, nil, historyMgr, rotationExec, WithCloudSigma(env.registry))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -1058,6 +1057,136 @@ func TestCloudSigmaAuditTypeIsDistinctFromAllIPTypes(t *testing.T) {
 	for name, want := range cases {
 		if got := mcpResourceType(name); got != want {
 			t.Fatalf("mcpResourceType(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// TestFourWayToolFamiliesCoexist is the four-way counterpart of main's
+// TestThreeWayToolFamiliesCoexist. Main's test guards alert + history + rotation;
+// this branch adds CloudSigma as a fourth family, so the coexistence guarantee has
+// to be re-established with all four present at once.
+//
+// The CloudSigma tools are added through WithCloudSigma, the same variadic option
+// pattern main uses for alerts, so a conflict resolution that dropped one option
+// would show up here as a missing family.
+func TestFourWayToolFamiliesCoexist(t *testing.T) {
+	env := newCloudSigmaEnv(t, func(f *cloudsigmatest.Fixture) { f.SystemDriveOnly = true })
+
+	historyMgr := iphistory.NewManager(newIPTestStore(), &ipResolver{}, iphistory.Config{})
+	historyMgr.SetReplicaID("replica-four-way")
+	rotationExec := executorStub()
+
+	server := NewServer(nil, nil, nil, historyMgr, rotationExec,
+		WithGrafanaAlertQuery(grafanawebhook.NewMemoryStore()),
+		WithCloudSigma(env.registry))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	defer serverSession.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil)
+	clientSession, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	defer clientSession.Close()
+
+	tools, err := clientSession.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	registered := make(map[string]bool, len(tools.Tools))
+	for _, tool := range tools.Tools {
+		registered[tool.Name] = true
+	}
+
+	families := map[string][]string{
+		"grafana_alert": {"list_alert_events", "get_alert_event", "list_active_alerts", "list_server_alerts"},
+		"ip_history":    {"get_server_ip", "list_server_ip_history", "refresh_server_ip"},
+		"ip_rotation": {
+			"get_ip_rotation",
+			"list_ip_rotation_operations",
+			"preflight_ip_rotation",
+			"submit_ip_rotation",
+			"resolve_ip_rotation_operation",
+		},
+		"cloudsigma": {
+			"get_cloudsigma_server",
+			"get_cloudsigma_ip_info",
+			"precheck_cloudsigma_ip_rotation",
+		},
+	}
+	for family, names := range families {
+		for _, name := range names {
+			if !registered[name] {
+				t.Fatalf("%s tool %q is missing although all four engines are wired", family, name)
+			}
+		}
+	}
+
+	// Every family must keep its own audit classification, so a four-way merge
+	// cannot quietly fold one family into another.
+	expected := map[string]string{
+		"list_alert_events":               "grafana_alert_event",
+		"get_alert_event":                 "grafana_alert_event",
+		"list_active_alerts":              "grafana_alert_event",
+		"list_server_alerts":              "grafana_alert_event",
+		"get_server_ip":                   resourceTypeIPHistory,
+		"list_server_ip_history":          resourceTypeIPHistory,
+		"refresh_server_ip":               resourceTypeIPRefresh,
+		"get_ip_rotation":                 "ip_rotation",
+		"submit_ip_rotation":              "ip_rotation",
+		"preflight_ip_rotation":           "ip_rotation",
+		"list_ip_rotation_operations":     "ip_rotation",
+		"resolve_ip_rotation_operation":   "ip_rotation",
+		"get_cloudsigma_server":           "cloudsigma",
+		"get_cloudsigma_ip_info":          "cloudsigma",
+		"precheck_cloudsigma_ip_rotation": "cloudsigma",
+	}
+	for name, want := range expected {
+		if got := mcpResourceType(name); got != want {
+			t.Fatalf("mcpResourceType(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// TestCloudSigmaAbsentWithoutItsOption proves the CloudSigma family appears only
+// when its option is supplied, so the four-way merge cannot leave the tools
+// registered on a deployment that never configured the feature.
+func TestCloudSigmaAbsentWithoutItsOption(t *testing.T) {
+	historyMgr := iphistory.NewManager(newIPTestStore(), &ipResolver{}, iphistory.Config{})
+	historyMgr.SetReplicaID("replica-no-cloudsigma")
+
+	// All the other engines wired, CloudSigma deliberately omitted.
+	server := NewServer(nil, nil, nil, historyMgr, executorStub(),
+		WithGrafanaAlertQuery(grafanawebhook.NewMemoryStore()))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	defer serverSession.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil)
+	clientSession, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	defer clientSession.Close()
+
+	tools, err := clientSession.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	for _, tool := range tools.Tools {
+		if isCloudSigmaTool(tool.Name) {
+			t.Fatalf("CloudSigma tool %q registered without WithCloudSigma", tool.Name)
 		}
 	}
 }
