@@ -1194,7 +1194,7 @@ AuthService.Logout          # 需鉴权，吊销当前 token
 
 ## Kubernetes 多集群管理
 
-**状态：** 已实现（T1 底座 + T2 资源读取 + T3 临时修改 + T4 控制台只读视图 + T5 控制台写确认流）
+**状态：** 已实现（T1 底座 + T2 资源读取 + T3 临时修改 + T4 控制台只读视图 + T5 控制台写确认流 + T6 回归与文档收敛）
 
 在已登录的管理控制台与现有 MCP 入口提供多集群 Kubernetes 访问的统一底座。
 
@@ -1219,8 +1219,11 @@ AuthService.Logout          # 需鉴权，吊销当前 token
 - 并发冲突（`Aborted` → 409，或本地拒绝过期版本的 400 文案）明确提示「资源已被其他操作修改」，只提供「重新加载最新状态」，**不提供重试**，杜绝静默覆盖。
 - 审计页可展开 K8s `metadata`（集群/namespace/资源/操作/权限/来源/结果），写操作并排展示 before/after 供手动恢复，`rejected` 明确标注未写入；不提供一键自动回滚。
 - MCP 页列出全部 9 个 `k8s_*` 工具（5 只读 + 4 写入）及单次调用语义，并在 Token 列表与生成/编辑弹窗中管理 `k8s_permission`（`none`/`read`/`write`）与 `allowed_clusters`；授予权限时必须显式选集群，空列表不是通配。
+- 最小权限 RBAC：文档给出只读与可写两套 `ClusterRole` / `Role` / `ServiceAccount` 示例，覆盖 10 类只读 + 指定 Workload/Ingress 写权限，**不含任何 Secret 读取权限**。
+- 跨集群回归：`air` / `tiger` 同名 namespace 与同名资源下的列表/详情/Events/日志/写入/审计/手动恢复均断言互不串集群（含双向 Ingress 写隔离），并做全功能凭据扫描；文档附「验收要求 → 测试」追踪矩阵与测试文件清单，两者由 Go 测试守卫不会腐化。
+- 操作者验收：文档提供 `air` 只读/写入/Ingress/并发冲突/审计恢复、`air`+`tiger` 同名隔离、凭据边界与 MCP 入口共 8 组手动验收步骤。
 
-详细配置、权限矩阵、入口契约、控制台视图与回滚方式见 [Kubernetes 多集群管理](./kubernetes-multi-cluster.md)。
+详细配置、权限矩阵、入口契约、控制台视图、RBAC 示例、MCP 调用示例与操作者验收步骤见 [Kubernetes 多集群管理](./kubernetes-multi-cluster.md)。
 
 ## Monitor 分组
 

@@ -22,7 +22,7 @@ neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控�
 - [证书管理 — 首版范围外](./certificate-management-out-of-scope.md) — 明确不在首版内的能力边界
 - [公网 IP 追踪与历史](./server-ip-history.md) — DDNS 观测、365 天保留、手动刷新、MCP 三工具权限与回滚
 - [Server IP 轮换 — 契约、执行与运维](./server-ip-rotation.md) — 手动更换公网 IPv4 的状态机、存储约束、Protobuf 契约、异步执行与恢复、权限审计、界面、MCP 与运维
-- [Kubernetes 多集群管理](./kubernetes-multi-cluster.md) — 每集群独立 kubeconfig 与凭据隔离、控制台/MCP 共享权限、集群列表、10 类资源只读查询、Workload→Pod 关联、关联 Events、Pod 当前/上次容器日志、注解过滤、临时修改与 `resource_version` 乐观并发、回读与手动恢复审计、控制台只读集群浏览器与防串集群切换、控制台写确认流与逐行路由 diff、审计/MCP 页联动
+- [Kubernetes 多集群管理](./kubernetes-multi-cluster.md) — 每集群独立 kubeconfig 与凭据隔离、控制台/MCP 共享权限、集群列表、10 类资源只读查询、Workload→Pod 关联、关联 Events、Pod 当前/上次容器日志、注解过滤、临时修改与 `resource_version` 乐观并发、回读与手动恢复审计、控制台只读集群浏览器与防串集群切换、控制台写确认流与逐行路由 diff、审计/MCP 页联动、最小权限 RBAC 示例、MCP JSON-RPC 调用示例、操作者真实环境验收步骤与验收追踪矩阵
 - [CloudSigma Clark 只读接入与 PH1 预检](./cloudsigma-readonly-preflight.md) — 受保护凭据引用、Clark 区域与只读端点白名单、D4 预检口径、受控本地绑定配置、仅管理员 Admin API 与 3 个只读 MCP 工具、回滚说明
 - [领域术语（CONTEXT.md）](../CONTEXT.md) — ManagedCertificate、CertificateVersion 等 glossary
 - [架构决策记录（ADR）](./adr/) — 明文 Secret、双版本模型、Server token、reconciler、IP 轮换槽位与不明结果、IP 轮换不在 MongoDB 保存授权材料、IP 轮换的至多一次执行与预检确认、Kubernetes 凭据只在部署环境按集群隔离

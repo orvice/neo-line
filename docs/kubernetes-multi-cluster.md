@@ -26,9 +26,27 @@
 
 本页还覆盖 T5 的控制台写确认流、回读/冲突处理与审计、MCP 页联动（见「控制台临时修改」一节）。
 
+本页还覆盖 T6 的跨集群回归补强、最小权限 RBAC、MCP 调用示例、操作者真实环境验收步骤与验收追踪矩阵（见对应各节）。
+
+## CI 等价验证
+
+T6 收尾时执行的命令与结果（与 `.github/workflows/ci.yml` 对应）：
+
+| 命令 | 结果 |
+| --- | --- |
+| `test -z "$(gofmt -l .)"` | 通过（无输出） |
+| `buf lint` | 通过 |
+| `buf generate` 幂等检查 | 通过（生成后 `git status` 无差异） |
+| `go test -count=1 ./...` | 通过，27 个包全绿 |
+| `go build ./...` | 通过 |
+| `cd front && pnpm build` | 通过（`tsc -b && vite build`） |
+| `cd front && pnpm lint` | **无法执行**：仓库从未包含 eslint 依赖与配置（`package.json` 有 `"lint": "eslint ."` 但无 eslint，`pnpm-lock.yaml` 中 eslint 出现 0 次）。属基线预存问题，T6 按要求未引入该依赖。 |
+
+`pnpm lint` 的替代自查（非等价，但覆盖同一类问题）：新增前端代码无 `any`、无 `console.*`、无 `eslint-disable`、无非空断言，且 `tsc -b` 在 `strict` + `noUnusedLocals` + `noUnusedParameters` 下全绿。
+
 仍未实现（后续阶段）：
 
-- 跨集群端到端回归、中文接入文档与操作者验收指南（T6）。
+- 无。首版 T1–T6 范围已全部交付；真实 `air` / `tiger` 集群验收由操作者按本文「操作者真实环境验收步骤」执行。
 
 ## 部署配置
 
@@ -496,9 +514,450 @@ Kubernetes 操作复用既有 `audit_logs` 集合与 `SaveAuditLog`，写入规�
 
 `resource_type` 固定为 `kubernetes_cluster`，`resource_id` 为集群 id。被拒绝的调用同样记录：谁能看到哪些集群、谁尝试了被拒的操作，正是运维需要的证据。
 
-审计写入失败只记日志，不影响已完成的用户操作。
+审计写入失败只记日志，不影响已完成的用户操作（`TestAuditSinkFailureDoesNotFailTheOperation` 固定这一行为：集群写入已经发生，把它报成失败会诱导操作者重试，从而写两次）。
 
-MCP 的 Kubernetes 工具**只**由领域服务写审计，不再叠加通用 MCP 审计包装，避免一次调用产生两行互相矛盾的记录（一行有集群与资源，一行只有工具名）。
+MCP 的 Kubernetes 工具**只**由领域服务写审计，不再叠加通用 MCP 审计包装，避免一次调用产生两行互相矛盾的记录（一行有集群与资源，一行只有工具名）。`TestAuditRowCountPerOperation` 对 9 个操作逐一断言「一次操作恰好一行」。
+
+## 最小权限 Kubernetes RBAC
+
+NeoLine 只用两个 ServiceAccount 级别的凭据即可满足首版全部能力：一个只读、一个可写。两者都**不授予** Secret 读取权限——本功能没有任何路径读取 Secret 内容，Ingress 的 TLS 只保存引用名。
+
+### 只读角色（10 类资源 + Events + Pod 日志）
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: neoline-k8s-viewer
+rules:
+  # 集群级只读：命名空间与节点。
+  - apiGroups: [""]
+    resources: ["namespaces", "nodes"]
+    verbs: ["get", "list"]
+  # 命名空间级只读：工作负载、Pod、Service。
+  - apiGroups: [""]
+    resources: ["pods", "services"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list"]
+  # 关联 Events：集群级对象的事件可能落在任意命名空间。
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list"]
+  # Pod 日志子资源。只给 pods/log，不给 pods/exec 或 pods/portforward。
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: neoline-k8s-viewer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: neoline-k8s-viewer
+subjects:
+  - kind: ServiceAccount
+    name: neoline-k8s-viewer
+    namespace: neo-line
+```
+
+### 写入角色（只读 + 指定工作负载与 Ingress）
+
+写入角色在只读角色之上**只**增加四个写动作，且仍然没有 Secret 权限：
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: neoline-k8s-operator
+rules:
+  # 先具备只读能力。
+  - apiGroups: [""]
+    resources: ["namespaces", "nodes", "pods", "services", "events"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  # 写：改镜像、扩缩容与滚动重启都走 patch/update 工作负载。
+  # DaemonSet 只需 patch（扩缩容被本功能拒绝），但 update 一并授予以便滚动重启。
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["patch", "update"]
+  # 写：Ingress 路由与 TLS 引用整体替换。
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: neoline-k8s-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: neoline-k8s-operator
+subjects:
+  - kind: ServiceAccount
+    name: neoline-k8s-operator
+    namespace: neo-line
+```
+
+### 收窄到指定命名空间
+
+上例是集群级授权。若只需管理个别命名空间，把命名空间级规则改为 `Role` + `RoleBinding`，仅保留 `namespaces`、`nodes` 与 `events`（集群级读取）为 `ClusterRole`：
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: neoline-k8s-operator
+  namespace: prod            # 只在这个命名空间内授权
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "patch", "update"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: neoline-k8s-operator
+  namespace: prod
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: neoline-k8s-operator
+subjects:
+  - kind: ServiceAccount
+    name: neoline-k8s-operator
+    namespace: neo-line
+```
+
+### 绝不要授予的权限
+
+| 权限 | 为什么不能给 |
+| --- | --- |
+| `secrets` 的任意动词 | 本功能不读 Secret；一旦授予，凭据边界就只剩代码正确性，而不是 RBAC 也拦不住 |
+| `pods/exec`、`pods/attach`、`pods/portforward` | 本功能只读日志，不需要进入容器 |
+| `create`、`delete` 于任何资源 | 首版只做「现有资源的临时修改」，不支持创建或删除 |
+| `*` 通配 verbs 或 resources | 会把上述两类一起放开 |
+
+### 生成 ServiceAccount 的 kubeconfig
+
+```bash
+# 1. 创建 ServiceAccount（token 由集群签发，无需手工保存私钥）。
+kubectl -n neo-line create serviceaccount neoline-k8s-viewer
+
+# 2. 绑定上面的 ClusterRole。
+kubectl apply -f neoline-k8s-viewer-rbac.yaml
+
+# 3. 为它生成一个 kubeconfig，写到部署环境挂载的路径。
+#    使用 TokenRequest 签发短期 token（1.24+ 默认不再自动创建长期 Secret）。
+TOKEN=$(kubectl -n neo-line create token neoline-k8s-viewer --duration=8760h)
+APISERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+CA=$(kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
+
+cat > /etc/neo-line/kubeconfig/air <<EOF
+apiVersion: v1
+kind: Config
+clusters:
+  - name: air
+    cluster:
+      server: ${APISERVER}
+      certificate-authority-data: ${CA}
+contexts:
+  - name: air-viewer
+    context: { cluster: air, user: air-viewer }
+current-context: air-viewer
+users:
+  - name: air-viewer
+    user: { token: ${TOKEN} }
+EOF
+chmod 600 /etc/neo-line/kubeconfig/air
+```
+
+每个集群各自生成一份、各自挂载，**不要**复用同一份 kubeconfig 指向不同集群——代码只能保证每个集群只使用自己声明的来源，无法阻止运维把两个集群配成同一份文件（见 ADR-0008）。
+
+## MCP 工具清单与调用示例
+
+全部 9 个工具（5 只读 + 4 写入）都**显式要求 `cluster_id`**，命名空间级资源还要求 `namespace`；集群级资源（`Namespace`、`Node`）的 `namespace` 必须为空。没有「当前集群」这种隐式上下文。
+
+### 只读工具
+
+| 工具 | 关键参数 |
+| --- | --- |
+| `k8s_list_clusters` | — |
+| `k8s_list_resources` | `cluster_id`、`kind`、`namespace`（集群级留空） |
+| `k8s_get_resource` | `cluster_id`、`kind`、`namespace`、`name` |
+| `k8s_list_events` | `cluster_id`、`kind`、`name`、`namespace`、可选 `uid` |
+| `k8s_get_pod_logs` | `cluster_id`、`namespace`、`pod_name`、`container`、`previous`、`tail_lines` |
+
+### 写入工具
+
+| 工具 | 关键参数 |
+| --- | --- |
+| `k8s_update_workload_image` | `cluster_id`、`namespace`、`name`、`kind`、`container_name`、`image`、**`resource_version`** |
+| `k8s_scale_workload` | `cluster_id`、`namespace`、`name`、`kind`、`replicas`、**`resource_version`** |
+| `k8s_restart_workload` | `cluster_id`、`namespace`、`name`、`kind`、**`resource_version`** |
+| `k8s_update_ingress` | `cluster_id`、`namespace`、`name`、`rules`、`tls`、**`resource_version`** |
+
+写工具**单次调用即完成**校验 → 提交 → 回读 → 审计，响应区分「API 已受理」与「回读的当前状态」，`traffic_verified` 恒为 `false`。
+
+### JSON-RPC 调用示例
+
+列出工具：
+
+```bash
+curl -sN https://neo-line.example.com/api/mcp \
+  -H "Authorization: Bearer $MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+列出集群（先确认 Token 被授予了哪些集群）：
+
+```bash
+curl -sN https://neo-line.example.com/api/mcp \
+  -H "Authorization: Bearer $MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{
+    "jsonrpc":"2.0","id":2,"method":"tools/call",
+    "params":{"name":"k8s_list_clusters","arguments":{}}
+  }'
+```
+
+列出某集群某命名空间的 Deployment：
+
+```bash
+curl -sN https://neo-line.example.com/api/mcp \
+  -H "Authorization: Bearer $MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{
+    "jsonrpc":"2.0","id":3,"method":"tools/call",
+    "params":{"name":"k8s_list_resources","arguments":{
+      "cluster_id":"air","kind":"Deployment","namespace":"prod"
+    }}
+  }'
+```
+
+读取 Pod 的上一次运行日志（crash loop 排障）：
+
+```bash
+curl -sN https://neo-line.example.com/api/mcp \
+  -H "Authorization: Bearer $MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{
+    "jsonrpc":"2.0","id":4,"method":"tools/call",
+    "params":{"name":"k8s_get_pod_logs","arguments":{
+      "cluster_id":"air","namespace":"prod","pod_name":"api-7d9f-abcde",
+      "container":"app","previous":true,"tail_lines":500
+    }}
+  }'
+```
+
+改镜像（必须先读到 `resource_version`）：
+
+```bash
+# 1. 先读详情拿到 resource_version。
+curl -sN https://neo-line.example.com/api/mcp \
+  -H "Authorization: Bearer $MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{
+    "jsonrpc":"2.0","id":5,"method":"tools/call",
+    "params":{"name":"k8s_get_resource","arguments":{
+      "cluster_id":"air","kind":"Deployment","namespace":"prod","name":"api"
+    }}
+  }'
+# 响应中的 summary.resource_version 即下一步要回传的值。
+
+# 2. 携带该版本提交。版本过期会返回 Aborted（并发冲突），不会静默覆盖。
+curl -sN https://neo-line.example.com/api/mcp \
+  -H "Authorization: Bearer $MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{
+    "jsonrpc":"2.0","id":6,"method":"tools/call",
+    "params":{"name":"k8s_update_workload_image","arguments":{
+      "cluster_id":"air","namespace":"prod","name":"api","kind":"Deployment",
+      "container_name":"app","image":"ghcr.io/example/api:v2",
+      "resource_version":"<上一步读到的值>"
+    }}
+  }'
+```
+
+## 操作者真实环境验收步骤
+
+以下步骤由操作者在真实环境手动执行。**开发与自动化测试从不连接真实集群**（全部基于 mock kubeconfig 与 `httptest` 假 API Server）。
+
+### 前置条件
+
+1. 后端 `config.yaml` 已按上文配置 `air` 与 `tiger`，两份独立 kubeconfig 已挂载且权限 `600`。
+2. 两个集群都存在同名 namespace（如 `prod`）与同名工作负载（如 `api`），且内容可区分（不同镜像 tag）。
+3. 操作者账号为 `admin` 或 `k8s_operator`；若只验收只读能力可用 `k8s_viewer`。
+4. 准备一个 MCP Token，并显式授予 `k8s_permission=write` 与 `allowed_clusters=["air","tiger"]`（MCP 页「访问 Token」→ 配置 Kubernetes 权限）。
+
+### A. `air` 只读与排障验收
+
+| 步骤 | 期望结果 |
+| --- | --- |
+| A1 打开 `/kubernetes`，顶栏可见「集群」 | 自动进入第一个可用集群，URL 形如 `/kubernetes/air/Deployment` |
+| A2 切换集群下拉，确认 `air` 与 `tiger` 都在列表中且显示 `server_host` | 列表只含当前账号有权限的集群，无 kubeconfig 路径或凭据 |
+| A3 逐个点击 10 个类型标签 | 每类都有数据（或明确空态），无报错 |
+| A4 进入 `air` 的 Deployment `api` 详情 | 显示副本计数、`rollout_status`、容器镜像、关联 Pod 列表 |
+| A5 点关联 Pod 中的任意一个 | 跳到该 Pod 详情，namespace 保留 |
+| A6 查看 Pod 详情的「关联 Events」 | 有事件且 message 与 `air` 一致（不是 `tiger` 的） |
+| A7 日志查看器选择容器，看「当前运行」 | 日志内容来自 `air` 的 Pod |
+| A8 找一个重启过的容器，切到「上一次运行」 | 显示上一次终止运行的日志；未重启的容器该选项被禁用并说明原因 |
+| A9 把行数从 200 改到 2000 | 重新读取，行数/字节数更新 |
+
+### B. `air` 写入与回读验收
+
+| 步骤 | 期望结果 |
+| --- | --- |
+| B1 在 `air` 的 Deployment 详情把镜像改成一个可回滚的 tag，点「修改镜像」 | **先弹出确认框**，显示 `air（air）· prod/api · Deployment` 与 `containers[app].image` 的 before→after |
+| B2 取消 | 不发任何请求，对象未变 |
+| B3 再次操作并确认 | 出现「API 已受理」（含新 `resourceVersion`）与「回读的当前状态」两层 |
+| B4 观察回读面板 | 副本进度与 `rollout_status` 更新；未收敛时每 4 秒自动回读，收敛后停止 |
+| B5 用 `kubectl -n prod get deploy api -o jsonpath='{.spec.template.spec.containers[0].image}'` 核对 | 与提交值一致 |
+| B6 点「调整副本数」，把 3 改成 4 并确认 | 确认框显示 `replicas` 的 3 → 4；提交后回读显示 4 |
+| B7 点「滚动重启」并确认 | 确认框说明写入 `restartedAt` 注解且时间由服务端决定；提交后 Pod 逐个替换 |
+| B8 对 DaemonSet 详情页 | **没有**扩缩容控件，并说明原因 |
+
+### C. Ingress 整体替换验收
+
+| 步骤 | 期望结果 |
+| --- | --- |
+| C1 进入 `air` 的 Ingress 详情，改动一条 path 的后端端口 | 编辑区实时显示提交后的完整路由预览 |
+| C2 点「提交路由变更」 | 确认框出现**逐行 diff**：未变行灰显、修改行以 `−`/`+` 成对出现 |
+| C3 删除一条规则后再确认 | 确认框中该规则以 `−` 加删除线出现（**不是**静默消失） |
+| C4 确认提交 | 「API 已受理」+「回读的当前状态」显示已保存路由，与提交内容一致 |
+| C5 用 `kubectl -n prod get ingress api -o yaml` 核对 | `spec.rules` 与 `spec.tls` 与提交一致；`ingressClassName`、注解、labels 仍在 |
+| C6 故意把某条 path 的 pathType 改成非法值 | 编辑区列出错误、确认按钮禁用（服务端也会拒绝） |
+
+### D. 并发冲突验收
+
+| 步骤 | 期望结果 |
+| --- | --- |
+| D1 打开 `air` Deployment 详情的修改面板，但**不要**提交 | — |
+| D2 在另一个终端用 `kubectl` 改同一对象（如改 label） | 对象的 `resourceVersion` 前进 |
+| D3 回到控制台提交镜像修改 | 提示「资源已被其他操作修改」，说明本次变更**未**写入；只提供「重新加载最新状态」，**没有**重试按钮 |
+| D4 点「重新加载最新状态」 | 取得最新 `resourceVersion`；再次提交可成功 |
+| D5 用 `kubectl` 核对 D3 的镜像 | 仍是旧值（确认未被覆盖） |
+
+### E. 审计与手动恢复验收
+
+| 步骤 | 期望结果 |
+| --- | --- |
+| E1 打开「审计」页，资源类型填 `kubernetes_cluster`，动作填 `update_workload_image` | 只显示 K8s 写操作行 |
+| E2 展开任一行 | 显示集群、namespace、资源、操作、权限、来源（`api`/`mcp`）、结果，以及 before/after 并排 |
+| E3 从 before 抄下原镜像值 | 该值即手动恢复的依据；页面**没有**一键回滚按钮 |
+| E4 回到 Deployment 详情，把镜像改回 before 的值 | 提交成功，审计新增一行（恢复本身也被记录） |
+| E5 用 `kubectl` 核对 | 镜像已回到原值 |
+| E6 对副本数与 Ingress 路由重复 E1–E5 | 同样可恢复 |
+| E7 找一个被拒绝的写操作行 | 标注「被拒绝（未写入集群）」，有目标集群与资源，且无 before/after |
+
+### F. `air` + `tiger` 同名资源隔离验收
+
+这是最关键的一组：两个集群有同名 namespace 与同名对象，任何串集群都会在内容上显形。
+
+| 步骤 | 期望结果 |
+| --- | --- |
+| F1 在 `air` 与 `tiger` 各准备同名 `prod/api` Deployment，镜像 tag 不同 | 如 `air-image:v1` 与 `tiger-image:v1` |
+| F2 控制台打开 `air` 的 `api` 详情，记下镜像 | 是 `air-image:*` |
+| F3 切到 `tiger`（同一 URL 结构，只换 cluster 段） | 显示 `tiger-image:*`；namespace 与详情状态不残留 |
+| F4 在 `tiger` 页面刷新浏览器 | 仍是 `tiger` 的视图（集群在 URL 里） |
+| F5 把 URL 改成 `air` 但保留 `?namespace=prod` | 显示 `air` 的数据（namespace 在两个集群都存在，属正常） |
+| F6 在 `air` 改镜像并提交 | 只有 `air` 变化；用 `kubectl --context tiger` 核对 `tiger` 的镜像**未变**、`resourceVersion` **未变** |
+| F7 在 `air` 看关联 Events | message 是 `air` 的，不是 `tiger` 的 |
+| F8 在 `air` 看 Pod 日志 | 内容带 `air` 标记 |
+| F9 审计页按 `cluster_id` 过滤 | 每个写操作行的 `cluster_id` 与实际目标一致，没有串集群 |
+| F10 用只授予 `allowed_clusters=["air"]` 的 MCP Token 调 `k8s_get_resource` 指向 `tiger` | 返回权限拒绝，且 `tiger` 侧无任何请求记录 |
+
+### G. 凭据边界验收
+
+| 步骤 | 期望结果 |
+| --- | --- |
+| G1 触发一次失败（如把某集群 kubeconfig 路径改错后重启） | 错误信息只含固定 sentinel，不含路径、token 或证书内容 |
+| G2 检查后端结构化日志 | 无 `kubeconfig_path`、无 bearer token、无 `BEGIN CERTIFICATE` |
+| G3 检查审计页所有 K8s 行 | 无凭据材料 |
+| G4 检查 `/kubernetes` 集群下拉 | 只有 `id`、展示名与 `server_host`（`scheme://host`） |
+| G5 配置错误的集群 | 该集群 fail-closed 且不出现在列表中，其他集群不受影响 |
+
+### H. MCP 入口验收
+
+| 步骤 | 期望结果 |
+| --- | --- |
+| H1 MCP 页「工具列表」 | 可见「K8s 只读（5）」与「K8s 写入（4）」两个标签页，共 9 个工具 |
+| H2 用只读 Token 调写工具 | 明确拒绝；不触达集群 |
+| H3 用未授予集群的 Token 调 `k8s_list_clusters` | 返回空列表或拒绝（取决于 `k8s_permission`），不是通配 |
+| H4 用 `previous=true` 调 `k8s_get_pod_logs` 指向未重启容器 | 返回明确「没有上一次运行」的错误，不是空日志 |
+| H5 按上文 JSON-RPC 示例走一遍改镜像 | 单次调用完成提交与回读，审计写入 `source=mcp` |
+
+## 验收追踪矩阵
+
+`KON-317` / `ZOO-20` 的每项验收要求对应的自动化测试或操作者步骤：
+
+| 验收要求 | 自动化测试 | 操作者步骤 |
+| --- | --- | --- |
+| 每集群独立 kubeconfig / 凭据隔离 | `TestClustersUseIndependentKubeconfigs`、`TestKubeconfigContextSelectsContext`、`TestEnvironmentKubeconfigIsIsolated`、`TestAPIServerPartsAreIsolated` | A2 |
+| 缺失/错误配置 fail-closed，不回退 `~/.kube/config` | `TestMissingKubeconfigFailsClosed`、`TestMissingContextFailsClosed`、`TestKubeconfigWithoutCurrentContextFailsClosed`、`TestKubeconfigWithoutCredentialFailsClosed`、`TestMalformedKubeconfigFailsClosed`、`TestDisabledClusterFailsClosed`、`TestUnsetEnvironmentKubeconfigFailsClosed`、`TestAPIServerPartsWithoutTokenFailsClosed`、`TestAPIServerPartsRejectURLUserinfo` | G5 |
+| 凭据不进入响应/错误/日志/审计 | `TestNoCredentialReachesErrorsLogsOrAudit`、`TestNoCredentialsLeakFromRegistry`、`TestCrossClusterReadsShareNoCredential`、`TestWriteAuditNeverCarriesCredential`、`TestNoCredentialsReachReadResponses` | G1–G4 |
+| 控制台角色与 MCP Token 权限阶梯 | `TestPermissionLadder`、`TestConsoleRolePermissions`、`TestConsoleK8sPermissionMapping`、`TestHistoricalMcpTokenDefaultsToNone`、`TestNonePermissionHidesClustersEvenWithWildcard`、`TestEmptyAllowlistMeansNoClusters` | H2–H3 |
+| 集群列表按调用者过滤 | `TestListVisibleFiltersByAllowlist`、`TestConsoleListClustersAllowsEveryK8sRole`、`TestMCPK8sListClustersFiltersByTokenGrant` | A2 |
+| 10 类资源列表/详情 | `TestEveryKindIsReachableInBothClusters`（10 类 × 2 集群）、`TestListResourcesRoutesToSelectedCluster`、`TestGetResourceRoutesToSelectedCluster` | A3 |
+| Secret / ConfigMap 不可达 | `TestSecretKindIsNeverReachable`、`TestSecretsAreUnreachableByAnyKind` | — |
+| Workload → 关联 Pod | `TestWorkloadToPodToEventsToLogsChain`、`TestWorkloadDetailCarriesClusterSpecificImage` | A4–A5 |
+| 关联 Events（含集群级跨命名空间） | `TestWorkloadToPodToEventsToLogsChain`、`TestClusterScopedEventsSearchAllNamespaces`、`TestEventsMatchOnlyTheRequestedObject` | A6、F7 |
+| Pod 当前/上一次容器日志 | `TestWorkloadToPodToEventsToLogsChain`、`TestPodLogsPreviousRunRequiresATermination`、`TestPodLogsUnknownContainerNamesTheContainer`、`TestReadCappedLogBoundsTheReader`、`TestPodLogTailLinesAreClamped` | A7–A9 |
+| 注解过滤（不泄露配置材料） | `TestAnnotationFilterDropsConfigurationMaterial`、`TestAnnotationFilterKeepsOperationalMetadata`、`TestAnnotationFilterRejectsBlankKeys`、`TestAnnotationFilterValueIsNotInspected` | — |
+| Workload 改镜像/扩缩容/滚动重启 | `TestUpdateWorkloadImageAcrossKinds`、`TestScaleWorkload`、`TestRestartWorkloadWritesTheAnnotation`、`TestConsoleUpdateWorkloadImage`、`TestMCPUpdateWorkloadImage` | B1–B7 |
+| DaemonSet 拒绝扩缩容 | `TestWriteParameterBoundaries` | B8 |
+| Ingress 路由与 TLS 替换、保留无关字段 | `TestUpdateIngressChangesRouting`、`TestUpdateIngressChangesTLSReference`、`TestUpdateIngressPreservesUnmanagedFields`、`TestUpdateIngressValidatesRoute`、`TestUpdateIngressRefusesAnUnchangedRoute` | C1–C6 |
+| 两套入口（Connect + MCP）对称 | `TestConsoleWritesAreAudited`、`TestMCPWritesAreAudited`、`TestConsoleTroubleshootingChain`、`TestMCPK8sTroubleshootingChain` | H1–H5 |
+| `resource_version` 必填与双路径冲突 | `TestWriteRequiresResourceVersion`、`TestStaleResourceVersionIsRefused`、`TestAPIServerConflictIsReported`、`TestConsoleWriteConflict`、`TestMCPWriteConflict`、`TestUpdateIngressConflict` | D1–D5 |
+| 权限/参数/未知集群边界 | `TestWriteRequiresWritePermission`、`TestWriteDeniedForClusterOutsideAllowlist`、`TestWriteParameterBoundaries`、`TestParameterBoundaries`、`TestUnknownClusterIsReported`、`TestAuthorizeRequiresClusterID` | H2–H3 |
+| API 受理 vs 回读状态 | `TestConsoleWriteResponseCarriesNoCredential`、`TestMCPWriteResponseCarriesNoCredential`（响应分层字段） | B3–B4、C4 |
+| 审计完整（操作者/来源/集群/ns/资源/操作/前后值/结果） | `TestWriteAuditCarriesTheCompleteTarget`、`TestAuditEntryCarriesIdentityAndTarget`、`TestDualClusterAuditRowsStayAttributed`、`TestAuditRowCountPerOperation`、`TestRejectedWriteAuditCarriesTheTarget`、`TestRejectedWriteIsAudited` | E1–E2、E7 |
+| 按审计原值手动恢复 + 回读确认 | `TestManualRecoveryOfWorkloadImage`、`TestManualRecoveryOfWorkloadReplicas`、`TestManualRecoveryOfIngressRoute`、`TestAuditRowsNeverMixClustersInOneRecovery` | E3–E6 |
+| `air` / `tiger` 同名资源隔离 | `TestListResourcesRoutesToSelectedCluster`、`TestGetResourceRoutesToSelectedCluster`、`TestEventsAndLogsNeverReachTheOtherCluster`、`TestWriteIsolatedBetweenClusters`、`TestIngressWriteIsolatedBetweenClusters`、`TestMCPK8sListResourcesIsolatesClusters`、`TestConsoleListResourcesIsolatesClusters` | F1–F10 |
+| 审计写入失败不影响已完成操作 | `TestAuditSinkFailureDoesNotFailTheOperation` | — |
 
 ## 测试
 
@@ -531,7 +990,50 @@ T3 的写测试使用同一个双集群夹具，但夹具的假 API Server 会**
 - Ingress 字段保留：`ingressClassName`、`labels` 在路由替换后仍在（并断言集群侧存储值，而不只是响应）。
 - 手动恢复闭环：从审计行解析 `before`、按原值重新提交、回读确认，Workload 镜像、副本数与 Ingress 路由各验证一次。
 
-测试样本中的 token 与 CA 均为虚构标记值，`httptest` 服务器使用自签证书；不连接任何真实集群。
+T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。T1–T3 逐项验证了每个操作，这个文件补的是评审者否则只能手工检查的横向性质：
+
+- **Events 与日志的零请求隔离**：这两条按名字解析目标的读路径此前没有断言未选集群零请求，而它们恰好是「名字在两个集群都存在」的路径——串集群会静默返回另一集群的数据而不是报错。现在双向断言内容与请求归属。
+- **Ingress 写的双向隔离**：既有 workload 隔离测试只写 `air`，因此「总是写第一个集群」的实现也能通过。新测试两个方向各跑一遍，并用变异测试确认它能抓到该 bug（把 `UpdateIngress` 固定为 `air` → `tiger` 子用例失败并指出 air 的 `resourceVersion` 与 host 被改写）。
+- **审计完整性单行断言**：既有测试分散断言各字段；新增断言「一行同时具备操作者、来源、集群、namespace、资源、操作、权限、前后值与结果」，因为少任何一项该行都无法用于手动恢复。
+- **被拒绝的写仍记录目标**：断言 `result=rejected`、目标集群/namespace/资源齐全，且不带 before/after（被拒的写没有产生变更，带上是误导）。
+- **全功能凭据扫描**：驱动两集群 × 10 类型 × 读/写/错误路径，把全部响应、错误与审计行拼成一个 haystack，扫描两个 bearer token、两个 CA、`BEGIN CERTIFICATE` 与 `Bearer `。变异测试（把 token 拼进列表 status）确认它会失败。
+- **覆盖表即测试**：`TestEveryKindIsReachableInBothClusters` 遍历 10 类 × 2 集群，未来新增类型若忘记按集群路由会在这里失败。
+- **Secret 不可达的正向尝试**：用 `Secret` / `secret` / `Secrets` / `ConfigMap` / `configmap` 五种写法调用公开 API，全部返回 `ErrKindUnsupported`。
+- **交错写的审计归属**：`air`/`tiger` 交替写四个操作，断言每行的 `cluster_id`、`resource_kind`、`resource_id` 与 `after` 都对应请求，而非碰巧正确的值。
+- **恢复不串集群**：在 `tiger` 有同名对象的前提下恢复 `air`，断言 `tiger` 的镜像与 `resourceVersion` 均未变、零写入。
+- **一次操作恰好一行审计**：对 9 个操作逐一断言，防止 MCP 包装层再次产生第二行矛盾记录。
+- **审计写入失败不失败操作**：用一个总是失败的 sink，断言写仍被受理且对象真的变更。
+
+测试样本中的 token 与 CA 均为虚构标记值（`MARKER-air-token` / `MARKER-tiger-token` 与自签 CA），`httptest` 服务器使用自签证书；不连接任何真实集群。
+
+### 测试文件清单
+
+上表按「验收要求 → 代表测试」映射；完整覆盖按文件定位如下（共 184 个测试函数）：
+
+| 文件 | 测试数 | 覆盖内容 |
+| --- | --- | --- |
+| `internal/k8s/registry_test.go` | 24 | 集群注册、凭据隔离、fail-closed、集群列表过滤、Token 授权 |
+| `internal/k8s/principal_test.go` | 13 | 权限阶梯、角色映射、Principal 规范化、匿名主体 |
+| `internal/k8s/resource_read_test.go` | 14 | 10 类列表/详情路由隔离、排障链路、参数边界、读取审计 |
+| `internal/k8s/workload_write_test.go` | 13 | 三类 workload 写、冲突、隔离、审计前后值 |
+| `internal/k8s/ingress_write_test.go` | 11 | 路由/TLS 替换、字段保留、校验、审计 |
+| `internal/k8s/pod_logs_test.go` | 10 | 字节上限（读侧）、行数钳制、上次运行校验、容器解析 |
+| `internal/k8s/annotations_test.go` | 8 | 注解允许列表与敏感标记二次拦截 |
+| `internal/k8s/config_test.go` | 4 | 配置解析、来源互斥、`config.sample.yaml` 字段完整性 |
+| `internal/k8s/manual_recovery_test.go` | 3 | 镜像/副本/Ingress 的手动恢复闭环 |
+| `internal/k8s/leak_test.go` | 3 | 错误/日志/审计/响应的凭据扫描 |
+| `internal/k8s/acceptance_regression_test.go` | 11 | T6 跨切面回归（见上） |
+| `internal/k8s/doc_traceability_test.go` | 3 | 文档可追踪性守卫：引用的测试必须存在、清单计数必须准确、清单必须覆盖全部测试文件 |
+| `internal/connectapi/kubernetes_service_test.go` | 16 | Connect 入口：集群列表、权限映射、审计、非 admin 独占 |
+| `internal/connectapi/kubernetes_read_service_test.go` | 10 | Connect 只读入口、隔离、参数错误、凭据 |
+| `internal/connectapi/kubernetes_write_service_test.go` | 6 | Connect 写入口：镜像/扩缩容/重启/Ingress、冲突 |
+| `internal/connectapi/kubernetes_write_auth_test.go` | 4 | Connect 写权限与 `resource_version` 要求 |
+| `internal/mcpserver/kubernetes_test.go` | 10 | MCP 集群列表、Token 默认 none、工具缺失 |
+| `internal/mcpserver/kubernetes_read_test.go` | 10 | MCP 只读工具：隔离、授权、审计、错误 |
+| `internal/mcpserver/kubernetes_write_test.go` | 11 | MCP 写工具：冲突、权限、审计、响应 |
+| `internal/k8s/fixture_test.go` 等 | — | 双集群夹具（两个独立 `httptest` TLS Server、同名 namespace 与 10 类同名资源、假 API Server 执行 PUT 并校验 `resourceVersion`） |
+
+以上共 184 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
 
 ## 回滚
 

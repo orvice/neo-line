@@ -178,6 +178,65 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 - 由服务端按每次请求的有效会话判定；只影响状态页（`StatusService.GetStatusOverview`）和 MCP `get_status_overview`，不影响探测、健康计算、历史写入与告警。
 - 历史记录无该字段，按 `public` 处理；创建时省略为 `public`，更新时省略保留现有值。
 
+## KubernetesCluster
+
+**KubernetesCluster** 是部署配置中声明的一个可访问 Kubernetes 集群，由 `config.yaml` 的 `kubernetes.clusters` 静态定义，包含唯一 `id`、展示名 `name`、启用开关与**互斥**的凭据来源之一：`kubeconfig_path`（+ 可选 `kubeconfig_context`）、`kubeconfig_env`，或 `api_server` + `ca_cert_*` + `bearer_token_env`。
+
+要点：
+
+- 集群连接是**基础设施配置**，只存在于运行时配置与部署环境，**不写入 MongoDB**。凭据、kubeconfig 内容与路径不进入响应、错误、结构化日志、审计或测试样本。
+- 每个集群构建独立的 REST config 与 `Clientset`；凭据不跨集群复用，**不回退**宿主机 `~/.kube/config` 或 `KUBECONFIG`。
+- 凭据缺失、来源互斥冲突、`id` 缺失或重复、context 不存在时该集群 **fail-closed**（启动即失败或不加载），其他集群不受影响。
+- 对外只暴露脱敏摘要：`id`、`name`、`server_host`（去掉 userinfo/path/query 的 `scheme://host`）。
+- 代码只能保证每个集群只使用**自己声明**的来源；无法阻止运维把两个集群配成同一份 kubeconfig —— 这是已知边界，记录于 ADR-0008。
+
+## KubernetesResource
+
+**KubernetesResource** 是本功能可读的**封闭类型集合**中的一项：集群级 `Namespace`、`Node`，命名空间级 `Deployment`、`StatefulSet`、`DaemonSet`、`Job`、`CronJob`、`Pod`、`Service`、`Ingress`，共 10 类。
+
+要点：
+
+- 类型是**封闭集合**，未识别的类型直接拒绝，不透传给 dynamic client。`Secret` 与 `ConfigMap` **刻意不在集合内**，因此 API 没有任何路径读取配置材料——这是结构性保证，而非依赖记得脱敏。
+- 命名空间级资源必须显式传 `namespace`；集群级资源**带上** `namespace` 也会被拒绝，而不是静默忽略。
+- 详情按类型返回一个专属块（workload / pod / service / ingress / node / namespace / job / cron_job），外加 `related_pods`（工作负载经所有权链解析的 Pod）。
+- 详情中的 `annotations` 是**过滤后**的子集：先按允许前缀列表，再对 key 中命中 `secret` / `token` / `password` 等标记的项做二次拦截。
+- Ingress 的 `tls` 只包含 Secret 的**引用名**，Secret 内容从不读取。
+
+## KubernetesPrincipal
+
+**KubernetesPrincipal** 是控制台会话与 MCP Token 共享的身份，把「谁、从哪来、能做什么、能访问哪些集群」收敛到一处，使 Connect RPC 与 MCP 工具的授权、审计与响应读取同一组字段。
+
+要点：
+
+- 权限是**有序阶梯** `none` < `read` < `write`，`write` 隐含 `read`。
+- 控制台角色映射：`admin` 与 `k8s_operator` 为 `write`，`k8s_viewer` 为 `read`，其他角色为 `none`。`KubernetesService` 例外于「admin 独占」规则，改由该阶梯判定。
+- MCP Token 的 `k8s_permission`（`none`/`read`/`write`）与 `allowed_clusters` 从**存储的 Token 记录**在认证时解析，**不从请求参数解析**。
+- fail-closed 默认：历史 Token（字段缺失）、静态 `MCP_AUTH_TOKEN`、匿名本地开发路径一律 `none`。
+- `allowed_clusters` 为空表示**没有**集群，**不是**通配；`*` 表示全部启用集群，必须显式授予。
+- 权限与集群列表是**两个独立维度**：`none` 即使配了 `*` 也拒绝。
+
+## KubernetesWriteOutcome
+
+**KubernetesWriteOutcome** 是一次临时修改的结果，显式分成两半：**API 受理结果**（`accepted`、写入后的 `resource_version`、`generation`、`observed_generation`）与**立即回读的对象当前状态**（`object`，以及 Workload 的 `rollout` 进度）。
+
+要点：
+
+- 两半**不合并**。Deployment 更新是即时受理的，但其 Pod 可能数分钟才滚动完成；合并的响应会让调用者以为 rollout 已结束。
+- `traffic_verified` **恒为 false**：本接口从不声称流量已切换，只有操作者能验证。
+- `note` 字段用一句话说明「受理 vs 已观测」的区别，使渲染响应的一方无法悄悄省略它。
+- Ingress 响应**不带** `rollout` 块（没有副本可滚），只回读已保存的路由与 TLS 引用。
+
+## KubernetesWriteConflict
+
+**KubernetesWriteConflict** 是并发冲突：调用方提交时携带的 `resource_version` 已不再匹配对象当前版本，本次写入被**拒绝**而不是应用。
+
+要点：
+
+- 决策：控制台与 MCP 的**全部**写操作**必填** `resource_version`（先读后改，防盲改覆盖）。
+- 两条到达路径：本地比对发现版本过期（`InvalidArgument`，文案含 `resource_version`），或读到与写入之间他人提交导致 API Server 返回 `409`（`Aborted`）。
+- 两者都**不覆盖**远端对象、**不自动重试**。控制台把它映射为 409 并只提供「重新加载最新状态」，不提供重试按钮。
+- 高并发场景下操作者需手动重读重试，这是刻意的取舍。
+
 ## 相关架构决策
 
 见 [docs/adr/](./docs/adr/)：
@@ -189,3 +248,4 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 - [ADR-0005：IP 轮换的单槽位互斥与不明结果](./docs/adr/0005-ip-rotation-single-slot-and-unknown-outcome.md)
 - [ADR-0006：IP 轮换配置不在 MongoDB 中保存授权材料](./docs/adr/0006-ip-rotation-no-authorization-in-mongodb.md)
 - [ADR-0007：IP 轮换的至多一次执行与预检确认](./docs/adr/0007-ip-rotation-at-most-once-execution.md)
+- [ADR-0008：Kubernetes 凭据只在部署环境按集群隔离](./docs/adr/0008-kubernetes-credentials-deployment-only.md)
