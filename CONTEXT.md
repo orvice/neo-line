@@ -323,3 +323,4 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 - [ADR-0006：IP 轮换配置不在 MongoDB 中保存授权材料](./docs/adr/0006-ip-rotation-no-authorization-in-mongodb.md)
 - [ADR-0007：IP 轮换的至多一次执行与预检确认](./docs/adr/0007-ip-rotation-at-most-once-execution.md)
 - [ADR-0008：Kubernetes 凭据只在部署环境按集群隔离](./docs/adr/0008-kubernetes-credentials-deployment-only.md)
+- [ADR-0009：IP 轮换自动化的解耦消费、授权与审批分离、发前重查与 MCP 零绕过](./docs/adr/0009-ip-rotation-automation-policy.md)

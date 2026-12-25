@@ -144,8 +144,14 @@ type ipRotationConfig struct {
 type ipRotationPolicyConfig struct {
 	// Disabled turns the whole automation surface off: no consumer runs, the
 	// Connect handlers answer failed_precondition and the MCP policy tools are
-	// not registered. Automation is off unless an operator explicitly enables
-	// it, so a missing section is treated as disabled.
+	// not registered.
+	//
+	// Note the polarity: this is an opt-OUT switch, so a missing section leaves
+	// the surface AVAILABLE. That is safe because availability is not action:
+	// each Server still needs its own policy document (no document means
+	// disabled), and mode=automatic additionally needs a live explicit
+	// auto-authorization granted by a human admin. The per-Server default-closed
+	// guarantee lives in the policy domain, not here.
 	Disabled bool `yaml:"disabled"`
 	// PollIntervalSeconds is how often the consumer scans for new events when no
 	// wakeup arrives. Zero uses 30.

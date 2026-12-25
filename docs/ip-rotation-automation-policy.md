@@ -4,6 +4,8 @@
 
 阅读顺序建议：先看第 1 节红线，再看第 7 节权限与入口边界（运维最常查阅），其余按需。
 
+**架构决策**见 [ADR-0009：IP 轮换自动化的解耦消费、授权与审批分离、发前重查与 MCP 零绕过](./adr/0009-ip-rotation-automation-policy.md)；**回滚与应急关闭**见 §9。
+
 ## 1. 范围与红线
 
 - 定义领域模型、状态机、MongoDB 持久化（含唯一索引与 CAS 语义）、向后兼容的 Protobuf 契约、策略评估引擎、解耦消费管道、Admin API 与只读 MCP 面。
@@ -121,8 +123,9 @@ pending -> approved | rejected | expired | cancelled
 | `ip_rotation_approvals` | `uniq_id`、`uniq_server_episode` | `server_status_created_desc`、`pending_expires_at`（部分索引） | 审批单；`(server_id, episode_id)` 唯一保证一个生命周期一张单 |
 | `ip_rotation_policy_episodes` | `uniq_server_episode` | `server_claimed_desc` | 周期去重的数据库层权威防线 |
 | `ip_rotation_policy_decisions` | `uniq_id` | `server_decided_desc`、`episode_decided_desc` | 脱敏决策审计 |
+| `ip_rotation_policy_consumer_cursor` | 固定 `_id`（单文档） | `received_at_desc` | 消费器扫描游标；**性能提示，非正确性机制** |
 
-`EnsureIPRotationPolicyIndexes` 幂等，已在 `cmd/server/main.go` 启动时与既有 `EnsureIPRotationIndexes` 一并调用。
+索引创建分两次调用，均幂等：`EnsureIPRotationPolicyIndexes`（前 6 个集合）与 `EnsureIPRotationPolicyCursorIndexes`（游标集合），二者都在 `cmd/server/main.go` 启动时调用。游标集合独立成一次调用，是因为它属于消费器而不是策略聚合。
 
 > 全局暂停文档不额外建 `_id` 唯一索引：MongoDB 的 `_id` 天然唯一，显式声明 `unique` 会被服务端拒绝。
 
@@ -134,7 +137,11 @@ pending -> approved | rejected | expired | cancelled
 | 审批裁决 | `(id, status=pending, expires_at>now)` | `ErrIPRotationApprovalConflict` |
 | 审批执行占用 | `(id, status=approved, operation_id 空)` | `ErrIPRotationApprovalConflict` |
 | 周期占坑 | 唯一索引 `(server_id, episode_id)` | `ErrIPRotationEpisodeClaimed` |
-| 全局暂停 | 可选 `revision=expected` | `ErrIPRotationGlobalPauseConflict` |
+| 全局暂停（指定 revision） | `revision=expected` 的 replace | `ErrIPRotationGlobalPauseConflict` |
+| 全局暂停（**不**指定 revision） | **无条件 `$inc` upsert**，无 CAS | 不冲突 |
+| 消费器游标推进 | `(固定 _id, revision=expected)` | `ErrIPRotationPolicyCursorConflict`（下一轮重读，不丢事件） |
+
+全局暂停的两条路径刻意不同。紧急停止必须永不失败，因此「不指定 revision」的路径**不能**是读改写 CAS：并发按下停止的操作者会互相冲突，而重试次数有限，最终会有人被告知「紧急停止失败」——这与该功能的唯一目的相反。无条件 `$inc` upsert 在语义上正确（每次成功停止记一次 revision 递增），且不可能冲突。只有显式给了 revision 的调用者才是在要求真正的 compare-and-set，此时陈旧 revision 应如实拒绝。
 
 ## 5. Protobuf 契约
 
@@ -239,7 +246,7 @@ pending -> approved | rejected | expired | cancelled
 - 匿名调用一律 `401`，普通 `viewer` 一律 `403`；公开状态页（`StatusService.GetStatusOverview`）不暴露任何自动化状态。
 - 授权与撤销自动授权、全局紧急暂停这三项**显式限定 `admin`**：前两者让人类离开回路，后者一次停掉所有 Server。审批通过刻意**不**要求 `admin`，否则"四眼原则"会塌陷成单人操作。
 - 审计：`auditInterceptor` 位于 `authInterceptor` 外层，放行与被拒调用都写入 `audit_logs`（`resource_type=ip_rotation_policy`）。动作词区分 `grant` / `revoke` / `pause` / `execute` / `preflight`，使"暂停"不会与"改配置"混同。
-- 关闭态（`ip_rotation_policy.disabled`，或不写本段）：18 个 RPC 全部返回 `failed_precondition`。**刻意不返回空列表**——空列表会被读成"已配置但关闭"，与"本部署不可用"是两回事。
+- 关闭态（`ip_rotation_policy.disabled: true`）：18 个 RPC 全部返回 `failed_precondition`。**刻意不返回空列表**——空列表会被读成"已配置但关闭"，与"本部署不可用"是两回事。注意该开关是 opt-out，不写 `ip_rotation_policy` 段时自动化面可用；默认关闭由策略层保证（无策略文档即 `disabled`），见 §7.5。
 
 ### 7.2 审批执行：委托而非重实现
 
@@ -268,6 +275,29 @@ pending -> approved | rejected | expired | cancelled
 - **Webhook 唤醒**：`WakeupSinkSlot` 同样是晚绑定槽位，`DeliverEvent` 只发非阻塞信号，**永不返回错误**。未填充时是纯 no-op。Grafana 接收端因此从不依赖自动化是否开启。
 - **停机顺序**（重要）：先停策略 `Consumer`（它才会提交新操作）→ 再等 `ipRotationExec`（可能在途 POST）→ 最后关 MongoDB。先排空消费器可确保等待执行器期间不会因新提交而无限延长。
 - **关闭开关**：`ip_rotation_policy.disabled: true` 时不启消费器、不注册 MCP 工具、Connect 全部 `failed_precondition`。执行器未启用时自动化同样不启动（没有执行器的自动化只会记录无人派发的操作）。
+
+### 7.5 运行时配置项（`config.sample.yaml`）
+
+**本段只承载运行期开关与扫描节奏。**「自动化能做什么」——模式、匹配规则、护栏窗口、通知组、暂停与显式自动授权——全部是 MongoDB 业务配置，通过 Admin Connect API 管理，**绝不写入配置文件**。
+
+| 配置项 | 默认值 | 作用 |
+| --- | --- | --- |
+| `ip_rotation_policy.disabled` | `false` | 关闭整个自动化面：不启消费器、MCP 不注册 5 个只读工具、Connect 18 个 RPC 全部 `failed_precondition` |
+| `ip_rotation_policy.poll_interval_seconds` | `30` | 无唤醒信号时的扫描间隔；`WakeupSink` 到达会立即触发一次扫描 |
+| `ip_rotation_policy.batch_size` | `50` | 单次扫描评估的事件上限 |
+
+> **`disabled` 的极性与安全边界**：这是一个 opt-**out** 开关，因此不写 `ip_rotation_policy` 段时自动化面是**可用**的，而不是关闭的。这仍然安全，因为「可用」不等于「会动作」：
+> 1. 每台 Server 必须有自己的策略文档，**无文档即 `disabled`**（默认关闭的承诺在策略领域层，不在这里）；
+> 2. `mode=automatic` 还额外要求一份**绑定当前配置 revision 的有效显式自动授权**，只能由人类 admin 授予；
+> 3. 全局与单机暂停随时可以压过一切策略。
+>
+> 换句话说：三层各自 fail-closed，缺一不动作。若要连「可查询、可配置」也一并关闭，才需要显式 `disabled: true`。
+
+与既有 `ip_rotation` 段的关系：
+
+- 两者**互相独立**：关闭自动化不影响手动换 IP，关闭执行器也不影响策略的读取与配置。
+- 但自动化**依赖**执行器：`ip_rotation.disabled: true` 时自动化不会启动（没有执行器，自动化只会记录无人派发的操作）。启动时会打印 `ip rotation automation policy disabled: the rotation executor is off`。
+- 策略层的业务默认值（见 §2.3）不受配置影响：`max_event_age_seconds` 300、`approval_ttl_seconds` 900。
 
 ## 8. 验收与测试
 
@@ -302,7 +332,43 @@ pending -> approved | rejected | expired | cancelled
 同一矩阵有两份实现，逐项一一对应，便于评审并排阅读：
 
 - **离线半**：`internal/iprotation/policy/automation/acceptance_test.go`，`go test ./...` 默认必跑，零数据库。
-- **真实 MongoDB 半**：`internal/store/acceptance_s*_test.go`，`NEOLINE_TEST_MONGO_URI` 下执行，**0 skip**。
+- **真实 MongoDB 半**：`internal/store/acceptance_s*_test.go`（`acceptance_s01_s10_s11_test.go`、`acceptance_s02_s09_test.go`，harness 与断言辅助在 `acceptance_harness_test.go` / `acceptance_support_test.go`），`NEOLINE_TEST_MONGO_URI` 下执行，**0 skip**。
+
+### 8.2 可复现测试命令
+
+以下命令在本仓库根目录执行。真实 MongoDB 需要一个**一次性临时实例**（下述命令假设 `127.0.0.1:27018`；用任何空闲端口与临时 `--dbpath` 均可，测试结束自行 `drop` 库）。
+
+```bash
+# 1) 离线全量（零数据库、零外部依赖）：包含 25 项离线验收矩阵
+go test ./...
+
+# 2) 真实 MongoDB 全量：包含 51 项端到端验收矩阵与全部集成用例
+export NEOLINE_TEST_MONGO_URI="mongodb://127.0.0.1:27018"
+export TEST_MONGO_URI="mongodb://127.0.0.1:27018"
+go test ./...
+
+# 3) 只跑验收矩阵（-v 可见逐场景与子测名称）
+go test ./internal/store/ -run TestAcceptance -v -count=1
+go test ./internal/iprotation/policy/automation/ -run TestAcceptanceOffline -v -count=1
+
+# 4) 竞态检查（覆盖策略、执行器、Webhook、Connect、MCP、装配与存储）
+go test -race ./internal/iprotation/... ./internal/grafanawebhook/... \
+  ./internal/connectapi/... ./internal/mcpserver/... \
+  ./internal/bootstrap/... ./internal/store/
+
+# 5) 格式、静态检查与构建
+gofmt -l .          # 期望：无输出
+go vet ./...
+go build ./...
+
+# 6) Protobuf 与前端
+buf lint
+buf generate && git diff --exit-code   # 期望：生成物无多余 diff
+buf breaking --against '.git#branch=main'
+(cd front && pnpm install --frozen-lockfile && pnpm build)
+```
+
+**关于 skip**：无 Redis 时，`internal/sshjob` 的 3 个 Redis 契约测试（`TestRedisStoreContract`、`TestManagerOverRedis`、`TestRedisStoreRetentionAndIndexCleanup`）按仓库既有约定 skip；它们属于异步 SSH 任务，与自动化无关。设置了 `NEOLINE_TEST_MONGO_URI` 后，策略与验收矩阵的 skip 计数为 **0**。
 
 真实 MongoDB 半驱动**完整生产链路**，只有三处刻意替身（假 Provider 端点、DNS/HTTPS 观察者、通知发送器）：
 
@@ -341,15 +407,62 @@ POST /api/webhooks/grafana   真实 Gin handler + 真实 Bearer 认证
 - **T3 新增（DataService 回归）**：导出文档 schema 断言（递归遍历 JSON 字段名，不含任何策略/授权/暂停/审批字段），以及携带 `ip_rotation_policies` 的导入文档不会被静默接受、不产生任何策略写入。
 - **T3 新增（运行时装配）**：`AutomationGuardSlot` 空槽 fail-closed、填充后双向透传；`WakeupSinkSlot` 在空槽、填充后、以及已取消 context 下均不返回错误，50 次突发投递合并而非排队；半配置的初始化被拒绝。
 
-## 9. 回滚
+## 9. 回滚与应急关闭
 
-本阶段只新增集合、索引与 Protobuf 定义，并追加两个 `Trigger` 枚举值：
+按「止血速度」从快到慢排列。四级互相独立，可叠加；**先做第 1 级，再考虑后面几级**。
 
-- 代码回滚：删除 `internal/iprotation/policy`、`internal/store/ip_rotation_policy*.go`、`proto/neoline/v1/ip_rotation_policy.proto` 及其生成物，并移除 `main.go` 中 `EnsureIPRotationPolicyIndexes` 调用即可；既有手动路径不依赖任何新增代码。
-- **T2 代码回滚**：删除 `internal/iprotation/policy/automation` 与 `executor/automation.go` 即可。`executor.New` 的可选 `ServiceOption` 参数是变参，不传即行为完全不变；未安装 guard 时自动化操作 fail-closed 而不会误派发。
-- 数据回滚：新增集合与既有集合完全独立，可直接 `drop` 而无需迁移；既有 `ip_rotation_*` 集合不受影响。
-- 枚举兼容：`IP_ROTATION_TRIGGER_AUTOMATIC(2)` / `APPROVAL(3)` 只在策略引擎写入；回滚后旧代码会把它们当作未知触发源拒绝，不会误执行。
-- 运行期兜底：如需立即停止一切自动化，先调用全局紧急暂停（`SetIPRotationGlobalPause`），它独立于任何单机配置。
-- **T3 代码回滚**：删除 `internal/connectapi/ip_rotation_policy_service.go` 与 `internal/mcpserver/ip_rotation_policy.go`，并移除 `WithIPRotationPolicy` 的接线即可。两个 `Register` 的可选参数是变参 Option，不传即行为完全不变；`IPRotationPolicyService` 仍挂载但全部返回 `failed_precondition`，因此前端若已生成客户端也不会 404。
-- **T3 数据回滚**：本阶段不新增集合（复用 T1 的 6 个集合与 T2 的游标集合），因此无 schema 迁移。已写入的策略/授权/审批在回滚后成为不可达的惰性数据，不会被任何代码路径读取或执行。
-- **紧急停止优先级**：三种停止手段互相独立且可叠加——① `ip_rotation_policy.disabled: true`（重启生效，全停）；② 全局紧急暂停（运行期生效，全停，仅 admin）；③ 单机暂停（运行期生效，按 Server）。日常应急首选 ②。
+### 9.1 第 1 级：最快止血（无需重启，秒级生效）
+
+三种手段，按影响面从小到大：
+
+1. **撤销自动授权**（`RevokeIPRotationAutoAuthorization`，admin）：只停掉这一台 Server 的 `automatic` 执行，**不影响已配的匹配规则与模式**，事后重新授予即可恢复。适用「这一台不该自动换」。
+2. **单机暂停**（`PauseIPRotationPolicy`，configure）：停掉这一台 Server 的全部自动化（含通知与审批单创建），同样不丢失 mode 与匹配规则。适用「这一台先别动，但保留配置」。
+3. **全局紧急暂停**（`SetIPRotationGlobalPause`，admin）：一次停掉**所有** Server 的自动化。
+
+   该接口的 `expected_revision` 可选；不指定时写入是**无条件 `$inc` upsert**，因此多名操作者同时按下停止一定全部成功——紧急停止不会因并发编辑而失败。日常应急首选此项。
+
+三者都是运行期生效，不需要重启，也不会影响手动换 IP 与告警接收。
+
+### 9.2 第 2 级：配置级停用（需重启）
+
+设置 `ip_rotation_policy.disabled: true` 并重启：
+
+- 后台 `Consumer` 不启动；
+- Connect 的 18 个 RPC 全部返回 `failed_precondition`；
+- MCP 不注册 5 个只读策略工具。
+
+适用「本部署要彻底关掉这个能力一段时间」。注意这是 opt-out 开关：**不写该段**时自动化面是**可用**的（默认关闭由策略层保证，见 §7.5）。
+
+### 9.3 第 3 级：代码回退（`git revert`）
+
+按阶段可独立回退，互不依赖：
+
+| 回退目标 | 删除/回退内容 | 既有功能影响 |
+| --- | --- | --- |
+| T3（入口层） | `internal/connectapi/ip_rotation_policy_service.go`、`internal/mcpserver/ip_rotation_policy.go`，移除 `WithIPRotationPolicy` 接线 | 无。`IPRotationPolicyService` 仍挂载但全部 `failed_precondition`，已生成的前端客户端不会 404 |
+| T2（引擎层） | `internal/iprotation/policy/automation`、`executor/automation.go` | 无。`executor.New` 的可选 `ServiceOption` 是变参，不传即行为完全不变；未安装 guard 时自动化操作 fail-closed 而不会误派发 |
+| T1（契约层） | `internal/iprotation/policy`、`internal/store/ip_rotation_policy*.go`、`proto/neoline/v1/ip_rotation_policy.proto` 及生成物，移除 `main.go` 中的 `EnsureIPRotationPolicyIndexes` 调用 | 无。既有手动换 IP、告警接收、DDNS 追踪、CloudSigma 只读均不依赖任何新增代码 |
+
+**枚举兼容**：`IP_ROTATION_TRIGGER_AUTOMATIC(2)` / `APPROVAL(3)` 只在策略引擎写入。回退后旧代码会把它们当作未知触发源**拒绝**，不会误执行。
+
+**注意**：回退代码**不要**同时 `drop` 集合，除非确认不再需要历史。见下一节。
+
+### 9.4 第 4 级：新增集合的处置
+
+7 个新增集合与既有集合**完全独立**，无需迁移：
+
+| 集合 | 保留（默认建议） | 清空的影响 |
+| --- | --- | --- |
+| `ip_rotation_policies` | 保留：回退后不可达，重新上线即恢复配置 | 全部策略丢失，需重新配置每台 Server |
+| `ip_rotation_policy_global` | 保留 | 丢失暂停状态；**若回退前正处于紧急暂停，清空会在重新上线后解除暂停** |
+| `ip_rotation_auto_authorizations` | 保留 | 丢失显式授权，`automatic` 全部 fail-closed（更安全） |
+| `ip_rotation_approvals` | 保留：审批历史是审计证据 | 丢失人工裁决记录 |
+| `ip_rotation_policy_episodes` | 保留 | 去重防线清空；**同一告警生命周期可能再次动作**，这是唯一有安全含义的清空 |
+| `ip_rotation_policy_decisions` | 保留：脱敏审计证据 | 丢失「为什么没换 / 为什么换了」的唯一记录 |
+| `ip_rotation_policy_consumer_cursor` | 可安全清空 | 只导致从保留窗口起点重扫；重复评估是 no-op，不会重复动作 |
+
+**结论**：除游标集合外，默认全部保留。清空 `ip_rotation_policy_episodes` 前请确认没有任何在途告警生命周期。
+
+### 9.5 范围外
+
+本文档不涉及 `ZOO-17`（TW1 从旧 `air/auto` 迁移切换手册）与 `ZOO-18`（CloudSigma 写入流程），也不包含统一历史 UI；上述能力的上线/回滚请参阅各自的独立规格。

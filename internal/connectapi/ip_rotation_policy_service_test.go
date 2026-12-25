@@ -637,11 +637,11 @@ func newPolicyHarness(t *testing.T) *policyHarness {
 
 	inner := &sessionAndAuditStore{
 		sessions: map[string]store.Session{
-			"admin":        {Token: "admin", Role: store.RoleAdmin, Email: "admin@example.com", ExpiresAt: time.Now().Add(time.Hour)},
-			"viewer":       {Token: "viewer", Role: "viewer", Email: "viewer@example.com", ExpiresAt: time.Now().Add(time.Hour)},
-			"rot-viewer":   {Token: "rot-viewer", Role: store.RoleIPRotationViewer, Email: "rot-viewer@example.com", ExpiresAt: time.Now().Add(time.Hour)},
-			"rot-config":   {Token: "rot-config", Role: store.RoleIPRotationConfigurator, Email: "rot-config@example.com", ExpiresAt: time.Now().Add(time.Hour)},
-			"rot-operator": {Token: "rot-operator", Role: store.RoleIPRotationOperator, Email: "rot-operator@example.com", ExpiresAt: time.Now().Add(time.Hour)},
+			"admin":        {Token: "admin", UserID: "usr_admin", Role: store.RoleAdmin, Email: "admin@example.com", ExpiresAt: time.Now().Add(time.Hour)},
+			"viewer":       {Token: "viewer", UserID: "usr_viewer", Role: "viewer", Email: "viewer@example.com", ExpiresAt: time.Now().Add(time.Hour)},
+			"rot-viewer":   {Token: "rot-viewer", UserID: "usr_rot_viewer", Role: store.RoleIPRotationViewer, Email: "rot-viewer@example.com", ExpiresAt: time.Now().Add(time.Hour)},
+			"rot-config":   {Token: "rot-config", UserID: "usr_rot_config", Role: store.RoleIPRotationConfigurator, Email: "rot-config@example.com", ExpiresAt: time.Now().Add(time.Hour)},
+			"rot-operator": {Token: "rot-operator", UserID: "usr_rot_operator", Role: store.RoleIPRotationOperator, Email: "rot-operator@example.com", ExpiresAt: time.Now().Add(time.Hour)},
 		},
 		policies: st,
 		audit:    audit,
@@ -1415,6 +1415,19 @@ func TestAuditRecordsAllowedAndDeniedCalls(t *testing.T) {
 	}
 	if upsertRows[0].Success || upsertRows[0].StatusCode != 403 {
 		t.Errorf("denied call audited as success=%t status=%d, want false/403", upsertRows[0].Success, upsertRows[0].StatusCode)
+	}
+	// A denial is still this person's action, so it must name the actor. This is
+	// the interaction with the session-attribution change that landed on main
+	// (PR #46): recordSession runs before the permission check, so a rejected
+	// call is attributed rather than anonymous. Asserting it here is what keeps
+	// the automation surface's denials answerable after a future refactor of the
+	// auth interceptor.
+	if upsertRows[0].ActorEmail != "rot-viewer@example.com" {
+		t.Errorf("denied call actor = %q, want the session email: a denial that cannot name "+
+			"who attempted it cannot answer the question the audit exists for", upsertRows[0].ActorEmail)
+	}
+	if upsertRows[0].ActorID == "" {
+		t.Error("denied call has no actor id")
 	}
 
 	// No audit row may quote the provider endpoint or the credential reference.
