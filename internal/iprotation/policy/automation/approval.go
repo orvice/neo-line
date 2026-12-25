@@ -65,9 +65,11 @@ func (s *ApprovalService) now() time.Time { return s.cfg.Clock().UTC() }
 // it is already decided, expired, or was cancelled because its alert resolved.
 var ErrApprovalNotDecidable = errors.New("the approval can no longer be approved")
 
-// ErrApprovalBlocked is returned when a guard refused the approved execution. The
-// approval stays approved, so the same approval can be retried once the guard
-// clears, provided it has not expired.
+// ErrApprovalBlocked is returned when a guard refused the execution. The approval
+// stays PENDING, not approved: every guard is re-checked before the approval is
+// consumed, so a refusal means the human has not approved anything that was
+// refused, and the same request can be approved once the guard clears (provided it
+// has not expired).
 var ErrApprovalBlocked = errors.New("a guard refused the approved rotation")
 
 // ApproveRequest carries one human approval.
@@ -137,7 +139,7 @@ func (s *ApprovalService) Approve(ctx context.Context, req ApproveRequest) (Appr
 
 	// Re-run the full guard pipeline against live state. The evaluation uses the
 	// approval's own frozen revisions to detect drift.
-	guardReason, blocked, err := s.recheck(ctx, approval, now)
+	guardReason, guardCode, blocked, err := s.recheck(ctx, approval, now)
 	if err != nil {
 		return ApproveResult{}, err
 	}
@@ -148,7 +150,7 @@ func (s *ApprovalService) Approve(ctx context.Context, req ApproveRequest) (Appr
 			EventID:        approval.EventID,
 			Mode:           policy.ModeRequireApproval,
 			Outcome:        policy.OutcomeBlocked,
-			ReasonCode:     policy.ReasonConfigNotReady,
+			ReasonCode:     guardCode,
 			PolicyRevision: approval.PolicyRevision,
 			ConfigRevision: approval.ConfigRevision,
 			ApprovalID:     approval.ID,
@@ -161,13 +163,16 @@ func (s *ApprovalService) Approve(ctx context.Context, req ApproveRequest) (Appr
 		return ApproveResult{Approval: approval, Decision: decision}, ErrApprovalBlocked
 	}
 
+	// A missing submitter is a deployment fault, not a decision. Refuse before the
+	// approval is consumed, so the human has not approved something that provably
+	// cannot execute.
+	if s.submitter == nil {
+		return ApproveResult{Approval: approval}, errors.New("no operation submitter is configured")
+	}
+
 	decided, err := s.approvals.DecideIPRotationApproval(ctx, approval.ID, actor, req.Reason, policy.ApprovalApproved)
 	if err != nil {
 		return ApproveResult{Approval: approval}, err
-	}
-
-	if s.submitter == nil {
-		return ApproveResult{Approval: decided}, errors.New("no operation submitter is configured")
 	}
 	op, replayed, err := s.submitter.SubmitAutomated(ctx, AutomatedSubmit{
 		ServerID:       approval.ServerID,
@@ -263,22 +268,26 @@ func (s *ApprovalService) Reject(ctx context.Context, approvalID, actor, reason 
 }
 
 // recheck re-runs the guards for an approval's frozen context.
-func (s *ApprovalService) recheck(ctx context.Context, approval policy.Approval, now time.Time) (string, bool, error) {
+//
+// It returns the human-readable reason, the stable reason code for the audit, and
+// whether a guard refused. The code is what an operator filters on, so it must name
+// the actual cause rather than a generic "config not ready".
+func (s *ApprovalService) recheck(ctx context.Context, approval policy.Approval, now time.Time) (string, policy.ReasonCode, bool, error) {
 	state, err := s.approvals.GetIPRotationPolicyEngineState(ctx, approval.ServerID, now)
 	if err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
 	if code, blocked := state.BlockedReason(); blocked {
-		return blockSummary(code), true, nil
+		return blockSummary(code), code, true, nil
 	}
 	if state.Policy.Revision != approval.PolicyRevision {
-		return "the policy changed after the approval was requested", true, nil
+		return "the policy changed after the approval was requested", policy.ReasonConfigNotReady, true, nil
 	}
 	if state.ConfigRevision != approval.ConfigRevision {
-		return "the rotation config changed after the approval was requested", true, nil
+		return "the rotation config changed after the approval was requested", policy.ReasonConfigNotReady, true, nil
 	}
 	if state.Policy.Mode != policy.ModeRequireApproval {
-		return "the policy is no longer in require_approval mode", true, nil
+		return "the policy is no longer in require_approval mode", policy.ReasonPolicyDisabled, true, nil
 	}
 
 	// The alert must still be live: approving a resolved alert would rotate a
@@ -287,12 +296,12 @@ func (s *ApprovalService) recheck(ctx context.Context, approval policy.Approval,
 	switch {
 	case eerr == nil:
 		if !episode.IsActionableAlert() {
-			return "the alert episode is no longer firing", true, nil
+			return "the alert episode is no longer firing", policy.ReasonEpisodeResolved, true, nil
 		}
 	case errors.Is(eerr, grafanawebhook.ErrEpisodeNotFound):
-		return "the alert episode no longer exists", true, nil
+		return "the alert episode no longer exists", policy.ReasonEpisodeResolved, true, nil
 	default:
-		return "", false, eerr
+		return "", "", false, eerr
 	}
 
 	ev := &evaluator{
@@ -301,34 +310,46 @@ func (s *ApprovalService) recheck(ctx context.Context, approval policy.Approval,
 	}
 	gap, gerr := ev.collectionGap(ctx, approval.ServerID)
 	if gerr != nil {
-		return "", false, gerr
+		return "", "", false, gerr
 	}
 	if gap {
-		return "the server now has an active no-data or collection-error alert", true, nil
+		return "the server now has an active no-data or collection-error alert", policy.ReasonAlertNotActionable, true, nil
+	}
+	// The optional tracker gate must still hold: an operator who asked for it wants
+	// automation to stop when the tracker degrades, and that applies to an approval
+	// granted earlier just as much as to an automatic decision.
+	if state.Policy.RequireIPTrackerHealthy {
+		healthy, terr := ev.trackerHealthy(ctx, approval.ServerID)
+		if terr != nil {
+			return "", "", false, terr
+		}
+		if !healthy {
+			return "the optional IP tracker gate is enabled and the tracker is not healthy", policy.ReasonIPTrackerUnhealthy, true, nil
+		}
 	}
 	cfg, cerr := s.rotations.GetIPRotationConfig(ctx, approval.ServerID)
 	if cerr != nil {
 		if store.IsNotFound(cerr) {
-			return "the server no longer has a rotation config", true, nil
+			return "the server no longer has a rotation config", policy.ReasonConfigNotReady, true, nil
 		}
-		return "", false, cerr
+		return "", "", false, cerr
 	}
 	if code, summary := ev.rotationGuard(ctx, cfg); code != "" {
-		return summary, true, nil
+		return summary, code, true, nil
 	}
 	cur, cerr := s.rotations.GetIPRotationCurrentIP(ctx, approval.ServerID)
 	if cerr != nil {
-		return "", false, cerr
+		return "", "", false, cerr
 	}
 	if cur.State != string(iprotation.IPStateConfirmed) || cur.Address != approval.ExpectedCurrentIP {
-		return "the recorded current address changed after the approval was requested", true, nil
+		return "the recorded current address changed after the approval was requested", policy.ReasonCurrentIPUnverified, true, nil
 	}
 	for _, key := range []string{cfg.SlotKey(), "server:" + approval.ServerID} {
 		if op, ferr := s.rotations.FindIPRotationInFlightForSlot(ctx, key); ferr == nil {
-			return "the rotation slot already has an operation in flight (" + op.Status + ")", true, nil
+			return "the rotation slot already has an operation in flight (" + op.Status + ")", policy.ReasonOperationInFlight, true, nil
 		} else if !store.IsNotFound(ferr) {
-			return "", false, ferr
+			return "", "", false, ferr
 		}
 	}
-	return "", false, nil
+	return "", "", false, nil
 }

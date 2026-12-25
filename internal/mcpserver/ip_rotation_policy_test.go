@@ -493,15 +493,30 @@ func TestAutomaticPolicyStillCannotLaunderAnMCPSubmit(t *testing.T) {
 		// A blank confirmer, which must not count as one.
 		{"server_id": "tw1", "idempotency_key": "key-00000001",
 			"expected_current_ip": "203.0.113.10", "confirmation_id": "iprc_forged", "confirmed_by": "  "},
+		// A *non-empty* confirmer with a forged confirmation id. This is the case that
+		// matters most: naming a human is not enough, because the confirmation must be
+		// one that human actually created through an authenticated session. A caller
+		// who can type a plausible address must not be able to pair it with a
+		// made-up confirmation and rotate.
+		{"server_id": "tw1", "idempotency_key": "key-00000002",
+			"expected_current_ip": "203.0.113.10", "confirmation_id": "iprc_forged",
+			"confirmed_by": "admin@example.test"},
+		// A non-empty confirmer with no confirmation id at all.
+		{"server_id": "tw1", "idempotency_key": "key-00000003",
+			"expected_current_ip": "203.0.113.10", "confirmed_by": "admin@example.test"},
 	} {
 		res, callErr := session.CallTool(ctx, &mcp.CallToolParams{
 			Name: "submit_ip_rotation", Arguments: args,
 		})
 		if callErr == nil && !res.IsError {
-			t.Fatalf("an automatic policy with a live grant let MCP submit without a human: %v", args)
+			t.Fatalf("an automatic policy with a live grant let MCP submit without a human confirmation: %v", args)
 		}
-		if text := toolText(res); !strings.Contains(text, "confirmed_by") {
-			t.Fatalf("refusal does not name confirmed_by: %s", text)
+		// The refusal must name the missing piece: either the confirmer or the
+		// confirmation. Asserting one specific word would make the test brittle against
+		// which check fires first, while still failing if the refusal is unexplained.
+		text := toolText(res)
+		if !strings.Contains(text, "confirmed_by") && !strings.Contains(text, "confirmation") {
+			t.Fatalf("refusal does not name the missing authorization: %s", text)
 		}
 	}
 	if len(rotationStore.ops) != 0 {

@@ -164,7 +164,7 @@ func (c *automationConsumerHandle) RunOnce() { c.run() }
 // over the same store, provider and clock.
 func (h *accHarness) newConsumerReplica() *automationConsumerHandle {
 	engine := h.newEngineReplica()
-	consumer := automation.NewConsumer(engine, h.alerts, h.store, accLogger(h.t), automation.ConsumerConfig{
+	consumer := automation.NewConsumer(engine, h.store, h.store, accLogger(h.t), automation.ConsumerConfig{
 		BatchSize: 100, Clock: h.now,
 	})
 	return &automationConsumerHandle{run: func() { consumer.RunOnce(context.Background()) }}
@@ -208,7 +208,6 @@ func (h *accHarness) recordSyntheticGap(t *testing.T, serverID, episodeID string
 func (h *accHarness) newEngineReplica() *automation.Engine {
 	return automation.New(
 		h.alerts, h.store, h.store, automation.NewExecutorSubmitter(h.exec),
-		automation.WithEventScanner(h.alerts),
 		automation.WithNotifier(accNotifier{sender: h.notifier}),
 		automation.WithTrackerReader(h.store),
 		automation.WithClock(h.now),

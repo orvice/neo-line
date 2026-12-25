@@ -210,7 +210,8 @@ pending -> approved | rejected | expired | cancelled
 
 `executor.Service` 新增可选 `AutomationGuard`，在 `ClaimIPRotationDispatch` **之前**、`preconditionFailure` **之后**调用：
 
-- 关联周期仍为活动 firing；同机无新增断采；策略未暂停（全局/单机）；`automatic` 操作要求策略仍为 `automatic` 且 `policy_revision` 未变、显式授权仍有效；`approval` 操作要求审批单仍为 `approved`；事件未超期。
+- 关联周期仍为活动 firing；同机无新增断采；策略未暂停（全局/单机）；`automatic` 操作要求策略仍为 `automatic` 且 `policy_revision` 未变、显式授权仍有效；`approval` 操作要求审批单仍 `approved`、策略仍为 `require_approval` 且 `policy_revision` 未变；启用的 `require_ip_tracker_healthy` 仍为健康。
+- **事件有效期只约束 `automatic`**（默认 300s）。`approval` 的有效期由审批单自身的 `approval_ttl_seconds`（默认 900s）控制：人工在第 5–15 分钟批准是正常操作，若在此处再套 300s 窗口，审批会先返回成功、随后派发被静默杀死，而审批单已是终态、操作不可重试。
 - 任一项失败即以 `status=failed` + `error_code=automation_blocked` + `expected_execution_state=pending_dispatch` CAS 结束，**绝不发送 POST，也不消耗 dispatch 标记**（槽位随即释放）。
 - **nil guard 视为 fail-closed**：没有安装策略层时，自动化操作不会被派发。
 - 手动路径**完全不经过**该护栏（`trigger.IsAutomated()` 为假即跳过），行为与 T1 前逐字节一致。
@@ -400,6 +401,18 @@ POST /api/webhooks/grafana   真实 Gin handler + 真实 Bearer 认证
 | 11 | 预演与脱敏审计 | `TestAcceptanceOffline11DryRunAndRedaction` | `TestAcceptance11DryRunAndRedaction` | 预演严格 `0` |
 
 补充：`TestAcceptanceOfflineEngineHasNoProviderPort` 断言引擎本身没有任何 Provider 端口——它的全部输出只是一次数据库写入，派发是执行器的职责。
+
+### 8.2 消费器游标语义（返工第 1 轮修正）
+
+消费器**不能**复用 `grafanawebhook.ListAlertEvents`：那是面向 Admin 只读 API 的**降序**分页查询。水位线消费者用它会把水位线推进到本页最新的时间戳，从而**永久跳过**比该页更早的所有事件。
+
+为此在 `internal/store` 提供**升序**扫描 `ScanIPRotationPolicyEvents`（`received_at: +1, event_id: +1`），`internal/grafanawebhook` 保持零修改。要点：
+
+- **组合游标**：位置是 `(received_at, event_id)`，严格「之后」。同一时间戳内的事件多于一批时，页尾停在时间戳中间也能从下一个 event id 续读——时间戳单键游标无法做到，会死循环或漏事件。
+- **`seen` 过滤**比对**初始** `cursor.ReceivedAt`，而非循环内被改写的 `watermark`。组合游标下该过滤通常是冗余的第二道防线（扫描已严格「之后」），保留它是为了在扫描实现只按时间戳推进时仍不重复评估——有专门测试用「忽略位置」的扫描器验证这一点。
+- **失败不越过**：单条评估失败时游标停在失败事件**之前**，下一轮重试。否则一次瞬时错误会永久丢事件——若丢的是 `resolved`，本应自动取消的 `pending` 审批单将一直可批。
+- **毫秒精度**：MongoDB 日期精度为毫秒，位置在查询前截断到毫秒，否则同一毫秒内的事件会被误判为更早而跳过。
+- `MaxPagesPerPass`（默认 20）限制单轮翻页数，积压跨多轮排空，不会让一轮扫描无界。
 
 脱敏断言（`assertNoLeak`）在 MongoDB 半逐场景执行，扫描决策审计、审批单、操作记录、通知内容与 Webhook 审计日志，断言不含测试凭据、完整端点 URL、`Bearer` 头值或原始敏感头。
 - **T3 新增（Connect API）**：全角色权限矩阵逐角色逐 RPC 实测（匿名 `401`、`viewer` `403`、三个 rotation 角色按能力放行/拒绝、`admin` 全权），且"被放行"的角色断言得到的是业务结果而非权限拒绝——防止映射过度收紧。18 个 RPC 映射完整性断言（新增 RPC 必须显式决定权限）。策略 CAS（重复创建/陈旧 revision 拒绝）。授权绑定实时配置 revision、配置变更后派生为 `revision_mismatch`。撤销幂等且不改动 mode/规则。审批：地址不一致拒绝且审批单保持 pending；过期/已裁决不可批；**全局暂停后审批被拒且审批单仍 pending、零操作**，解除暂停后同一审批单可批准。预演零写入且拒绝跨 Server 事件。审计：放行与被拒均落库，行内不含端点、`credential_ref` 或 URL。

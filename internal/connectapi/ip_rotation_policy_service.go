@@ -278,6 +278,39 @@ func (a *ipRotationPolicyAdminService) upsertIPRotationPolicy(ctx context.Contex
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
+	// Pause attribution is server-owned.
+	//
+	// A pause is an auditable human act, so "who paused it" must come from the
+	// authenticated session, never from the request body. Otherwise any holder of
+	// `configure` could record a pause against someone else's name, and the audit
+	// trail would name the wrong person. PauseIPRotationPolicy already binds the
+	// session; this closes the same hole on the general upsert path, which can also
+	// set paused.
+	//
+	// A routine update of an already-paused policy keeps the original attribution
+	// unless the caller explicitly pauses it again, so editing an unrelated field
+	// does not rewrite who paused it.
+	if p.Paused {
+		session, ok := sessionFromContext(ctx)
+		if !ok {
+			return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing session"))
+		}
+		existing, gerr := a.store.GetIPRotationPolicy(ctx, p.ServerID)
+		alreadyPaused := gerr == nil && existing.Paused
+		switch {
+		case alreadyPaused:
+			// Keep the original attribution and instant: this update did not cause the
+			// pause.
+			p.PausedBy = existing.PausedBy
+			p.PausedAt = existing.PausedAt
+			if strings.TrimSpace(p.PauseReason) == "" {
+				p.PauseReason = existing.PauseReason
+			}
+		default:
+			// A fresh pause: attribute it to the authenticated caller.
+			p.PausedBy = session.Email
+		}
+	}
 	saved, err := a.store.UpsertIPRotationPolicy(ctx, p, expectedRevision)
 	if err != nil {
 		return nil, ipRotationPolicyError(err)

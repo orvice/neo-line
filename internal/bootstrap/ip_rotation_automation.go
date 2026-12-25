@@ -189,7 +189,7 @@ func InitIPRotationAutomation(
 	cfg IPRotationAutomationConfig,
 	mongoStore *store.MongoStore,
 	alerts automation.AlertReader,
-	scanner automation.EventScanner,
+	scanner automation.AscendingScanner,
 	exec *executor.Service,
 	guardSlot *AutomationGuardSlot,
 	sinkSlot *WakeupSinkSlot,
@@ -227,7 +227,6 @@ func InitIPRotationAutomation(
 		mongoStore,
 		mongoStore,
 		submitter,
-		automation.WithEventScanner(scanner),
 		automation.WithNotifier(notifier),
 		automation.WithTrackerReader(mongoStore),
 		automation.WithLogger(logger.With("component", "iprotation-automation")),
@@ -289,4 +288,4 @@ func EnsureIPRotationPolicyIndexes(ctx context.Context, mongoStore *store.MongoS
 	return nil
 }
 
-var _ automation.EventScanner = (*grafanawebhook.MongoStore)(nil)
+var _ automation.AscendingScanner = (*store.MongoStore)(nil)

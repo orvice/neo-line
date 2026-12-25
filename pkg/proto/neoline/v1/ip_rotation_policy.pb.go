@@ -2601,9 +2601,11 @@ func (x *ApproveIPRotationApprovalRequest) GetReason() string {
 type ApproveIPRotationApprovalResponse struct {
 	state    protoimpl.MessageState     `protogen:"open.v1"`
 	Approval *IPRotationApprovalRequest `protobuf:"bytes,1,opt,name=approval,proto3" json:"approval,omitempty"`
-	// The submitted operation; unset when a guard blocked execution. The approval
-	// stays approved either way, so the same approval may be retried while it has
-	// not expired.
+	// The submitted operation; unset when a guard blocked execution. A blocked
+	// approval stays PENDING, not approved: every guard is re-checked before the
+	// approval is consumed, so a refusal means the human has not approved anything
+	// that was refused and the same request can be approved once the guard clears
+	// (provided it has not expired).
 	Operation     *IPRotationOperation      `protobuf:"bytes,2,opt,name=operation,proto3" json:"operation,omitempty"`
 	Decision      *IPRotationPolicyDecision `protobuf:"bytes,3,opt,name=decision,proto3" json:"decision,omitempty"`
 	unknownFields protoimpl.UnknownFields

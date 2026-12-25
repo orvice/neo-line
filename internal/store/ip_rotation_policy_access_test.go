@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -16,31 +17,30 @@ import (
 // interface. The assertions below fail if a write method is ever added to the
 // projection, which is the change that would put a token back in the loop.
 func TestReadOnlyIPRotationPolicyExposesNoWrite(t *testing.T) {
-	// Assigning the projection to each write-capable interface must not compile.
-	// A compile-time assertion is the only honest way to pin an absence, so it is
-	// expressed as a runtime check on the method set instead: reflect over the
-	// interface's declared methods and assert none of them is a write.
-	projection := []string{
-		"GetIPRotationPolicy",
-		"GetIPRotationGlobalPause",
-		"GetIPRotationAutoAuthorization",
-		"ListIPRotationApprovals",
-		"GetIPRotationApproval",
-		"ListIPRotationPolicyDecisions",
-		"ListIPRotationPolicyEpisodes",
-		"GetIPRotationConfig",
-	}
+	// Reflect over the interface's real method set rather than a hand-maintained
+	// list. A hand-written list would silently stop protecting anything the moment a
+	// write method were added to the interface, because the test would still be
+	// checking its own copy.
+	iface := reflect.TypeOf((*IPRotationPolicyReadStore)(nil)).Elem()
+
 	allowed := map[string]bool{}
-	for _, name := range projection {
-		allowed[name] = true
+	for i := 0; i < iface.NumMethod(); i++ {
+		allowed[iface.Method(i).Name] = true
 	}
 
-	// IPRotationPolicyStore is the write surface. Every write it declares must be
-	// absent from the projection.
+	// Every write the policy store declares must be absent from the projection.
 	writes := []string{
 		"UpsertIPRotationPolicy", "DeleteIPRotationPolicy", "SetIPRotationPolicyPaused",
 		"SetIPRotationGlobalPause", "GrantIPRotationAutoAuthorization",
 		"RevokeIPRotationAutoAuthorization",
+		// Approval and claim writes must never be reachable through the read-only
+		// projection either.
+		"CreateIPRotationApproval", "DecideIPRotationApproval",
+		"ClaimIPRotationApprovalExecution", "ReopenIPRotationApproval",
+		"CancelIPRotationApproval", "CancelPendingIPRotationApprovalForEpisode",
+		"ClaimIPRotationPolicyEpisode", "ReleaseIPRotationPolicyEpisodeClaim",
+		"AppendIPRotationPolicyDecision",
+		"AdvanceIPRotationPolicyCursor",
 	}
 	for _, name := range writes {
 		if allowed[name] {
@@ -48,17 +48,22 @@ func TestReadOnlyIPRotationPolicyExposesNoWrite(t *testing.T) {
 		}
 	}
 
-	// The projection must be a strict subset of the write surface's reads, so a
-	// new read cannot be added to one side only.
-	reads := []string{
+	// The projection must expose exactly the reads the MCP surface needs: no more (a
+	// future read would have to be added deliberately) and no fewer.
+	wantReads := []string{
 		"GetIPRotationPolicy", "GetIPRotationGlobalPause", "GetIPRotationAutoAuthorization",
 		"ListIPRotationApprovals", "GetIPRotationApproval",
 		"ListIPRotationPolicyDecisions", "ListIPRotationPolicyEpisodes",
+		"GetIPRotationConfig",
 	}
-	for _, name := range reads {
+	for _, name := range wantReads {
 		if !allowed[name] {
 			t.Errorf("the projection is missing read %q", name)
 		}
+		delete(allowed, name)
+	}
+	for extra := range allowed {
+		t.Errorf("the projection exposes an unexpected method %q", extra)
 	}
 }
 

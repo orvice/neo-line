@@ -117,13 +117,26 @@ func (w *fakeWorld) ListActiveAlerts(_ context.Context, filter grafanawebhook.Ac
 	return out, "", nil
 }
 
-func (w *fakeWorld) ListAlertEvents(_ context.Context, filter grafanawebhook.AlertEventFilter, pageSize int32, _ string) ([]grafanawebhook.NormalizedAlertEvent, string, error) {
+// ScanIPRotationPolicyEvents mirrors store.MongoStore's ascending compound-cursor
+// scan exactly: ascending (received_at, event_id), strictly after the position, and
+// More set when another page exists.
+//
+// The fake must match the real contract here. The previous fake sorted ascending and
+// ignored the position, which masked the real descending ListAlertEvents contract and
+// hid the cursor bugs it caused.
+func (w *fakeWorld) ScanIPRotationPolicyEvents(_ context.Context, from store.IPRotationPolicyScanPosition, limit int64) (store.IPRotationPolicyScanPage, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var out []grafanawebhook.NormalizedAlertEvent
 	for _, e := range w.events {
-		if filter.From != nil && e.ReceivedAt.Before(*filter.From) {
-			continue
+		if !from.IsZero() {
+			// Strictly after the compound position.
+			if e.ReceivedAt.Before(from.ReceivedAt) {
+				continue
+			}
+			if e.ReceivedAt.Equal(from.ReceivedAt) && e.EventID <= from.EventID {
+				continue
+			}
 		}
 		out = append(out, e)
 	}
@@ -133,10 +146,16 @@ func (w *fakeWorld) ListAlertEvents(_ context.Context, filter grafanawebhook.Ale
 		}
 		return out[i].ReceivedAt.Before(out[j].ReceivedAt)
 	})
-	if pageSize > 0 && int(pageSize) < len(out) {
-		out = out[:pageSize]
+	page := store.IPRotationPolicyScanPage{}
+	if limit > 0 && int64(len(out)) > limit {
+		page.More = true
+		out = out[:limit]
 	}
-	return out, "", nil
+	page.Events = out
+	if n := len(out); n > 0 {
+		page.Next = store.IPRotationPolicyScanPosition{ReceivedAt: out[n-1].ReceivedAt, EventID: out[n-1].EventID}
+	}
+	return page, nil
 }
 
 // --- RotationReader ---

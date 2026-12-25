@@ -1106,9 +1106,11 @@ export type ApproveIPRotationApprovalResponse = Message<"neoline.v1.ApproveIPRot
   approval?: IPRotationApprovalRequest | undefined;
 
   /**
-   * The submitted operation; unset when a guard blocked execution. The approval
-   * stays approved either way, so the same approval may be retried while it has
-   * not expired.
+   * The submitted operation; unset when a guard blocked execution. A blocked
+   * approval stays PENDING, not approved: every guard is re-checked before the
+   * approval is consumed, so a refusal means the human has not approved anything
+   * that was refused and the same request can be approved once the guard clears
+   * (provided it has not expired).
    *
    * @generated from field: neoline.v1.IPRotationOperation operation = 2;
    */

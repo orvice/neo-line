@@ -13,7 +13,6 @@ import (
 	"github.com/orvice/neo-line/internal/grafanawebhook"
 	"github.com/orvice/neo-line/internal/iphistory"
 	"github.com/orvice/neo-line/internal/iprotation/executor"
-	"github.com/orvice/neo-line/internal/iprotation/policy/automation"
 	"github.com/orvice/neo-line/internal/k8s"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/sshjob"
@@ -265,7 +264,7 @@ func WithKubernetes(svc *k8s.Service) ServerOption {
 // registered from this option can write a policy, grant an auto-authorization,
 // set the global pause or decide an approval even if its handler were changed
 // carelessly: those methods are not reachable through the type.
-func WithIPRotationPolicy(policies store.IPRotationPolicyReadStore, engine *automation.Engine) ServerOption {
+func WithIPRotationPolicy(policies store.IPRotationPolicyReadStore, engine IPRotationPolicySimulator) ServerOption {
 	return func(t *tools) {
 		t.ipRotationPolicy = policies
 		t.ipRotationPolicyEngine = engine
@@ -290,7 +289,7 @@ type tools struct {
 	ipRotationPolicy store.IPRotationPolicyReadStore
 	// ipRotationPolicyEngine computes a read-only preview. It is the same engine
 	// the background consumer runs, so a preview cannot disagree with a live pass.
-	ipRotationPolicyEngine *automation.Engine
+	ipRotationPolicyEngine IPRotationPolicySimulator
 }
 
 type emptyInput struct{}

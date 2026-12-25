@@ -18,13 +18,6 @@ type AlertReader interface {
 	ListActiveAlerts(ctx context.Context, filter grafanawebhook.ActiveAlertFilter, pageSize int32, pageToken string) ([]grafanawebhook.AlertEpisode, string, error)
 }
 
-// EventScanner lists recorded events in ingestion order. It is separate from
-// AlertReader because only the background consumer needs it; the dry run and the
-// approval path read one event by id.
-type EventScanner interface {
-	ListAlertEvents(ctx context.Context, filter grafanawebhook.AlertEventFilter, pageSize int32, pageToken string) ([]grafanawebhook.NormalizedAlertEvent, string, error)
-}
-
 // RotationReader is the read-only slice of the rotation store the guards need.
 type RotationReader interface {
 	GetServer(ctx context.Context, id string) (store.Server, error)

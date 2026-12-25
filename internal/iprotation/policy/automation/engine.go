@@ -26,7 +26,6 @@ type Config struct {
 // rather than a cached view.
 type Engine struct {
 	alerts    AlertReader
-	scanner   EventScanner
 	rotations RotationReader
 	trackers  TrackerReader
 	policies  PolicyStore
@@ -42,11 +41,6 @@ type Option func(*Engine)
 // WithTrackerReader installs the optional IP tracker gate reader.
 func WithTrackerReader(t TrackerReader) Option {
 	return func(e *Engine) { e.trackers = t }
-}
-
-// WithEventScanner installs the scanner the consumer uses.
-func WithEventScanner(s EventScanner) Option {
-	return func(e *Engine) { e.scanner = s }
 }
 
 // WithNotifier installs the notification delivery used by notify_only and by the
@@ -226,6 +220,10 @@ func (e *Engine) Evaluate(ctx context.Context, eventID string) (Result, error) {
 	case policy.OutcomeApprovalPending:
 		approval, err := e.createApproval(ctx, event, verdict)
 		if err != nil {
+			// The claim is already taken. Refund it, exactly as the executed branch
+			// does: a transient store failure must not permanently consume this alert
+			// lifecycle's one action and leave no approval behind.
+			e.releaseClaim(ctx, claim)
 			return Result{}, err
 		}
 		res.ApprovalID = approval.ID
@@ -535,22 +533,56 @@ func (g *Guard) CheckAutomation(ctx context.Context, op store.IPRotationOperatio
 		if approval.Status != policy.ApprovalApproved {
 			return "the approval is no longer approved; request not sent", false, nil
 		}
+		// The policy must still require approval, and must not have been edited since
+		// the approval was requested. Without this, a configurator could switch the
+		// policy to notify_only after a human approved, and the already-approved
+		// operation would still be dispatched — contradicting the mode the policy now
+		// declares.
+		if state.Policy.Mode != policy.ModeRequireApproval {
+			return "the policy is no longer in require_approval mode; request not sent", false, nil
+		}
+		if state.Policy.Revision != op.Authorization.PolicyRevision {
+			return "the policy changed after the operation was authorized; request not sent", false, nil
+		}
 	}
 
-	// The event must still be inside the policy's freshness window.
-	eventID := op.Authorization.AlertEventID
-	if eventID != "" {
-		event, eerr := e.alerts.GetAlertEvent(ctx, eventID)
-		if eerr == nil {
-			maxAge := time.Duration(state.Policy.MaxEventAgeSeconds) * time.Second
-			if maxAge <= 0 {
-				maxAge = time.Duration(policy.DefaultMaxEventAgeSeconds) * time.Second
+	// The optional tracker gate must still hold. It is checked here as well as at
+	// decision time because a tracker can degrade between the two, and the gate is an
+	// explicit operator request to stop rotating when it does.
+	if state.Policy.RequireIPTrackerHealthy {
+		healthy, terr := e.evaluator().trackerHealthy(ctx, serverID)
+		if terr != nil {
+			return "", false, terr
+		}
+		if !healthy {
+			return "the optional IP tracker gate is enabled and the tracker is no longer healthy; request not sent", false, nil
+		}
+	}
+
+	// The event freshness window applies to an *automatic* operation only.
+	//
+	// An automatic decision is driven by an event, so an event that has aged out means
+	// the condition it described may no longer hold. An approval-triggered operation is
+	// driven by a human decision instead: its validity is bounded by the approval's own
+	// expiry (approval_ttl_seconds, default 900s), and applying the much shorter event
+	// window here would silently kill a human approval taken a few minutes after the
+	// alert fired — the approval would report success and then fail at dispatch, with
+	// the approval already terminal and the operation unusable.
+	if trigger == iprotation.TriggerAutomatic {
+		eventID := op.Authorization.AlertEventID
+		if eventID != "" {
+			event, eerr := e.alerts.GetAlertEvent(ctx, eventID)
+			if eerr == nil {
+				maxAge := time.Duration(state.Policy.MaxEventAgeSeconds) * time.Second
+				if maxAge <= 0 {
+					maxAge = time.Duration(policy.DefaultMaxEventAgeSeconds) * time.Second
+				}
+				if !event.ReceivedAt.IsZero() && now.Sub(event.ReceivedAt) > maxAge {
+					return "the alert event went stale while queued; request not sent", false, nil
+				}
+			} else if !errors.Is(eerr, grafanawebhook.ErrEventNotFound) {
+				return "", false, eerr
 			}
-			if !event.ReceivedAt.IsZero() && now.Sub(event.ReceivedAt) > maxAge {
-				return "the alert event went stale while queued; request not sent", false, nil
-			}
-		} else if !errors.Is(eerr, grafanawebhook.ErrEventNotFound) {
-			return "", false, eerr
 		}
 	}
 	return "", true, nil

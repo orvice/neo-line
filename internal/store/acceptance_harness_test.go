@@ -200,7 +200,7 @@ func (h *accHarness) buildAutomation() {
 	logger := accLogger(h.t)
 	rt, err := bootstrap.InitIPRotationAutomation(
 		bootstrap.IPRotationAutomationConfig{BatchSize: 100},
-		h.store, h.alerts, h.alerts, h.exec, h.guardSlot, h.sinkSlot, logger,
+		h.store, h.alerts, h.store, h.exec, h.guardSlot, h.sinkSlot, logger,
 	)
 	if err != nil {
 		h.t.Fatalf("init automation: %v", err)
@@ -213,7 +213,6 @@ func (h *accHarness) buildAutomation() {
 	// sender; every other component stays identical.
 	h.engine = automation.New(
 		h.alerts, h.store, h.store, automation.NewExecutorSubmitter(h.exec),
-		automation.WithEventScanner(h.alerts),
 		automation.WithNotifier(accNotifier{sender: h.notifier}),
 		automation.WithTrackerReader(h.store),
 		automation.WithClock(h.now),
@@ -225,7 +224,7 @@ func (h *accHarness) buildAutomation() {
 		automation.WithClock(h.now),
 		automation.WithLogger(logger),
 	)
-	h.consumer = automation.NewConsumer(h.engine, h.alerts, h.store, logger, automation.ConsumerConfig{
+	h.consumer = automation.NewConsumer(h.engine, h.store, h.store, logger, automation.ConsumerConfig{
 		BatchSize: 100, Clock: h.now,
 	})
 	// Re-point the late-bound slots at this pair, exactly as the bootstrap does.

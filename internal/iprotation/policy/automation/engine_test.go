@@ -18,7 +18,6 @@ var testNow = time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 
 func newTestEngine(w *fakeWorld) *Engine {
 	return New(w, w, w, w,
-		WithEventScanner(w),
 		WithNotifier(w),
 		WithTrackerReader(w),
 		WithClock(func() time.Time { return w.now }),

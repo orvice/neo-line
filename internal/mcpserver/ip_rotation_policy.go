@@ -29,7 +29,18 @@ import (
 // URL, a credential, a raw alert payload or an approval reason an operator typed
 // (those are redacted and capped at the storage layer).
 
-// registerIPRotationPolicyTools adds the four read-only policy tools when a
+// IPRotationPolicySimulator is the single-method view of the automation engine the
+// MCP surface is allowed to hold.
+//
+// The MCP tools may only preview a policy decision, never make one, so the field is
+// typed to exactly DryRun. Taking *automation.Engine would hand this surface the
+// write methods (Evaluate) as well, and the type-level guarantee in ADR-0009 §4
+// would then cover only the policy store, not the engine.
+type IPRotationPolicySimulator interface {
+	DryRun(ctx context.Context, eventID string) (policy.Decision, error)
+}
+
+// registerIPRotationPolicyTools adds the five read-only policy tools when a
 // policy store is wired. Without one they are not registered at all: advertising
 // a tool that can only fail would mislead a client into believing automation is
 // queryable in this deployment.

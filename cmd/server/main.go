@@ -234,9 +234,11 @@ func main() {
 	// queryable whenever MongoDB is, and reads an empty collection as "no alerts
 	// recorded" rather than failing.
 	var grafanaAlertQuery grafanawebhook.EventQuery
-	// grafanaAlertScanner is the same store viewed through the consumer's
-	// ingestion-order scan port.
-	var grafanaAlertScanner automation.EventScanner
+	// grafanaAlertScanner is the *policy* store viewed through the consumer's
+	// ascending scan port. It is not the webhook store: the consumer needs an
+	// ascending compound-cursor scan, while the webhook store's ListAlertEvents is
+	// a descending paged query for the admin read API.
+	var grafanaAlertScanner automation.AscendingScanner
 	// grafanaAlertReader is the same store viewed through the automation
 	// engine's event/episode read port. It is a distinct variable from
 	// grafanaAlertQuery because EventQuery (the admin read surface) does not
@@ -422,8 +424,10 @@ func main() {
 				if db := mongoStore.Database(); db != nil {
 					alertStore := grafanawebhook.NewMongoStore(db)
 					grafanaAlertQuery = alertStore
-					grafanaAlertScanner = alertStore
 					grafanaAlertReader = alertStore
+					// The consumer scans through the store's ascending method, so a
+					// backlog larger than one page cannot make it skip older events.
+					grafanaAlertScanner = mongoStore
 				}
 				certRuntime = bootstrap.InitCertificates(mongoStore, corelog.FromContext(context.Background()))
 				ipHistoryRuntime, err = bootstrap.InitIPHistory(bootstrap.IPHistoryConfig{

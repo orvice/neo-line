@@ -527,6 +527,11 @@ func (s *MongoStore) PullNotifyGroupFromPolicies(ctx context.Context, notifyGrou
 // lifecycle impossible; the caller sees ErrIPRotationEpisodeClaimed.
 func (s *MongoStore) CreateIPRotationApproval(ctx context.Context, a policy.Approval) (policy.Approval, error) {
 	now := time.Now().UTC()
+	// Assign the id before normalization: NormalizeApproval rejects an empty id, so
+	// generating it afterwards would be unreachable code.
+	if strings.TrimSpace(a.ID) == "" {
+		a.ID = "iprap_" + uuid.NewString()
+	}
 	ttl := time.Duration(0)
 	if !a.ExpiresAt.IsZero() {
 		ttl = a.ExpiresAt.Sub(now)
@@ -534,9 +539,6 @@ func (s *MongoStore) CreateIPRotationApproval(ctx context.Context, a policy.Appr
 	normalized, err := policy.NormalizeApproval(a, ttl, now)
 	if err != nil {
 		return policy.Approval{}, err
-	}
-	if normalized.ID == "" {
-		normalized.ID = "iprap_" + uuid.NewString()
 	}
 	if _, err := s.policyApprovals().InsertOne(ctx, normalized); err != nil {
 		if mongo.IsDuplicateKeyError(err) {
