@@ -250,7 +250,7 @@ export function KubernetesWorkloadMutations({
           <CardTitle>临时修改</CardTitle>
           <p className="text-muted-foreground text-sm">
             所有修改在提交前都会显示目标与字段差异并等待确认；提交直接调用 Kubernetes
-            API，用于临时验证。GitOps 托管的资源按既有流程处理。
+            API，用于临时验证。
           </p>
         </CardHeader>
         <CardContent className="flex flex-col gap-6">
@@ -367,7 +367,7 @@ export function KubernetesWorkloadMutations({
                   kubectl.kubernetes.io/restartedAt
                 </code>{" "}
                 注解，与 <code className="bg-muted rounded px-1">kubectl rollout restart</code>{" "}
-                同机制；GitOps 控制器会看到一次普通的 spec 变更。
+                同机制。
               </p>
               <div>
                 <Button
@@ -414,8 +414,6 @@ export function KubernetesWorkloadMutations({
         target={target}
         changes={pending?.changes ?? []}
         warnings={[
-          "变更直接提交 Kubernetes API，用于临时验证；不是 GitOps 提交。",
-          "GitOps 托管的资源可能被控制器 reconcile 回原值，本接口不会感知或告警。",
           pending?.kind === "restart"
             ? "滚动重启会逐个替换 Pod，期间服务容量下降。"
             : "提交后会重新回读对象；rollout 是否完成请以回读结果为准。",

@@ -610,7 +610,6 @@ export function KubernetesIngressMutations({
         }
         warnings={[
           "服务端整体替换 spec.rules 与 spec.tls：未在此处列出的规则会被移除。",
-          "变更直接提交 Kubernetes API，用于临时验证；GitOps 托管的资源按既有流程处理。",
           "本接口不验证流量是否生效，请操作者自行验证。",
         ]}
         errors={errors}

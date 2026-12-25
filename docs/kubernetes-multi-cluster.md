@@ -350,9 +350,11 @@ Workload 详情额外返回 `related_pods`，用于从失败的 Workload 直接�
    - 扩缩容：`replicas`，旧值 → 新值（缩到 0 也会显示为 `0`，不会被当成空值）；
    - 滚动重启：`template.annotations[kubectl.kubernetes.io/restartedAt]`，旧值 → 「提交时写入当前时间」。时间戳由服务端在提交时决定，弹窗不会编造一个必然对不上的值；
    - Ingress：`spec.rules+spec.tls`，附**逐行 diff**（`−` 移除 / `+` 新增 / 未变），见下。
-3. **风险提示**：变更直接提交 Kubernetes API、用于临时验证、不是 GitOps 提交；GitOps 托管的资源可能被控制器 reconcile 回原值且本接口不会告警；滚动重启期间服务容量下降。
+3. **风险提示**：变更直接提交 Kubernetes API、用于临时验证；滚动重启期间服务容量下降。
 
 仅在操作者显式确认后才提交，并携带详情加载时的 `resource_version`。
+
+> **界面文案约定**：临时修改界面（确认弹窗、Workload/Ingress 修改面板、结果面板）**不包含任何 GitOps 提示**（不回写/reconcile、不提及 Git 提交流程）。这些界面只描述本次操作对 Kubernetes 的影响：目标、字段差异、提交确认，以及操作结果。后端行为仍是直接提交 Kubernetes API，本功能不判断资源是否由外部工具管理。
 
 ### Ingress 的整体替换语义与逐行 diff
 
@@ -437,7 +439,7 @@ Workload 详情额外返回 `related_pods`，用于从失败的 Workload 直接�
 
 - **改镜像**：`container_name` 必须存在于 Pod 模板；只改该容器的 `image`，模板其余字段逐字节保留。
 - **扩缩容**：`replicas` 取值 0–1000；DaemonSet 明确拒绝（`ErrScaleDaemonSet`），因为接受一个会被控制器忽略的值比拒绝更糟。
-- **滚动重启**：写入 `spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"]`，与 `kubectl rollout restart` 同一机制，因此 GitOps 控制器看到的是普通 spec 变更。
+- **滚动重启**：写入 `spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"]`，与 `kubectl rollout restart` 同一机制。
 - **Ingress 路由替换**：`rules` 整体替换 `spec.rules`，`tls` 整体替换 `spec.tls`。**只改这两个字段**——`ingressClassName`、`annotations`、`labels`、默认后端与 owner references 都因为仍是服务端读到的值而保留。TLS 只写 Secret **引用名**，从不读取 Secret 内容。不支持创建或删除 Ingress：对象不存在返回 `ErrResourceNotFound`。
 
 ### 并发控制（决策 3：`resource_version` 必填）
@@ -864,6 +866,7 @@ curl -sN https://neo-line.example.com/api/mcp \
 | B6 点「调整副本数」，把 3 改成 4 并确认 | 确认框显示 `replicas` 的 3 → 4；提交后回读显示 4 |
 | B7 点「滚动重启」并确认 | 确认框说明写入 `restartedAt` 注解且时间由服务端决定；提交后 Pod 逐个替换 |
 | B8 对 DaemonSet 详情页 | **没有**扩缩容控件，并说明原因 |
+| B9 检查确认弹窗、修改面板与结果面板的全部文案 | **不出现** GitOps / reconcile / Git 提交相关提示；只描述目标、字段差异、提交确认与 Kubernetes 操作结果 |
 
 ### C. Ingress 整体替换验收
 
