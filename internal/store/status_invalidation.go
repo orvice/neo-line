@@ -72,6 +72,20 @@ func (s *statusViewInvalidator) IPRotationPolicy() IPRotationPolicyStore {
 	return nil
 }
 
+// KubernetesClusters exposes the narrow cluster-connection store behind the
+// wrapper. Like IPRotationPolicy this capability is discovered by type assertion,
+// so without the forward every cluster-manager call in production would report
+// the surface as unconfigured even though the inner store implements it.
+//
+// No cache invalidation is attached: Kubernetes cluster connections never appear
+// on the status overview, so a write here cannot change a cached view.
+func (s *statusViewInvalidator) KubernetesClusters() KubernetesClusterStore {
+	if k, ok := s.Store.(KubernetesClusterStore); ok {
+		return k
+	}
+	return nil
+}
+
 // ResolveMcpTokenID forwards to the wrapped store. Like SaveAuditLog this is an
 // optional capability discovered by type assertion rather than part of Store, so
 // without this forward the wrapper would hide it and the MCP refresh
@@ -108,6 +122,11 @@ var (
 	// which needs this accessor to see through the wrapper.
 	_ interface {
 		IPRotationPolicy() IPRotationPolicyStore
+	} = (*statusViewInvalidator)(nil)
+	// The cluster-connection store is reached through KubernetesClusterStoreOf,
+	// which needs this accessor for the same reason.
+	_ interface {
+		KubernetesClusters() KubernetesClusterStore
 	} = (*statusViewInvalidator)(nil)
 )
 

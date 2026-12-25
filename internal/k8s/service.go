@@ -101,10 +101,20 @@ func (s *Service) listClusters(p Principal) ([]Info, error) {
 		// clusters configured".
 		return nil, ErrPermissionDenied
 	}
-	if s == nil || !s.registry.Configured() {
+	if s == nil || s.registry == nil {
+		// No registry at all is a wiring failure, not an empty deployment: the
+		// composition root always installs one, so reaching here means the feature
+		// was never attached. It still fails closed.
 		return nil, ErrRegistryNotConfigured
 	}
+	// A registry with no clusters is the normal state of a fresh deployment. An
+	// authorized caller gets an empty list rather than a failed precondition,
+	// because "you have not added a cluster yet" is information the console needs
+	// in order to show its empty state.
 	infos := s.registry.ListVisible(p)
+	if infos == nil {
+		infos = []Info{}
+	}
 	return infos, nil
 }
 
@@ -165,6 +175,16 @@ var auditableSentinels = []error{
 	ErrRegistryNotConfigured,
 	ErrPermissionDenied,
 	ErrPermissionInvalid,
+	ErrClusterIDInvalid,
+	ErrClusterIDReserved,
+	ErrAuthTypeInvalid,
+	ErrAuthTypeConflict,
+	ErrKubeconfigTooLarge,
+	ErrKubeconfigUnsafe,
+	ErrAPIServerInvalid,
+	ErrTLSConfigConflict,
+	ErrCACertInvalid,
+	ErrClientCertInvalid,
 	ErrKindUnsupported,
 	ErrResourceNotFound,
 	ErrContainerNotFound,
@@ -181,6 +201,10 @@ var auditableSentinels = []error{
 	ErrClusterAPIForbidden,
 	ErrClusterAPIUnavailable,
 	ErrClusterAPIRejected,
+	ErrKubeconfigInvalid,
+	ErrContextNotFound,
+	ErrCredentialUnavailable,
+	ErrClusterDuplicate,
 }
 
 // IsDenied reports whether err is an authorization or targeting failure. Callers

@@ -11,8 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -510,24 +508,46 @@ func TestListMcpTokensReportsHistoricalDefaultAsNone(t *testing.T) {
 }
 
 // newConsoleRegistry builds a registry with two clusters, each on its own fake
-// API server with its own kubeconfig and token.
+// API server with its own inline kubeconfig and token.
 func newConsoleRegistry(t *testing.T) *k8s.Registry {
 	t.Helper()
-	dir := t.TempDir()
 	air := newConsoleFakeServerNamed(t, "air")
 	tiger := newConsoleFakeServerNamed(t, "tiger")
 
-	airPath := writeConsoleKubeconfig(t, dir, "air", air.URL, "MARKER-air-token", air.caPEM())
-	tigerPath := writeConsoleKubeconfig(t, dir, "tiger", tiger.URL, "MARKER-tiger-token", tiger.caPEM())
-
-	reg, err := k8s.Load(k8s.KubernetesConfig{Clusters: []k8s.ClusterConfig{
-		{ID: "air", Name: "Air", KubeconfigPath: airPath},
-		{ID: "tiger", Name: "Tiger", KubeconfigPath: tigerPath},
-	}})
-	if err != nil {
-		t.Fatalf("load registry: %v", err)
-	}
+	reg := k8s.LoadRecords([]store.KubernetesCluster{
+		consoleClusterRecord("air", "Air", air.URL, "MARKER-air-token", air.caPEM()),
+		consoleClusterRecord("tiger", "Tiger", tiger.URL, "MARKER-tiger-token", tiger.caPEM()),
+	})
 	return reg
+}
+
+// consoleClusterRecord builds one stored cluster record carrying an inline
+// kubeconfig document.
+//
+// The credential is inline because the feature no longer accepts a file path or an
+// environment variable: a fixture that needed one would be exercising a capability
+// the code deliberately does not have.
+func consoleClusterRecord(id, name, serverURL, token, caData string) store.KubernetesCluster {
+	return store.KubernetesCluster{
+		ID:         id,
+		Name:       name,
+		AuthType:   store.KubernetesAuthKubeconfig,
+		Enabled:    true,
+		ServerHost: serverURL,
+		Kubeconfig: fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: %[1]s
+  cluster: {server: %[2]s, certificate-authority-data: %[5]s}
+contexts:
+- name: %[1]s
+  context: {cluster: %[1]s, user: %[1]s-user}
+current-context: %[1]s
+users:
+- name: %[1]s-user
+  user: {token: %[4]s}
+`, id, serverURL, id, token, caData),
+	}
 }
 
 type consoleFakeServer struct {
@@ -752,28 +772,6 @@ func (s *consoleFakeServer) caPEM() string {
 		return ""
 	}
 	return base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
-}
-
-func writeConsoleKubeconfig(t *testing.T, dir, name, serverURL, token, caData string) string {
-	t.Helper()
-	doc := fmt.Sprintf(`apiVersion: v1
-kind: Config
-clusters:
-- name: %[1]s
-  cluster: {server: %[2]s, certificate-authority-data: %[5]s}
-contexts:
-- name: %[1]s
-  context: {cluster: %[1]s, user: %[1]s-user}
-current-context: %[1]s
-users:
-- name: %[1]s-user
-  user: {token: %[4]s}
-`, name, serverURL, name, token, caData)
-	path := filepath.Join(dir, name+".kubeconfig")
-	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
-		t.Fatalf("write kubeconfig: %v", err)
-	}
-	return path
 }
 
 // consoleCodecs decodes and encodes the objects the console fixture serves.

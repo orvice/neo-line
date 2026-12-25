@@ -9,14 +9,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/orvice/neo-line/internal/k8s"
+	"github.com/orvice/neo-line/internal/store"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
@@ -27,8 +26,8 @@ import (
 var mcpCodecs = serializer.NewCodecFactory(clientscheme.Scheme)
 
 // Fixtures shared by the Kubernetes MCP tests. Every cluster is a local
-// httptest TLS server and every kubeconfig a temporary file with a fictional
-// token, so no test reaches a real cluster or carries a real credential.
+// httptest TLS server and every credential a fictional marker carried inline in a
+// stored record, so no test reaches a real cluster or carries a real credential.
 
 // fakeK8sServer is a minimal Kubernetes API endpoint that serves the ten kinds.
 // It exists so a cluster in these tests is a genuine, loadable connection rather
@@ -257,31 +256,30 @@ func (s *fakeK8sServer) caPEM() string {
 }
 
 // newTwoClusterRegistry builds a registry with the air and tiger clusters, each
-// with its own kubeconfig and its own API server, so a test that mixes them up
-// would reach the wrong server with the wrong token.
+// with its own inline kubeconfig and its own API server, so a test that mixes them
+// up would reach the wrong server with the wrong token.
 func newTwoClusterRegistry(t *testing.T) *k8s.Registry {
 	t.Helper()
-	dir := t.TempDir()
 	air := newFakeK8sServerNamed(t, "air")
 	tiger := newFakeK8sServerNamed(t, "tiger")
 
-	airPath := writeTestKubeconfig(t, dir, "air", air.URL, "MARKER-air-token", air.caPEM())
-	tigerPath := writeTestKubeconfig(t, dir, "tiger", tiger.URL, "MARKER-tiger-token", tiger.caPEM())
-
-	reg, err := k8s.Load(k8s.KubernetesConfig{Clusters: []k8s.ClusterConfig{
-		{ID: "air", Name: "Air", KubeconfigPath: airPath},
-		{ID: "tiger", Name: "Tiger", KubeconfigPath: tigerPath},
-	}})
-	if err != nil {
-		t.Fatalf("load registry: %v", err)
-	}
+	reg := k8s.LoadRecords([]store.KubernetesCluster{
+		mcpClusterRecord("air", "Air", air.URL, "MARKER-air-token", air.caPEM()),
+		mcpClusterRecord("tiger", "Tiger", tiger.URL, "MARKER-tiger-token", tiger.caPEM()),
+	})
 	return reg
 }
 
-// writeTestKubeconfig writes one cluster's dedicated kubeconfig.
-func writeTestKubeconfig(t *testing.T, dir, name, serverURL, token, caData string) string {
-	t.Helper()
-	doc := fmt.Sprintf(`apiVersion: v1
+// mcpClusterRecord builds one stored cluster record carrying an inline kubeconfig
+// document. The credential is inline because the feature accepts nothing else.
+func mcpClusterRecord(id, name, serverURL, token, caData string) store.KubernetesCluster {
+	return store.KubernetesCluster{
+		ID:         id,
+		Name:       name,
+		AuthType:   store.KubernetesAuthKubeconfig,
+		Enabled:    true,
+		ServerHost: serverURL,
+		Kubeconfig: fmt.Sprintf(`apiVersion: v1
 kind: Config
 clusters:
 - name: %[1]s
@@ -295,10 +293,6 @@ current-context: %[1]s
 users:
 - name: %[1]s-user
   user: {token: %[4]s}
-`, name, serverURL, name, token, caData)
-	path := filepath.Join(dir, name+".kubeconfig")
-	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
-		t.Fatalf("write kubeconfig: %v", err)
+`, id, serverURL, id, token, caData),
 	}
-	return path
 }

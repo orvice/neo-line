@@ -1,11 +1,6 @@
 package k8s
 
 import (
-	"encoding/base64"
-	"encoding/pem"
-	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -48,17 +43,10 @@ func newDualClusterFixture(t *testing.T) *dualClusterFixture {
 	populateCluster(air)
 	populateCluster(tiger)
 
-	dir := t.TempDir()
-	airPath := writeFixtureKubeconfig(t, dir, "air", air.URL, "MARKER-air-token", air.caPEM())
-	tigerPath := writeFixtureKubeconfig(t, dir, "tiger", tiger.URL, "MARKER-tiger-token", tiger.caPEM())
-
-	reg, err := Load(KubernetesConfig{Clusters: []ClusterConfig{
-		{ID: "air", Name: "Air", KubeconfigPath: airPath},
-		{ID: "tiger", Name: "Tiger", KubeconfigPath: tigerPath},
-	}})
-	if err != nil {
-		t.Fatalf("load registry: %v", err)
-	}
+	reg := loadTestRegistry(t,
+		kubeconfigRecord("air", "Air", kubeconfigDocFor("air", air.URL, "MARKER-air-token", "air", air.caPEM()), ""),
+		kubeconfigRecord("tiger", "Tiger", kubeconfigDocFor("tiger", tiger.URL, "MARKER-tiger-token", "tiger", tiger.caPEM()), ""),
+	)
 	return &dualClusterFixture{air: air, tiger: tiger, reg: reg}
 }
 
@@ -314,29 +302,6 @@ func resourceQuantity(value string) resource.Quantity {
 	return resource.MustParse(value)
 }
 
-// writeFixtureKubeconfig writes one cluster's kubeconfig.
-func writeFixtureKubeconfig(t *testing.T, dir, name, serverURL, token, caData string) string {
-	t.Helper()
-	doc := fmt.Sprintf(`apiVersion: v1
-kind: Config
-clusters:
-- name: %[1]s
-  cluster: {server: %[2]s, certificate-authority-data: %[5]s}
-contexts:
-- name: %[1]s
-  context: {cluster: %[1]s, user: %[1]s-user}
-current-context: %[1]s
-users:
-- name: %[1]s-user
-  user: {token: %[4]s}
-`, name, serverURL, name, token, caData)
-	path := filepath.Join(dir, name+".kubeconfig")
-	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
-		t.Fatalf("write kubeconfig: %v", err)
-	}
-	return path
-}
-
 // caPEM returns the server's own CA, base64-encoded, so a fixture kubeconfig
 // trusts exactly one cluster.
 func (c *fakeCluster) caPEM() string {
@@ -344,5 +309,5 @@ func (c *fakeCluster) caPEM() string {
 	if cert == nil {
 		return ""
 	}
-	return base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
+	return base64OfPEM(cert.Raw)
 }

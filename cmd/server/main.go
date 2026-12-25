@@ -48,7 +48,6 @@ type runtimeConfig struct {
 	// without disabling manual rotations, which is the usual emergency response.
 	IPRotationPolicy ipRotationPolicyConfig `yaml:"ip_rotation_policy"`
 	GrafanaWebhook   grafanaWebhookConfig   `yaml:"grafana_webhook"`
-	Kubernetes       k8s.KubernetesConfig   `yaml:"kubernetes"`
 }
 
 // grafanaWebhookConfig configures the Grafana alert webhook receiver.
@@ -401,19 +400,47 @@ func main() {
 				if err != nil {
 					return fmt.Errorf("init cloudsigma: %w", err)
 				}
-				// Kubernetes cluster connections. Credentials come only from the
-				// deployment (per-cluster kubeconfig files or environment values),
-				// never from MongoDB, and a cluster whose credentials fail to load
-				// is recorded as unavailable rather than falling back to the host's
-				// default kubeconfig.
-				k8sRegistry, err := k8s.Load(appCfg.Kubernetes, k8s.WithLogger(slog.Default().With("component", "kubernetes")))
-				if err != nil {
-					return fmt.Errorf("init kubernetes: %w", err)
+				// Kubernetes cluster connections live in MongoDB and are managed
+				// from the Web console. The registry is built from the stored
+				// records at startup and hot-reloaded after every write, so adding,
+				// rotating, disabling or deleting a cluster needs no restart.
+				//
+				// Credentials never come from a file path or an environment
+				// variable: every connection is built from material an
+				// administrator submitted through the console, and a record that
+				// cannot be built is kept as unavailable rather than falling back
+				// to the host's default kubeconfig. Zero clusters is a normal
+				// state, not a disabled feature: the console mounts so the first
+				// cluster can be added.
+				if err := mongoStore.EnsureKubernetesClusterIndexes(ctx); err != nil {
+					return fmt.Errorf("ensure kubernetes cluster indexes: %w", err)
 				}
-				k8sService = k8s.NewService(k8sRegistry, k8s.WithAuditSink(mongoStore), k8s.WithServiceLogger(slog.Default().With("component", "kubernetes")))
-				if k8sService.Configured() {
-					log.Printf("kubernetes multi-cluster surface enabled with %d cluster(s)", k8sRegistry.Len())
+				k8sLogger := slog.Default().With("component", "kubernetes")
+				k8sRegistry := k8s.NewRegistry(k8s.WithLogger(k8sLogger))
+				// Page through the collection rather than taking one page: a
+				// deployment with more clusters than a single page would otherwise
+				// silently start with only the first batch, and the missing
+				// clusters would look deleted.
+				pageToken := ""
+				for {
+					storedClusters, next, err := mongoStore.ListKubernetesClusters(ctx, 200, pageToken)
+					if err != nil {
+						return fmt.Errorf("load kubernetes clusters: %w", err)
+					}
+					for _, record := range storedClusters {
+						// A record that cannot be built is recorded as unavailable
+						// by Upsert itself; a startup must not fail because one
+						// document is damaged, or an operator could not reach the
+						// console that would fix it.
+						_ = k8sRegistry.Upsert(record)
+					}
+					if next == "" {
+						break
+					}
+					pageToken = next
 				}
+				k8sService = k8s.NewService(k8sRegistry, k8s.WithAuditSink(mongoStore), k8s.WithServiceLogger(k8sLogger))
+				log.Printf("kubernetes multi-cluster surface enabled with %d cluster(s)", k8sRegistry.Len())
 				if err := initGrafanaWebhook(ctx, appCfg.GrafanaWebhook, mongoStore, webhookSinkSlot, &webhookHandler); err != nil {
 					return err
 				}

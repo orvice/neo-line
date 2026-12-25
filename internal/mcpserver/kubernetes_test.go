@@ -424,12 +424,12 @@ func TestMapK8sErrorHidesDetails(t *testing.T) {
 	}
 	// An unmapped error becomes a fixed sentence. This is the B3 rule: the default
 	// branch must never echo the original error, which could carry a request URL or
-	// a kubeconfig path.
-	if got := mapK8sError(k8s.ErrKubeconfigUnavailable).Error(); got != "kubernetes request failed" {
+	// a submitted credential.
+	if got := mapK8sError(k8s.ErrKubeconfigUnsafe).Error(); got != "kubernetes request failed" {
 		t.Errorf("unmapped = %q, want the fixed fallback sentence", got)
 	}
 	// Even an error that embeds a path is reduced to that sentence.
-	leaky := fmt.Errorf("open /etc/neo-line/kubeconfig/air: %w", k8s.ErrKubeconfigUnavailable)
+	leaky := fmt.Errorf("open /etc/neo-line/kubeconfig/air: %w", k8s.ErrKubeconfigUnsafe)
 	if got := mapK8sError(leaky).Error(); strings.Contains(got, "/etc/neo-line") {
 		t.Errorf("the default branch leaked a path: %q", got)
 	}

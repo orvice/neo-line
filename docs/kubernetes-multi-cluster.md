@@ -6,7 +6,7 @@
 
 本阶段已实现：
 
-- `config.yaml` 的 `kubernetes.clusters` 静态配置，每集群独立凭据。
+- MongoDB `kubernetes_clusters` 持久化 + Web 控制台管理，运行期热生效；每集群独立凭据。
 - 每集群独立的 Kubernetes `Clientset`，凭据不跨集群复用，不回退宿主机 `~/.kube/config`。
 - 控制台与 MCP 共享的 `Principal` / `Authorizer`（`k8s:read` / `k8s:write` + 集群白名单）。
 - `McpToken` 扩展 `k8s_permission`（`none` / `read` / `write`）与 `allowed_clusters`。
@@ -50,61 +50,73 @@ T6 收尾时执行的命令与结果（与 `.github/workflows/ci.yml` 对应）�
 
 ## 部署配置
 
-集群连接属于基础设施配置，只存在于运行时配置文件，不写入 MongoDB。
+集群连接由 `admin` 在 Web 控制台（`/kubernetes/clusters`）管理，持久化在 MongoDB
+的 `kubernetes_clusters` 集合中，保存后立即热生效，**不需要重启服务**，也不再
+从 `config.yaml` 读取。
 
-```yaml
-kubernetes:
-  clusters:
-    - id: "air"
-      name: "Air"
-      enabled: true
-      kubeconfig_path: "/etc/neo-line/kubeconfig/air"
-      kubeconfig_context: "air-admin"
-    - id: "tiger"
-      name: "Tiger"
-      kubeconfig_path: "/etc/neo-line/kubeconfig/tiger"
-    - id: "edge"
-      kubeconfig_env: "NEOLINE_KUBERNETES_EDGE_KUBECONFIG"
-    - id: "parts"
-      api_server: "https://parts.example.test:6443"
-      ca_cert_env: "NEOLINE_KUBERNETES_PARTS_CA"
-      bearer_token_env: "NEOLINE_KUBERNETES_PARTS_TOKEN"
-```
+`config.sample.yaml` 中原有的 `kubernetes.clusters` 静态配置段、`kubeconfig_path`、
+`kubeconfig_env`、`ca_cert_path`、`ca_cert_env` 与 `bearer_token_env` 已全部移除；
+这些键即使写在配置文件里也不会生效。
 
-### 字段
+### 三种互斥的认证方式
 
-| 字段 | 说明 |
-| --- | --- |
-| `id` | 必填，请求中显式指定的集群目标，全配置内唯一 |
-| `name` | 展示名，省略时使用 `id` |
-| `enabled` | 省略即启用；`false` 时该集群不加载凭据 |
-| `kubeconfig_path` | 该集群专属的 kubeconfig 文件路径 |
-| `kubeconfig_context` | 可选，指定 kubeconfig 内的 context；省略时用 `current-context` |
-| `kubeconfig_env` | 环境变量名，其值为该集群的完整 kubeconfig 文档 |
-| `api_server` | API Server 地址（不允许含 userinfo） |
-| `ca_cert_path` | 集群 CA 的本地 PEM 文件 |
-| `ca_cert_data` | base64 编码的 PEM CA |
-| `ca_cert_env` | 环境变量名，其值为 base64 编码的 PEM CA |
-| `bearer_token_env` | 环境变量名，其值为 bearer token |
+每个集群必须且只能声明一种：
 
-### 互斥来源
+1. **`kubeconfig`** — 上传 `.yaml` 文件或直接粘贴完整 kubeconfig 文本。可选
+   `kubeconfig_context` 指定 context；省略时用文档的 `current-context`，指定的
+   context 不存在时 fail-closed，不回退到其他 context。
+2. **`api_server_token`** — `api_server` + `bearer_token`，可选 `ca_cert`
+   （PEM 文本或 base64 PEM；留空使用系统根 CA）或 `insecure_skip_tls_verify`
+   （默认 `false`，与 `ca_cert` 互斥）。
+3. **`api_server_client_cert`** — `api_server` + `client_cert` + `client_key`
+   （mTLS，用 `tls.X509KeyPair` 校验配对），CA 选项同上。
 
-`kubeconfig_path`、`kubeconfig_env`、`api_server` 三者**必须且只能**声明一个。同时声明多个视为配置错误，服务启动即失败：猜测优先级会让请求静默发往操作者未预期的集群。
+### 集群 `id` 规则
 
-`api_server` 来源还必须配置 `bearer_token_env`；`ca_cert_*` 三者按 `ca_cert_data` → `ca_cert_env` → `ca_cert_path` 的顺序取第一个非空值。
+`id` 是创建时由管理员填写、创建后**不可变**的 slug：`^[a-z0-9][a-z0-9._-]{0,62}$`。
+它同时是 URL 路径段、MCP Token `allowed_clusters` 的条目和审计行的 `resource_id`，
+所以形状是契约而不是展示选择。`*`（`EveryCluster` 通配）与前端保留路由段
+`clusters` 一律拒绝：前者会让只授权了一个集群的 Token 看起来授权了全部，后者会
+与 `/kubernetes/clusters` 静态路由冲突。
 
-### 启动期失败与运行期失败
+### 安全边界（强制）
 
-- **启动即失败**：缺少 `id`、`id` 重复、未声明任何来源、同时声明多个来源。
-- **仅该集群不可用**：kubeconfig 文件缺失或非法、指定的 context 不存在、环境变量未设置、凭据缺失。服务照常启动，该集群的请求 fail-closed，且不会出现在集群列表中。
+- **禁止本地文件路径与外部命令执行（防 LFI / RCE）**：API 与 UI 都不接受任何服务端
+  本地文件路径或环境变量名。提交的 kubeconfig 会扫描**整个文档**（不只是选中的
+  context），明确拒绝非空 `certificate-authority`、`tokenFile`、`client-certificate`、
+  `client-key`、非 nil `exec`、非 nil `auth-provider`、`proxy-url`、impersonation 与
+  extensions。命中任一即返回 `ErrKubeconfigUnsafe`，错误文本不含被拒的路径或命令。
+- **只接受内联凭据**：`*-data`、`token`、`client_cert`/`client_key`。缺失任何有效
+  认证手段时拒绝（`ErrCredentialUnavailable`），不允许匿名放行。
+- **URL 规则**：`api_server` 与 kubeconfig 里的 `server` 都只接受 `http`/`https`，
+  且禁止 userinfo、query 与 fragment。
+- **TLS 一致性**：`ca_cert` 与非空的 `insecure_skip_tls_verify` 互斥
+  （`ErrTLSConfigConflict`）；`ca_cert` 必须含至少一个可解析的证书块。
+- **凭据只写不回显**：所有读接口只返回脱敏元数据（`id`、`name`、`auth_type`、
+  `enabled`、`server_host`、`kubeconfig_context`、`credential_configured`、
+  `last_verified_at`、可用状态）。`KubernetesCluster` 的凭据字段全部
+  `json:"-"`，只能显式读字段才能取出，不会被结构体编码带出。
+- **凭据隔离**：每集群构建独立 REST config 与 `Clientset`；不读取 `KUBECONFIG`
+  环境变量，也不读取 `~/.kube/config`。缺少凭据时直接失败，不回退。
+- **`server_host` 脱敏**：去掉 userinfo、path、query、fragment 后的 `scheme://host`，
+  保存在记录里，列表页因此无需触碰凭据。
+- **文档大小上限**：kubeconfig 文档上限 1 MiB（`ErrKubeconfigTooLarge`），在解析前
+  拒绝。
 
-### 凭据隔离约束
+### 启动与热刷新语义
 
-- 每集群构建独立 REST config 与 `Clientset`；不存在共享或复用的凭据。
-- 不读取 `KUBECONFIG` 环境变量，也不读取 `~/.kube/config`。缺少凭据时直接失败，不回退。
-- `kubeconfig_context` 指定的 context 不存在时报错，不会改用 `current-context` 或其他 context。
-- 凭据、kubeconfig 内容、`kubeconfig_path` 与宿主机路径**不得**出现在响应、错误、结构化日志、审计记录或测试样本中。错误只用固定 sentinel（见 `internal/k8s/errors.go`），client-go 原始错误（含路径）被就地丢弃。
-- 集群摘要只暴露 `id`、展示名与 `server_host`；`server_host` 是去掉 userinfo、path、query、fragment 后的 `scheme://host`。
+- **0 集群是正常状态**：服务正常启动，`KubernetesService.ListClusters` 对已授权主体
+  返回空列表（而非 `failed_precondition`），控制台据此显示空态并引导「添加集群」。
+- **单条记录损坏只影响该集群**：该集群被标记为不可用并 fail-closed，不阻断服务启动，
+  也不出现在集群列表中；管理员可在控制台修正。
+- **热刷新**：`Registry` 使用 `sync.RWMutex`，创建、凭据轮换、启停与删除后立即生效。
+  一个请求解析到某个 `*Cluster` 后会一直用它完成，因此轮换不会打断进行中的请求，
+  下一个请求即看到新凭据。
+- **删除被 MCP Token 引用的集群**：允许直接删除，`Registry` 立即移除，原 Token 访问
+  该集群自动 fail-closed；不会静默改写既有 Token 的 `allowed_clusters`。
+- **连通性探测**：`ProbeConnection` 执行带超时（10s）的轻量只读
+  `Discovery().ServerVersion()`，返回连通性、K8s 版本、脱敏 `server_host` 与受控
+  sentinel。client-go 原始错误就地丢弃，不泄露任何凭据或路径。
 
 ## 权限模型
 
@@ -835,7 +847,7 @@ curl -sN https://neo-line.example.com/api/mcp \
 
 ### 前置条件
 
-1. 后端 `config.yaml` 已按上文配置 `air` 与 `tiger`，两份独立 kubeconfig 已挂载且权限 `600`。
+1. 已在控制台 `/kubernetes/clusters` 创建 `air` 与 `tiger` 两个集群（各用自己的 kubeconfig 或 API Server 凭据），两者均显示为可用。
 2. 两个集群都存在同名 namespace（如 `prod`）与同名工作负载（如 `api`），且内容可区分（不同镜像 tag）。
 3. 操作者账号为 `admin` 或 `k8s_operator`；若只验收只读能力可用 `k8s_viewer`。
 4. 准备一个 MCP Token，并显式授予 `k8s_permission=write` 与 `allowed_clusters=["air","tiger"]`（MCP 页「访问 Token」→ 配置 Kubernetes 权限）。
@@ -922,7 +934,7 @@ curl -sN https://neo-line.example.com/api/mcp \
 
 | 步骤 | 期望结果 |
 | --- | --- |
-| G1 触发一次失败（如把某集群 kubeconfig 路径改错后重启） | 错误信息只含固定 sentinel，不含路径、token 或证书内容 |
+| G1 触发一次失败（如提交一份含 `exec` 的 kubeconfig，或把已保存集群的凭据改错） | 错误信息只含固定 sentinel，不含路径、token 或证书内容 |
 | G2 检查后端结构化日志 | 无 `kubeconfig_path`、无 bearer token、无 `BEGIN CERTIFICATE` |
 | G3 检查审计页所有 K8s 行 | 无凭据材料 |
 | G4 检查 `/kubernetes` 集群下拉 | 只有 `id`、展示名与 `server_host`（`scheme://host`） |
@@ -944,8 +956,11 @@ curl -sN https://neo-line.example.com/api/mcp \
 
 | 验收要求 | 自动化测试 | 操作者步骤 |
 | --- | --- | --- |
-| 每集群独立 kubeconfig / 凭据隔离 | `TestClustersUseIndependentKubeconfigs`、`TestKubeconfigContextSelectsContext`、`TestEnvironmentKubeconfigIsIsolated`、`TestAPIServerPartsAreIsolated` | A2 |
-| 缺失/错误配置 fail-closed，不回退 `~/.kube/config` | `TestMissingKubeconfigFailsClosed`、`TestMissingContextFailsClosed`、`TestKubeconfigWithoutCurrentContextFailsClosed`、`TestKubeconfigWithoutCredentialFailsClosed`、`TestMalformedKubeconfigFailsClosed`、`TestDisabledClusterFailsClosed`、`TestUnsetEnvironmentKubeconfigFailsClosed`、`TestAPIServerPartsWithoutTokenFailsClosed`、`TestAPIServerPartsRejectURLUserinfo` | G5 |
+| 每集群独立 kubeconfig / 凭据隔离 | `TestClustersUseIndependentKubeconfigs`、`TestKubeconfigContextSelectsContext`、`TestAPIServerTokenIsIsolated`、`TestRegistryHotReload` | A2 |
+| 缺失/错误配置 fail-closed，不回退 `~/.kube/config` | `TestMissingContextFailsClosed`、`TestKubeconfigWithoutCurrentContextFailsClosed`、`TestKubeconfigWithoutCredentialFailsClosed`、`TestMalformedKubeconfigFailsClosed`、`TestDisabledClusterFailsClosed`、`TestAPIServerTokenWithoutTokenFailsClosed`、`TestAPIServerRejectsURLUserinfo`、`TestClusterWithoutCredentialSourceIsRejected` | G5 |
+| 控制台提交的 kubeconfig 严格安全拦截（防 LFI/RCE） | `TestKubeconfigRejectsEveryUnsafeConstruct`、`TestKubeconfigRejectsUnsafeConstructInUnusedContext`、`TestKubeconfigSizeIsBounded`、`TestKubeconfigServerMustBeAValidURL`、`TestAuthTypeMixIsRejected` | G2 |
+| 三种认证方式与连通性探测 | `TestBuildRESTConfigKubeconfigAuthType`、`TestBuildRESTConfigTokenAuthType`、`TestBuildRESTConfigClientCertAuthType`、`TestProbeReportsControlledSentinel`、`TestProbeRefusesUnusableSpec` | A1 |
+| 运行期热刷新与空列表语义 | `TestRegistryHotReload`、`TestRegistryConcurrentHotReload`、`TestServiceListClustersWithoutClusters`、`TestLoadRecordsReportsPerClusterFailure` | A1 |
 | 凭据不进入响应/错误/日志/审计 | `TestNoCredentialReachesErrorsLogsOrAudit`、`TestNoCredentialsLeakFromRegistry`、`TestCrossClusterReadsShareNoCredential`、`TestWriteAuditNeverCarriesCredential`、`TestNoCredentialsReachReadResponses` | G1–G4 |
 | 控制台角色与 MCP Token 权限阶梯 | `TestPermissionLadder`、`TestConsoleRolePermissions`、`TestConsoleK8sPermissionMapping`、`TestHistoricalMcpTokenDefaultsToNone`、`TestNonePermissionHidesClustersEvenWithWildcard`、`TestEmptyAllowlistMeansNoClusters` | H2–H3 |
 | 集群列表按调用者过滤 | `TestListVisibleFiltersByAllowlist`、`TestConsoleListClustersAllowsEveryK8sRole`、`TestMCPK8sListClustersFiltersByTokenGrant` | A2 |
@@ -973,14 +988,20 @@ curl -sN https://neo-line.example.com/api/mcp \
 go test ./internal/k8s/... ./internal/store/... ./internal/connectapi/... ./internal/mcpserver/...
 ```
 
-`internal/k8s` 的隔离测试覆盖：
+`internal/k8s` 的隔离与安全测试覆盖：
 
-- 两集群各自独立 kubeconfig 与独立 `httptest.Server`，验证各自只收到自己的凭据。
+- 三种认证方式（`kubeconfig`、`api_server_token`、`api_server_client_cert`）各自用独立
+  `httptest` TLS Server 验证只收到自己的凭据；mTLS 用 `tls.X509KeyPair` 校验配对。
 - 同一 kubeconfig 文档内按 `kubeconfig_context` 选中不同 context，路由到不同 API Server 与凭据。
-- `kubeconfig_path` 缺失、`kubeconfig_context` 不存在、无 `current-context`、无凭据、文档非法、集群被禁用、环境变量未设置时 fail-closed。
-- 缺失配置时**不**回退宿主机 `~/.kube/config`（测试会在 HOME 放一份有效 kubeconfig，并断言其从未被访问）。
-- 环境变量来源（`kubeconfig_env` 与 `api_server` + `ca_cert_*` + `bearer_token_env`）同样隔离。
+- `kubeconfig_context` 不存在、无 `current-context`、无凭据、文档非法、集群被禁用、
+  `api_server` 非法（含 userinfo / query / fragment / 非 http(s)）时 fail-closed。
+- 防 LFI/RCE 负向矩阵：含 `exec`、`auth-provider`、`tokenFile`、
+  `certificate-authority`、`client-certificate`、`client-key`、`proxy-url` 的 kubeconfig
+  全部被拒，且拒绝文本不回显路径或命令；扫描覆盖整个文档（含未被选中 context）。
+- 超限文档（>1 MiB）在解析前拒绝。
 - 凭据防泄露：对错误串、结构化日志、审计行、集群列表做整体子串扫描。
+- `Registry` 热刷新（创建/轮换/停用/重启用/删除）与 `go test -race` 下的并发读写；
+  0 集群返回空列表；单条损坏记录不影响其他集群。
 
 T2 的双模拟集群夹具（`internal/k8s/fixture_test.go`）在 `air` 与 `tiger` 中构造**同名** `prod` namespace 与 10 类**同名**资源，内容按集群名标记，因此任何串集群都会在数据里显形而不只是请求日志里。它覆盖：
 
@@ -1020,7 +1041,7 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 
 | 文件 | 测试数 | 覆盖内容 |
 | --- | --- | --- |
-| `internal/k8s/registry_test.go` | 24 | 集群注册、凭据隔离、fail-closed、集群列表过滤、Token 授权 |
+| `internal/k8s/registry_test.go` | 22 | 集群注册、凭据隔离、fail-closed、集群列表过滤、Token 授权 |
 | `internal/k8s/principal_test.go` | 13 | 权限阶梯、角色映射、Principal 规范化、匿名主体 |
 | `internal/k8s/resource_read_test.go` | 14 | 10 类列表/详情路由隔离、排障链路、参数边界、读取审计 |
 | `internal/k8s/workload_write_test.go` | 14 | 三类 workload 写、冲突、隔离、审计前后值、`restarted_at` 回读 |
@@ -1029,7 +1050,7 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 | `internal/k8s/annotations_test.go` | 8 | 注解允许列表与敏感标记二次拦截 |
 | `internal/k8s/events_test.go` | 3 | `Event.Series.Count` 不被覆写为 1（B4） |
 | `internal/k8s/upstream_error_test.go` | 7 | 上游运行期错误分类为受控 sentinel，响应/日志/审计不泄露路径（B3） |
-| `internal/k8s/config_test.go` | 4 | 配置解析、来源互斥、`config.sample.yaml` 字段完整性 |
+| `internal/k8s/connection_test.go` | 25 | 三种认证方式构建、防 LFI/RCE 安全负向矩阵、集群 id slug 校验、`ProbeConnection`、`Registry` 热刷新与并发安全、0 集群空列表语义 |
 | `internal/k8s/manual_recovery_test.go` | 3 | 镜像/副本/Ingress 的手动恢复闭环 |
 | `internal/k8s/leak_test.go` | 3 | 错误/日志/审计/响应的凭据扫描 |
 | `internal/k8s/acceptance_regression_test.go` | 11 | T6 跨切面回归（见上） |
@@ -1045,11 +1066,11 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 | `internal/mcpserver/kubernetes_write_test.go` | 11 | MCP 写工具：冲突、权限、审计、响应 |
 | `internal/k8s/fixture_test.go` 等 | — | 双集群夹具（两个独立 `httptest` TLS Server、同名 namespace 与 10 类同名资源、假 API Server 执行 PUT 并校验 `resourceVersion`） |
 
-以上共 215 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
+以上共 234 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
 
 ## 回滚
 
-从 `config.yaml` 移除 `kubernetes` 段即可：`KubernetesService` 返回 `FailedPrecondition`，MCP 不再注册 `k8s_*` 工具，其余功能不受影响。已写入的 `k8s_permission` / `allowed_clusters` 字段在功能关闭期间不生效，保留不产生副作用。
+集群连接已不再来自 `config.yaml`。要停用某个集群，在控制台关闭它的启停开关（`Registry` 立即移除，请求 fail-closed，凭据保留）；要彻底停用整个能力，删除全部集群即可——此时 `ListClusters` 返回空列表，MCP 的 `k8s_*` 工具对任何集群都 fail-closed，其余功能不受影响。已写入的 `k8s_permission` / `allowed_clusters` 字段在没有匹配集群时不生效，保留不产生副作用。
 
 ## 相关
 
