@@ -91,3 +91,38 @@ func (e *ConflictError) Error() string {
 
 // Unwrap exposes the sentinel for errors.Is.
 func (e *ConflictError) Unwrap() error { return ErrResourceVersionConflict }
+
+// Upstream runtime sentinels.
+//
+// A cluster's API server can fail for reasons that have nothing to do with the
+// request: expired credentials, a revoked service account, a network partition, a
+// TLS handshake failure. client-go reports those as errors that embed the request
+// URL, the kubeconfig path, a token file path or the response body.
+//
+// ADR-0008 forbids any of that reaching a response, a log line or an audit row, so
+// every runtime failure is collapsed onto one of the four sentinels below. They
+// describe the class of failure an operator can act on and carry no detail from the
+// underlying error.
+//
+// The distinction matters for diagnosis: "your credential is not accepted" is a
+// different fix from "the cluster is unreachable", and neither requires leaking the
+// original message.
+var (
+	// ErrClusterAPIUnauthorized reports that the cluster rejected the configured
+	// credential. The operator must fix the deployment's kubeconfig or token.
+	ErrClusterAPIUnauthorized = errors.New("kubernetes cluster rejected the configured credential")
+
+	// ErrClusterAPIForbidden reports that the credential is valid but the
+	// Kubernetes RBAC of the cluster does not permit this operation.
+	ErrClusterAPIForbidden = errors.New("kubernetes cluster denied this operation for the configured credential")
+
+	// ErrClusterAPIUnavailable reports that the cluster could not be reached or did
+	// not answer usefully: a network failure, a TLS failure, a timeout, or a
+	// server-side error.
+	ErrClusterAPIUnavailable = errors.New("kubernetes cluster is unavailable")
+
+	// ErrClusterAPIRejected reports that the cluster refused the request as
+	// invalid. It is the catch-all for a 4xx that is not an authentication,
+	// authorization or conflict failure.
+	ErrClusterAPIRejected = errors.New("kubernetes cluster rejected the request")
+)

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -100,9 +101,11 @@ func GetPodLogs(ctx context.Context, client kubernetes.Interface, req PodLogRequ
 
 	stream, err := client.CoreV1().Pods(req.Namespace).GetLogs(req.PodName, options).Stream(ctx)
 	if err != nil {
-		// The API server's message can embed the container name and reason but no
-		// credential, so it is safe to surface through a sentinel wrapper.
-		return PodLogs{}, fmt.Errorf("%w: %s", ErrPodLogsUnavailable, sanitizeAPIMessage(err.Error()))
+		// The API server's message can embed the request URL, a token-file path or
+		// the response body, so it is classified and dropped rather than surfaced.
+		// A log read that fails at the transport or credential layer is an
+		// availability problem, not a log-specific one.
+		return PodLogs{}, logStreamError(err)
 	}
 	defer func() { _ = stream.Close() }()
 
@@ -110,7 +113,9 @@ func GetPodLogs(ctx context.Context, client kubernetes.Interface, req PodLogRequ
 	// buffering the rest of a runaway log.
 	limited, truncated, err := readCappedLog(stream)
 	if err != nil {
-		return PodLogs{}, fmt.Errorf("%w: %s", ErrPodLogsUnavailable, sanitizeAPIMessage(err.Error()))
+		// A read failure mid-stream is the same class as a failure to open it: the
+		// upstream connection broke. The raw error names hosts and is dropped.
+		return PodLogs{}, ErrClusterAPIUnavailable
 	}
 	content := string(limited)
 
@@ -143,15 +148,37 @@ func readCappedLog(r io.Reader) ([]byte, bool, error) {
 	return limited, false, nil
 }
 
+// logStreamError classifies a failure to open a log stream.
+//
+// A 400 from the API server means the log options were rejected (a previous run
+// that does not exist, a container that is not running), which is a precondition
+// failure the caller can understand. Everything else is an availability or
+// credential problem and is reported as such.
+func logStreamError(err error) error {
+	if apierrors.IsBadRequest(err) {
+		return ErrPodLogsUnavailable
+	}
+	return classifyUpstreamError(err)
+}
+
 // resolveContainer validates the requested container against the pod.
 //
-// An empty request resolves to the pod's only container when there is exactly
-// one, which is the common case and removes a needless argument. With more than
-// one container the caller must name it: guessing would read the wrong log.
+// An empty request resolves to the pod's only container when there is exactly one,
+// which is the common case and removes a needless argument. With more than one
+// container the caller must name it: guessing would read the wrong log.
+//
+// Init containers are included. A pod's init container can crash-loop before any
+// regular container starts, and its logs are exactly what that failure needs;
+// checkPreviousRunAvailable already inspects init container statuses, so excluding
+// them here would make the two halves of a log read disagree about which containers
+// exist.
 func resolveContainer(pod *corev1.Pod, requested string) (string, error) {
 	requested = strings.TrimSpace(requested)
-	names := make([]string, 0, len(pod.Spec.Containers))
+	names := make([]string, 0, len(pod.Spec.Containers)+len(pod.Spec.InitContainers))
 	for _, container := range pod.Spec.Containers {
+		names = append(names, container.Name)
+	}
+	for _, container := range pod.Spec.InitContainers {
 		names = append(names, container.Name)
 	}
 

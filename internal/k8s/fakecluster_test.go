@@ -50,6 +50,9 @@ type fakeCluster struct {
 	// conflictPaths makes a PUT return 409 regardless of version, so a test can
 	// exercise the API-server conflict path deterministically.
 	conflictPaths map[string]bool
+	// status, when non-zero, is returned for every request so a test can drive an
+	// upstream 401/403/500.
+	status int
 	// writes records every applied update.
 	writes []writeRecord
 }
@@ -81,12 +84,23 @@ func (c *fakeCluster) handle(w http.ResponseWriter, r *http.Request) {
 	c.requests = append(c.requests, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
 	c.tokens = append(c.tokens, r.Header.Get("Authorization"))
 	fail := c.failPaths[r.URL.Path]
+	forcedStatus := c.status
 	body, hasBody := c.objects[r.URL.Path]
 	logBody, hasLog := c.logBodies[logKey(r.URL.Path, r.URL.Query().Get("previous"))]
 	c.mu.Unlock()
 
+	// A forced status short-circuits everything, so a test can drive a specific
+	// upstream failure class.
+	if forcedStatus != 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(forcedStatus)
+		_, _ = w.Write([]byte(errorBodyForStatus(forcedStatus)))
+		return
+	}
 	if fail {
-		writeStatusError(w, http.StatusInternalServerError, "InternalError", "simulated upstream failure")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(errorBodyForStatus(http.StatusInternalServerError)))
 		return
 	}
 
@@ -387,6 +401,39 @@ func (c *fakeCluster) failPath(path string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.failPaths[path] = true
+}
+
+// setStatus makes every request return a specific HTTP status, so a test can drive
+// an upstream 401 or 403 without a real cluster. The body names a marker path, which
+// is what makes the sanitization assertions meaningful: a leak would be visible.
+func (c *fakeCluster) setStatus(status int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.status = status
+}
+
+// errorBodyForStatus builds the Status body for a forced failure.
+//
+// The body's `code` and `reason` must agree with the HTTP status: client-go decodes
+// the body and trusts its code, so a mismatched body would make a 401 look like a
+// 500 and the classification test would pass for the wrong reason.
+//
+// The message deliberately contains a host-path marker, so a test can prove the value
+// never reaches a response, a log or an audit row.
+func errorBodyForStatus(status int) string {
+	reason := "InternalError"
+	switch status {
+	case http.StatusUnauthorized:
+		reason = "Unauthorized"
+	case http.StatusForbidden:
+		reason = "Forbidden"
+	case http.StatusNotFound:
+		reason = "NotFound"
+	case http.StatusConflict:
+		reason = "Conflict"
+	}
+	return fmt.Sprintf(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":%q,`+
+		`"message":"operation failed for /etc/neo-line/kubeconfig/MARKER-secret-path","code":%d}`, reason, status)
 }
 
 // seenPaths returns every request path this cluster received.

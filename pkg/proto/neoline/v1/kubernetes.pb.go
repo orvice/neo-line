@@ -480,6 +480,10 @@ type KubernetesWorkloadDetail struct {
 	// rollout_status is "complete", "in_progress", "failed" or "unknown", derived
 	// from the replica counters rather than copied from a condition.
 	RolloutStatus string `protobuf:"bytes,8,opt,name=rollout_status,json=rolloutStatus,proto3" json:"rollout_status,omitempty"`
+	// restarted_at is the pod template's kubectl.kubernetes.io/restartedAt value.
+	// It lives on the pod template rather than the object's own metadata, so it is
+	// reported here instead of in the top-level annotations map.
+	RestartedAt   string `protobuf:"bytes,9,opt,name=restarted_at,json=restartedAt,proto3" json:"restarted_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -566,6 +570,13 @@ func (x *KubernetesWorkloadDetail) GetSelector() string {
 func (x *KubernetesWorkloadDetail) GetRolloutStatus() string {
 	if x != nil {
 		return x.RolloutStatus
+	}
+	return ""
+}
+
+func (x *KubernetesWorkloadDetail) GetRestartedAt() string {
+	if x != nil {
+		return x.RestartedAt
 	}
 	return ""
 }
@@ -3362,7 +3373,7 @@ const file_neoline_v1_kubernetes_proto_rawDesc = "" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x18\n" +
-	"\amessage\x18\x04 \x01(\tR\amessage\"\xe6\x02\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage\"\x89\x03\n" +
 	"\x18KubernetesWorkloadDetail\x12?\n" +
 	"\n" +
 	"containers\x18\x01 \x03(\v2\x1f.neoline.v1.KubernetesContainerR\n" +
@@ -3373,7 +3384,8 @@ const file_neoline_v1_kubernetes_proto_rawDesc = "" +
 	"\x10updated_replicas\x18\x05 \x01(\x05R\x0fupdatedReplicas\x12\x1a\n" +
 	"\bstrategy\x18\x06 \x01(\tR\bstrategy\x12\x1a\n" +
 	"\bselector\x18\a \x01(\tR\bselector\x12%\n" +
-	"\x0erollout_status\x18\b \x01(\tR\rrolloutStatus\"\xc7\x03\n" +
+	"\x0erollout_status\x18\b \x01(\tR\rrolloutStatus\x12!\n" +
+	"\frestarted_at\x18\t \x01(\tR\vrestartedAt\"\xc7\x03\n" +
 	"\x13KubernetesPodDetail\x12\x14\n" +
 	"\x05phase\x18\x01 \x01(\tR\x05phase\x12\x1b\n" +
 	"\tnode_name\x18\x02 \x01(\tR\bnodeName\x12\x15\n" +

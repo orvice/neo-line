@@ -117,14 +117,18 @@ export function restartDiff(
   }
 }
 
-// restartAnnotationValue reads the current restartedAt value from the annotations
-// the detail response exposes. It is empty when the workload was never restarted
-// this way, which the diff renders as "—" rather than a blank.
+// restartAnnotationValue reads the current restartedAt value.
+//
+// The annotation lives on the pod template (spec.template.metadata.annotations), not
+// on the object's own metadata, so the top-level annotations map never contains it.
+// Reading the top-level map here made the confirmation dialog's "before" value always
+// render as "—" even for a workload that had been restarted. The server now reports
+// the value on the workload block, which is what this reads.
 export function restartAnnotationValue(
-  annotations: Record<string, string> | undefined
+  workload: { restarted_at?: string } | undefined
 ): string {
-  if (!annotations) return ""
-  return annotations["kubectl.kubernetes.io/restartedAt"] ?? ""
+  if (!workload) return ""
+  return workload.restarted_at ?? ""
 }
 
 // ---- Ingress route rendering and diff ----
@@ -385,6 +389,11 @@ function isValidIngressHost(host: string): boolean {
   const trimmed = host.startsWith("*.") ? host.slice(2) : host
   if (trimmed === "" || trimmed.length > 253) return false
   if (trimmed === "*") return false
+  // An IPv4 literal matches the label pattern below (four numeric labels), so it
+  // must be rejected explicitly. The server's validHost rejects it via net.ParseIP,
+  // and a host that the dialog accepts but the server refuses would be a confusing
+  // failure at submit time.
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(trimmed)) return false
   const labels = trimmed.split(".")
   return labels.every(
     (label) =>

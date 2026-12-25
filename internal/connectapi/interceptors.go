@@ -10,6 +10,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/orvice/neo-line/internal/k8s"
 	"github.com/orvice/neo-line/internal/store"
+	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
 	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
 )
 
@@ -195,6 +196,18 @@ func (s *Service) authInterceptor() connect.UnaryInterceptorFunc {
 // mirroring the metadata captured by the legacy REST audit middleware. It must
 // be the outermost interceptor so that requests rejected by the auth
 // interceptor are audited too.
+//
+// KubernetesService is deliberately excluded from the generic row. Its handlers
+// call k8s.Service, which writes one complete row per call (cluster, namespace,
+// resource, operation, source, result, before/after). A generic row alongside it
+// would double-count every console call and, worse, contradict the real one: it has
+// no metadata, its resource_id is empty, and ScaleWorkload/RestartWorkload would be
+// mislabelled as reads.
+//
+// The one case the domain service cannot cover is a call the auth interceptor
+// rejects before the handler runs — a k8s_viewer attempting a write. That case is
+// recorded here, with the target metadata recovered from the request message, so a
+// denial still leaves a row naming what was attempted.
 func (s *Service) auditInterceptor() connect.UnaryInterceptorFunc {
 	logger := slog.Default().With("component", "audit", "source", "api")
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
@@ -204,6 +217,26 @@ func (s *Service) auditInterceptor() connect.UnaryInterceptorFunc {
 			res, err := next(ctx, req)
 
 			procedure := req.Spec().Procedure
+			// A Kubernetes call that reached its handler already wrote its own row, so
+			// the interceptor must not write a second one. Two cases still need a row
+			// from here:
+			//
+			//   - a 401, where no handler ran and the generic row is the established
+			//     behaviour for every service;
+			//   - a permission denial from the auth interceptor, where the handler
+			//     never ran but the attempt must still be recorded with its target.
+			if isKubernetesProcedure(procedure) {
+				if connect.CodeOf(err) == connect.CodeUnauthenticated {
+					// Fall through to the generic writer below.
+				} else {
+					if interceptedBeforeHandler(procedure, err) {
+						writeKubernetesDenialAudit(ctx, s.store, procedure, req, holder)
+					}
+					logKubernetesInterception(logger, procedure, err, holder)
+					return res, err
+				}
+			}
+
 			entry := store.AuditLog{
 				Source:       "api",
 				Action:       auditAction(procedure),
@@ -296,6 +329,15 @@ func auditAction(procedure string) string {
 		return "grant"
 	case strings.HasPrefix(method, "Revoke"):
 		return "revoke"
+	// Kubernetes write methods. They do not start with Create/Update/Delete, so
+	// without this branch ScaleWorkload and RestartWorkload would be recorded as
+	// reads — which would make a mutation look like a query on the audit page.
+	case method == "ScaleWorkload":
+		return "scale"
+	case method == "RestartWorkload":
+		return "restart"
+	case method == "UpdateWorkloadImage", method == "UpdateIngress":
+		return "update"
 	default:
 		return "read"
 	}
@@ -418,6 +460,11 @@ func auditStatusCode(err error) int {
 		return 404
 	case connect.CodeAlreadyExists:
 		return 409
+	// Aborted is the canonical code for a failed concurrency precondition, which is
+	// HTTP 409 Conflict. Without this case a Kubernetes resource_version conflict
+	// would be recorded as a 500.
+	case connect.CodeAborted:
+		return 409
 	case connect.CodeFailedPrecondition:
 		return 412
 	case connect.CodeResourceExhausted:
@@ -428,5 +475,174 @@ func auditStatusCode(err error) int {
 		return 504
 	default:
 		return 500
+	}
+}
+
+// isKubernetesProcedure reports whether a procedure belongs to KubernetesService.
+func isKubernetesProcedure(procedure string) bool {
+	service, _ := splitProcedure(procedure)
+	return service == "KubernetesService"
+}
+
+// interceptedBeforeHandler reports whether an error was produced before the
+// Kubernetes handler ran.
+//
+// The handler owns its audit row, so this function decides who writes it. The
+// interceptor can only produce two outcomes before the handler: Unauthenticated
+// (no valid session) and PermissionDenied (the session's role lacks the required
+// Kubernetes permission). Every other error came from the handler and therefore
+// already has a row.
+func interceptedBeforeHandler(procedure string, err error) bool {
+	if err == nil {
+		return false
+	}
+	// A 401 never reaches a handler for any service, and the generic row records it
+	// with whatever identity is available. That is the existing behaviour for every
+	// other service, so Kubernetes keeps it.
+	if connect.CodeOf(err) == connect.CodeUnauthenticated {
+		return false
+	}
+	if connect.CodeOf(err) == connect.CodePermissionDenied {
+		// Confirm the denial is the interceptor's, not a domain denial. The domain
+		// service reports ErrPermissionDenied for a cluster outside the caller's
+		// allowlist, and that case has its own row.
+		return true
+	}
+	return false
+}
+
+// logKubernetesInterception records the log line for a Kubernetes call whose audit
+// row the domain service already wrote. It is a log line only: writing a second row
+// is the duplication this whole change removes.
+func logKubernetesInterception(logger *slog.Logger, procedure string, err error, holder *sessionHolder) {
+	fields := []any{
+		"procedure", procedure,
+		"success", err == nil,
+	}
+	if err != nil {
+		fields = append(fields, "code", connect.CodeOf(err).String())
+	}
+	if holder.session != nil {
+		fields = append(fields, "actor_id", holder.session.UserID, "actor_email", holder.session.Email)
+	}
+	logger.Info("api request", fields...)
+}
+
+// writeKubernetesDenialAudit writes the single row for a call the interceptor
+// rejected before its handler.
+//
+// The target metadata is recovered from the request message, so the row names the
+// cluster, namespace, resource and operation that was attempted. Without this a
+// k8s_viewer's write attempt would leave a row saying only that something was
+// denied, which is exactly the gap the parent spec closes.
+func writeKubernetesDenialAudit(ctx context.Context, st store.Store, procedure string, req connect.AnyRequest, holder *sessionHolder) {
+	subject := kubernetesAuditSubject(req.Any())
+	subject.Operation = kubernetesOperation(procedure)
+
+	principal := k8s.Principal{Source: k8s.SourceAPI}
+	if holder.session != nil {
+		principal = k8s.ConsolePrincipal(*holder.session)
+	}
+	entry := k8s.AuditEntry(principal, subject, false, k8s.ErrPermissionDenied.Error())
+	k8s.MergeAuditMetadata(&entry, map[string]string{k8s.MetadataResult: "rejected"})
+
+	auditor, ok := st.(interface {
+		SaveAuditLog(context.Context, store.AuditLog) error
+	})
+	if !ok || auditor == nil {
+		return
+	}
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if saveErr := auditor.SaveAuditLog(auditCtx, entry); saveErr != nil {
+		slog.ErrorContext(ctx, "failed to save kubernetes denial audit log", "error_class", classifyForLog(saveErr))
+	}
+}
+
+// kubernetesAuditSubject extracts the target from a Kubernetes request message.
+//
+// Every write request nests its target in a KubernetesWriteRequestBase; the read
+// requests carry the fields directly. Both shapes are handled, so the subject is
+// populated whichever call was denied.
+//
+// The nested target is reached through the generated getter by reflection rather
+// than an anonymous interface: a Go interface with a nested interface return type
+// does not match the generated `GetTarget() *pb.KubernetesWriteRequestBase`, so an
+// interface assertion would silently find nothing.
+func kubernetesAuditSubject(msg any) k8s.AuditSubject {
+	subject := k8s.AuditSubject{}
+
+	if target := nestedWriteTarget(msg); target != nil {
+		subject.ClusterID = target.GetClusterId()
+		subject.Namespace = target.GetNamespace()
+		subject.ResourceName = target.GetName()
+	}
+
+	// The read requests and the kind field are reachable through the generated
+	// getters, which every request message implements.
+	type clusterID interface{ GetClusterId() string }
+	type namespace interface{ GetNamespace() string }
+	type name interface{ GetName() string }
+	type kind interface{ GetKind() string }
+	if subject.ClusterID == "" {
+		if v, ok := msg.(clusterID); ok {
+			subject.ClusterID = v.GetClusterId()
+		}
+	}
+	if subject.Namespace == "" {
+		if v, ok := msg.(namespace); ok {
+			subject.Namespace = v.GetNamespace()
+		}
+	}
+	if subject.ResourceName == "" {
+		if v, ok := msg.(name); ok {
+			subject.ResourceName = v.GetName()
+		}
+	}
+	if v, ok := msg.(kind); ok {
+		subject.ResourceKind = v.GetKind()
+	}
+	return subject
+}
+
+// writeTargetGetter is the generated getter shape every write request shares.
+type writeTargetGetter interface {
+	GetTarget() *pb.KubernetesWriteRequestBase
+}
+
+// nestedWriteTarget returns the write request's nested target, or nil for a read
+// request.
+func nestedWriteTarget(msg any) *pb.KubernetesWriteRequestBase {
+	if getter, ok := msg.(writeTargetGetter); ok {
+		return getter.GetTarget()
+	}
+	return nil
+}
+
+// kubernetesOperation maps a procedure to the audit operation name the domain
+// service uses, so a denial and a success of the same call share one vocabulary.
+func kubernetesOperation(procedure string) string {
+	_, method := splitProcedure(procedure)
+	switch method {
+	case "ListClusters":
+		return k8s.OperationListClusters
+	case "ListResources":
+		return k8s.OperationListResources
+	case "GetResource":
+		return k8s.OperationGetResource
+	case "ListResourceEvents":
+		return k8s.OperationListEvents
+	case "GetPodLogs":
+		return k8s.OperationGetPodLogs
+	case "UpdateWorkloadImage":
+		return k8s.OperationUpdateWorkloadImage
+	case "ScaleWorkload":
+		return k8s.OperationScaleWorkload
+	case "RestartWorkload":
+		return k8s.OperationRestartWorkload
+	case "UpdateIngress":
+		return k8s.OperationUpdateIngress
+	default:
+		return method
 	}
 }

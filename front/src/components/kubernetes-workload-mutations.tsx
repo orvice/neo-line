@@ -97,6 +97,12 @@ export function KubernetesWorkloadMutations({
   const [replicas, setReplicas] = useState(String(workload?.desired_replicas ?? 0))
   const [pending, setPending] = useState<PendingMutation | null>(null)
   const [result, setResult] = useState<KubernetesWriteResult | null>(null)
+  // conflict records that the write was refused for a stale resource_version, so the
+  // panel can render the explicit "reload latest state" notice. Previously the error
+  // handler cleared the result and auto-reloaded, which silently replaced the
+  // operator's form state with a fresh version and left the ConflictNotice component
+  // unreachable from a write.
+  const [conflict, setConflict] = useState(false)
 
   const selected = containers.find((entry) => entry.name === selectedContainer)
 
@@ -139,6 +145,7 @@ export function KubernetesWorkloadMutations({
     },
     onSuccess: (res) => {
       setPending(null)
+      setConflict(false)
       setResult(res)
       // The detail page and the list both show the object, so both are refreshed
       // rather than leaving one showing the pre-write state.
@@ -164,12 +171,13 @@ export function KubernetesWorkloadMutations({
       setPending(null)
       setResult(null)
       if (isKubernetesVersionConflict(err)) {
-        // A conflict is not a retry: the object changed under us. The toast names
-        // it and the reload path is the only offered next step.
-        toast.error("资源已被其他操作修改，本次变更未写入。请重新加载最新状态。")
-        onReload()
+        // A conflict is not a retry. The notice explains it and offers exactly one
+        // next step — reload — rather than reloading automatically, so the operator
+        // chooses when to discard the values they entered.
+        setConflict(true)
         return
       }
+      setConflict(false)
       toast.error(err instanceof ApiError ? err.message : "提交失败")
     },
   })
@@ -227,7 +235,7 @@ export function KubernetesWorkloadMutations({
   function openRestartDialog() {
     setPending({
       kind: "restart",
-      changes: [restartDiff(restartAnnotationValue(resource.annotations))],
+      changes: [restartDiff(restartAnnotationValue(resource.workload))],
     })
   }
 
@@ -383,15 +391,17 @@ export function KubernetesWorkloadMutations({
         </CardContent>
       </Card>
 
-      {result ? (
+      {result || conflict ? (
         <KubernetesWriteOutcomePanel
           clusterId={clusterId}
           kind={resource.summary.kind as KubernetesKind}
           namespace={resource.summary.namespace ?? ""}
           name={resource.summary.name}
-          result={result}
+          result={result ?? undefined}
+          conflict={conflict}
           onReload={() => {
             setResult(null)
+            setConflict(false)
             onReload()
           }}
         />

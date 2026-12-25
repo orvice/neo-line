@@ -100,12 +100,21 @@ func contextStrings(ctx context.Context, key mcpContextKey) []string {
 	return value
 }
 
-// mapK8sError converts a Kubernetes sentinel into the error text an MCP caller
-// sees. The sentinels name no path and no credential, so they are safe to return
-// verbatim, and their precision is what lets an operator fix the deployment.
+// mapK8sError converts a Kubernetes error into the text an MCP caller sees.
+//
+// Only controlled sentinels are rendered. The default branch is a fixed sentence,
+// not the original error: an unrecognised error could carry a request URL, a
+// kubeconfig path or a response body, and this text goes straight to the caller.
+// That is the same rule the Connect entrypoint follows, so the two surfaces cannot
+// disagree about how much they reveal.
+//
+// Unknown clusters and disabled clusters answer with the same permission sentence
+// as Connect, so neither surface becomes an existence oracle.
 func mapK8sError(err error) error {
 	switch {
-	case errors.Is(err, k8s.ErrPermissionDenied):
+	case errors.Is(err, k8s.ErrPermissionDenied),
+		errors.Is(err, k8s.ErrClusterUnknown),
+		errors.Is(err, k8s.ErrClusterDisabled):
 		return errors.New("permission denied: this token may not access Kubernetes clusters")
 	case errors.Is(err, k8s.ErrRegistryNotConfigured):
 		return errors.New("kubernetes is not configured")
@@ -113,6 +122,14 @@ func mapK8sError(err error) error {
 		return errors.New("cluster_id is required")
 	case errors.Is(err, k8s.ErrNamespaceRequired):
 		return errors.New("namespace is required")
+	case errors.Is(err, k8s.ErrClusterAPIUnauthorized):
+		return errors.New("kubernetes cluster rejected the configured credential")
+	case errors.Is(err, k8s.ErrClusterAPIForbidden):
+		return errors.New("kubernetes cluster denied this operation for the configured credential")
+	case errors.Is(err, k8s.ErrClusterAPIUnavailable):
+		return errors.New("kubernetes cluster is unavailable")
+	case errors.Is(err, k8s.ErrClusterAPIRejected):
+		return errors.New("kubernetes cluster rejected the request")
 	case errors.Is(err, k8s.ErrNamespaceNotApplicable):
 		return err
 	case errors.Is(err, k8s.ErrKindUnsupported):
@@ -138,6 +155,7 @@ func mapK8sError(err error) error {
 		errors.Is(err, k8s.ErrWriteFieldUnchanged):
 		return err
 	default:
-		return err
+		// A fixed sentence. The original error is deliberately not included.
+		return errors.New("kubernetes request failed")
 	}
 }

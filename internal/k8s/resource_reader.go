@@ -10,7 +10,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -403,14 +402,21 @@ func GetResource(ctx context.Context, client kubernetes.Interface, kind Kind, na
 	}
 }
 
-// podsForSelector resolves the pods a workload owns.
+// podsForSelector resolves the pods a workload manages.
 //
-// It uses the workload's own label selector, then keeps only pods whose owner
-// chain leads back to that workload. The selector alone is not enough: two
-// workloads in one namespace can share labels, and a Deployment's selector also
-// matches the ReplicaSet's pods through the intermediate owner, so the ownership
-// check is what makes the answer "this workload's pods" rather than "pods that
-// look like this workload's".
+// It selects by the workload's own label selector, restricted to the workload's
+// namespace. It does not walk the owner chain: a Deployment's selector matches its
+// ReplicaSets' pods by design (that is how a Deployment identifies its pods), and
+// filtering on the intermediate ReplicaSet owner would hide them.
+//
+// The consequence is that two workloads in one namespace sharing a selector would
+// each see the other's pods. That is a cluster configuration error rather than a bug
+// here — the Kubernetes API itself treats overlapping selectors between controllers
+// as invalid — so the answer is "pods matching this workload's selector", which is
+// the same set the controller reconciles.
+//
+// podsForCronJob is the exception that does walk the chain (CronJob -> Job -> Pod),
+// because a CronJob's selector does not reliably match the pods its Jobs created.
 func podsForSelector(ctx context.Context, client kubernetes.Interface, namespace string, selector *metav1.LabelSelector, ownerNamespace string) ([]ResourceSummary, error) {
 	if selector == nil {
 		return nil, nil
@@ -455,8 +461,15 @@ func podsForCronJob(ctx context.Context, client kubernetes.Interface, namespace,
 		if !ownedBy(job.OwnerReferences, "CronJob", cronJobName) {
 			continue
 		}
+		// A Job's selector is optional in the API; a Job created with a manual
+		// selector or none at all would nil-panic here. Using the same helper as
+		// podsForSelector keeps both paths consistent and tolerant.
+		selector, err := metav1.LabelSelectorAsSelector(job.Spec.Selector)
+		if err != nil || selector.Empty() {
+			continue
+		}
 		pods, err := client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
-			LabelSelector: labels.SelectorFromSet(job.Spec.Selector.MatchLabels).String(),
+			LabelSelector: selector.String(),
 		})
 		if err != nil {
 			return nil, err

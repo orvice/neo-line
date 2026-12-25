@@ -141,6 +141,7 @@ func deploymentResource(obj *appsv1.Deployment) Resource {
 		Strategy:          string(obj.Spec.Strategy.Type),
 		Selector:          selectorString(obj.Spec.Selector),
 		RolloutStatus:     rolloutStatus(desired, obj.Status.UpdatedReplicas, obj.Status.ReadyReplicas, obj.Status.AvailableReplicas),
+		RestartedAt:       obj.Spec.Template.Annotations[restartedAtAnnotation],
 	}
 	return Resource{
 		Summary:     deploymentSummary(obj),
@@ -176,6 +177,7 @@ func statefulSetResource(obj *appsv1.StatefulSet) Resource {
 		Strategy:          string(obj.Spec.UpdateStrategy.Type),
 		Selector:          selectorString(obj.Spec.Selector),
 		RolloutStatus:     rolloutStatus(desired, obj.Status.UpdatedReplicas, obj.Status.ReadyReplicas, obj.Status.AvailableReplicas),
+		RestartedAt:       obj.Spec.Template.Annotations[restartedAtAnnotation],
 	}
 	return Resource{
 		Summary:     statefulSetSummary(obj),
@@ -203,6 +205,7 @@ func daemonSetResource(obj *appsv1.DaemonSet) Resource {
 		Strategy:          string(obj.Spec.UpdateStrategy.Type),
 		Selector:          selectorString(obj.Spec.Selector),
 		RolloutStatus:     rolloutStatus(obj.Status.DesiredNumberScheduled, obj.Status.UpdatedNumberScheduled, obj.Status.NumberReady, obj.Status.NumberAvailable),
+		RestartedAt:       obj.Spec.Template.Annotations[restartedAtAnnotation],
 	}
 	return Resource{
 		Summary:     daemonSetSummary(obj),
@@ -509,8 +512,12 @@ func ingressResource(obj *networkingv1.Ingress) Resource {
 	}
 	rules := make([]IngressRule, 0, len(obj.Spec.Rules))
 	for _, rule := range obj.Spec.Rules {
-		paths := make([]IngressPath, 0, len(rule.HTTP.Paths))
+		// rule.HTTP is optional: an Ingress rule may declare only a host with no
+		// http block. The nil check must come first, because len(rule.HTTP.Paths)
+		// dereferences the pointer.
+		var paths []IngressPath
 		if rule.HTTP != nil {
+			paths = make([]IngressPath, 0, len(rule.HTTP.Paths))
 			for _, path := range rule.HTTP.Paths {
 				pathType := ""
 				if path.PathType != nil {

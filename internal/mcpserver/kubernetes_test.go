@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -406,16 +407,31 @@ func TestMapK8sErrorHidesDetails(t *testing.T) {
 		k8s.ErrRegistryNotConfigured: "kubernetes is not configured",
 		k8s.ErrClusterIDRequired:     "cluster_id is required",
 		k8s.ErrNamespaceRequired:     "namespace is required",
+		// Unknown and disabled clusters answer with the same permission sentence as
+		// Connect, so neither surface becomes an existence oracle.
+		k8s.ErrClusterUnknown:  "permission denied: this token may not access Kubernetes clusters",
+		k8s.ErrClusterDisabled: "permission denied: this token may not access Kubernetes clusters",
+		// Upstream runtime failures are classified, never quoted.
+		k8s.ErrClusterAPIUnauthorized: "kubernetes cluster rejected the configured credential",
+		k8s.ErrClusterAPIForbidden:    "kubernetes cluster denied this operation for the configured credential",
+		k8s.ErrClusterAPIUnavailable:  "kubernetes cluster is unavailable",
+		k8s.ErrClusterAPIRejected:     "kubernetes cluster rejected the request",
 	}
 	for in, want := range cases {
 		if got := mapK8sError(in).Error(); got != want {
 			t.Errorf("map %v = %q, want %q", in, got, want)
 		}
 	}
-	// An unmapped sentinel passes through: it is still a sentinel, so it carries
-	// no path or credential.
-	if got := mapK8sError(k8s.ErrKubeconfigUnavailable).Error(); got != k8s.ErrKubeconfigUnavailable.Error() {
-		t.Errorf("unmapped = %q", got)
+	// An unmapped error becomes a fixed sentence. This is the B3 rule: the default
+	// branch must never echo the original error, which could carry a request URL or
+	// a kubeconfig path.
+	if got := mapK8sError(k8s.ErrKubeconfigUnavailable).Error(); got != "kubernetes request failed" {
+		t.Errorf("unmapped = %q, want the fixed fallback sentence", got)
+	}
+	// Even an error that embeds a path is reduced to that sentence.
+	leaky := fmt.Errorf("open /etc/neo-line/kubeconfig/air: %w", k8s.ErrKubeconfigUnavailable)
+	if got := mapK8sError(leaky).Error(); strings.Contains(got, "/etc/neo-line") {
+		t.Errorf("the default branch leaked a path: %q", got)
 	}
 	// A wrapped sentinel is recognised.
 	if got := mapK8sError(errors.Join(errors.New("x"), k8s.ErrPermissionDenied)).Error(); got != cases[k8s.ErrPermissionDenied] {
