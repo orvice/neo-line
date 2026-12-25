@@ -1,0 +1,519 @@
+syntax = "proto3";
+
+package neoline.v1;
+
+import "google/protobuf/timestamp.proto";
+import "neoline/v1/ip_rotation.proto";
+
+option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+
+// IPRotationPolicyMode decides what a trusted Grafana alert may do to a Server
+// that has an IP Rotation config. The zero value is deliberately DISABLED, and
+// a Server without a policy document is also DISABLED: automation can only ever
+// be turned on explicitly, one Server at a time.
+//
+//	DISABLED         record nothing and act on nothing
+//	NOTIFY_ONLY      record a decision and notify, never create an operation
+//	REQUIRE_APPROVAL create an approval request a human must decide
+//	AUTOMATIC        execute, but only while a live explicit auto-authorization
+//	                 bound to the current IPRotationConfig revision exists
+enum IPRotationPolicyMode {
+  IP_ROTATION_POLICY_MODE_UNSPECIFIED = 0;
+  IP_ROTATION_POLICY_MODE_DISABLED = 1;
+  IP_ROTATION_POLICY_MODE_NOTIFY_ONLY = 2;
+  IP_ROTATION_POLICY_MODE_REQUIRE_APPROVAL = 3;
+  IP_ROTATION_POLICY_MODE_AUTOMATIC = 4;
+}
+
+// IPRotationPolicyOutcome is the terminal conclusion of one policy evaluation.
+// It is recorded on the decision audit and, for the first evaluation of an
+// alert episode, frozen on the episode claim.
+enum IPRotationPolicyOutcome {
+  IP_ROTATION_POLICY_OUTCOME_UNSPECIFIED = 0;
+  // The policy or the global pause is off; nothing was recorded.
+  IP_ROTATION_POLICY_OUTCOME_NO_POLICY = 1;
+  // A notification was sent (or would be, in a dry run); no operation.
+  IP_ROTATION_POLICY_OUTCOME_NOTIFIED = 2;
+  // An approval request is waiting for a human decision.
+  IP_ROTATION_POLICY_OUTCOME_APPROVAL_PENDING = 3;
+  // An approval request was approved and an operation was submitted.
+  IP_ROTATION_POLICY_OUTCOME_APPROVAL_EXECUTED = 4;
+  // An approval request was rejected; nothing will execute.
+  IP_ROTATION_POLICY_OUTCOME_APPROVAL_REJECTED = 5;
+  // The operation was submitted under a live auto-authorization.
+  IP_ROTATION_POLICY_OUTCOME_EXECUTED = 6;
+  // A guard refused the action; nothing was submitted.
+  IP_ROTATION_POLICY_OUTCOME_BLOCKED = 7;
+  // This (server_id, episode_id) already produced its one decision.
+  IP_ROTATION_POLICY_OUTCOME_DEDUPLICATED = 8;
+  // A dry run: the decision was computed and returned but never persisted.
+  IP_ROTATION_POLICY_OUTCOME_DRY_RUN = 9;
+}
+
+// IPRotationPolicyReasonCode is the stable, redacted machine-readable reason
+// attached to a decision. It never carries alert payload text, provider text or
+// credentials.
+enum IPRotationPolicyReasonCode {
+  IP_ROTATION_POLICY_REASON_CODE_UNSPECIFIED = 0;
+  // No policy document exists for the Server, so automation is DISABLED.
+  IP_ROTATION_POLICY_REASON_CODE_POLICY_MISSING = 1;
+  IP_ROTATION_POLICY_REASON_CODE_POLICY_DISABLED = 2;
+  // The Server's own policy is paused.
+  IP_ROTATION_POLICY_REASON_CODE_POLICY_PAUSED = 3;
+  // The global emergency pause is on.
+  IP_ROTATION_POLICY_REASON_CODE_GLOBAL_PAUSED = 4;
+  // The policy's match rules are empty, which never matches anything.
+  IP_ROTATION_POLICY_REASON_CODE_NO_MATCH_RULES = 5;
+  // The alert did not match the policy's whitelist.
+  IP_ROTATION_POLICY_REASON_CODE_ALERT_NOT_MATCHED = 6;
+  // The alert is not an actionable metric alert (no_data / collection_error /
+  // unmapped / resolved / not firing).
+  IP_ROTATION_POLICY_REASON_CODE_ALERT_NOT_ACTIONABLE = 7;
+  // The alert event is older than max_event_age_seconds.
+  IP_ROTATION_POLICY_REASON_CODE_EVENT_STALE = 8;
+  // The alert episode is no longer firing.
+  IP_ROTATION_POLICY_REASON_CODE_EPISODE_RESOLVED = 9;
+  // This (server_id, episode_id) already produced its one decision.
+  IP_ROTATION_POLICY_REASON_CODE_EPISODE_ALREADY_CLAIMED = 10;
+  // Another rotation operation holds the Server's slot.
+  IP_ROTATION_POLICY_REASON_CODE_OPERATION_IN_FLIGHT = 11;
+  // The recorded current IPv4 is unset or unverified.
+  IP_ROTATION_POLICY_REASON_CODE_CURRENT_IP_UNVERIFIED = 12;
+  // The Server's rotation config is missing, disabled or incomplete.
+  IP_ROTATION_POLICY_REASON_CODE_CONFIG_NOT_READY = 13;
+  // mode=automatic but no auto-authorization exists.
+  IP_ROTATION_POLICY_REASON_CODE_AUTO_AUTH_MISSING = 14;
+  IP_ROTATION_POLICY_REASON_CODE_AUTO_AUTH_REVOKED = 15;
+  IP_ROTATION_POLICY_REASON_CODE_AUTO_AUTH_EXPIRED = 16;
+  // The auto-authorization was granted for a different IPRotationConfig
+  // revision, so a config change invalidated it.
+  IP_ROTATION_POLICY_REASON_CODE_AUTO_AUTH_REVISION_MISMATCH = 17;
+  // The optional IP tracker health gate is on and the tracker is not healthy.
+  IP_ROTATION_POLICY_REASON_CODE_IP_TRACKER_UNHEALTHY = 18;
+  // An approval request is still pending.
+  IP_ROTATION_POLICY_REASON_CODE_APPROVAL_PENDING = 19;
+  IP_ROTATION_POLICY_REASON_CODE_APPROVAL_EXPIRED = 20;
+  IP_ROTATION_POLICY_REASON_CODE_APPROVAL_REJECTED = 21;
+  // The approval was approved and its one execution was already claimed.
+  IP_ROTATION_POLICY_REASON_CODE_APPROVAL_ALREADY_EXECUTED = 22;
+  // The decision was a dry run.
+  IP_ROTATION_POLICY_REASON_CODE_DRY_RUN = 23;
+  // Every guard passed; the action was taken.
+  IP_ROTATION_POLICY_REASON_CODE_ALLOWED = 24;
+}
+
+// IPRotationApprovalStatus is the lifecycle of one approval request. PENDING is
+// the only non-terminal state; every terminal state is irreversible.
+//
+//	PENDING -> APPROVED | REJECTED | EXPIRED | CANCELLED
+//
+// Only one approval request may exist per (server_id, episode_id), so a rejected
+// or expired request permanently closes that alert lifecycle: the same episode
+// can never produce a second execution attempt.
+enum IPRotationApprovalStatus {
+  IP_ROTATION_APPROVAL_STATUS_UNSPECIFIED = 0;
+  IP_ROTATION_APPROVAL_STATUS_PENDING = 1;
+  IP_ROTATION_APPROVAL_STATUS_APPROVED = 2;
+  IP_ROTATION_APPROVAL_STATUS_REJECTED = 3;
+  IP_ROTATION_APPROVAL_STATUS_EXPIRED = 4;
+  IP_ROTATION_APPROVAL_STATUS_CANCELLED = 5;
+}
+
+// IPRotationAutoAuthorizationState is why an auto-authorization does or does not
+// permit execution right now. It is reported, never stored as a state: the state
+// is derived from the stored grant, the clock and the current config revision,
+// so a revocation or a config change takes effect immediately without rewriting
+// the policy.
+enum IPRotationAutoAuthorizationState {
+  IP_ROTATION_AUTO_AUTHORIZATION_STATE_UNSPECIFIED = 0;
+  IP_ROTATION_AUTO_AUTHORIZATION_STATE_ACTIVE = 1;
+  IP_ROTATION_AUTO_AUTHORIZATION_STATE_MISSING = 2;
+  IP_ROTATION_AUTO_AUTHORIZATION_STATE_REVOKED = 3;
+  IP_ROTATION_AUTO_AUTHORIZATION_STATE_EXPIRED = 4;
+  // Bound to a different IPRotationConfig revision than the current one.
+  IP_ROTATION_AUTO_AUTHORIZATION_STATE_REVISION_MISMATCH = 5;
+}
+
+// IPRotationPolicyMatchRules is the whitelist an alert must satisfy. An empty
+// rule set matches nothing (fail-closed). Each configured category must match;
+// within a category any single value matches. Unconfigured categories are
+// ignored, so adding a category only ever narrows the set.
+message IPRotationPolicyMatchRules {
+  // Grafana alertname label values.
+  repeated string alert_names = 1;
+  // Grafana rule UIDs.
+  repeated string rule_uids = 2;
+  // Label key/value pairs that must all be present on the alert.
+  map<string, string> match_labels = 3;
+}
+
+// IPRotationPolicy is one Server's automation policy. A Server without a policy
+// document is DISABLED.
+message IPRotationPolicy {
+  string server_id = 1;
+  IPRotationPolicyMode mode = 2;
+  IPRotationPolicyMatchRules match = 3;
+  // How old a firing event may be and still be acted on. Default 300, valid
+  // range 60-3600 seconds.
+  uint32 max_event_age_seconds = 4;
+  // How long an approval request stays decidable. Default 900, valid range
+  // 60-86400 seconds.
+  uint32 approval_ttl_seconds = 5;
+  // Existing NotifyGroup ids that receive the redacted decision summary. A
+  // deleted NotifyGroup is pulled from every policy automatically.
+  repeated string notify_group_ids = 6;
+  // Optional gate: also require the Server's IP tracker to be healthy.
+  // Default false; when false a stale tracker never blocks automation.
+  bool require_ip_tracker_healthy = 7;
+  // True while this Server's policy is paused. Pausing never clears mode or
+  // match rules, so resuming restores the exact previous behaviour.
+  bool paused = 8;
+  string paused_by = 9;
+  google.protobuf.Timestamp paused_at = 10;
+  string pause_reason = 11;
+  // Increments on every write. Callers pass the revision they read to detect a
+  // concurrent change; zero means "create".
+  uint64 revision = 12;
+  google.protobuf.Timestamp created_at = 13;
+  google.protobuf.Timestamp updated_at = 14;
+  // Derived, read-only: true when this policy could act on a matching alert
+  // right now (mode allows action, not paused, match rules non-empty). Global
+  // pause is reported separately.
+  bool actionable = 15;
+}
+
+// IPRotationAutoAuthorization is the explicit, revocable permission that
+// mode=automatic requires. It is stored separately from the policy so revoking
+// it can never lose the configured match rules, and so the permission is always
+// a distinct, auditable human act.
+message IPRotationAutoAuthorization {
+  string server_id = 1;
+  // Human admin identity that granted it. A token or a service account is not
+  // a valid grantor.
+  string granted_by = 2;
+  google.protobuf.Timestamp granted_at = 3;
+  // Optional absolute expiry. Unset means it stays valid until revoked or until
+  // the bound config revision changes.
+  google.protobuf.Timestamp expires_at = 4;
+  google.protobuf.Timestamp revoked_at = 5;
+  string revoked_by = 6;
+  string revoke_reason = 7;
+  // The IPRotationConfig.revision this grant was bound to. Any config change
+  // bumps that revision and invalidates the grant immediately.
+  uint64 bound_config_revision = 8;
+  string reason = 9;
+  // Derived, read-only state against the current config revision and clock.
+  IPRotationAutoAuthorizationState state = 10;
+  // Increments on every grant or revoke.
+  uint64 revision = 11;
+}
+
+// IPRotationGlobalPause is the single-document emergency stop for every
+// Server's automation.
+message IPRotationGlobalPause {
+  bool paused = 1;
+  string paused_by = 2;
+  google.protobuf.Timestamp paused_at = 3;
+  string reason = 4;
+  uint64 revision = 5;
+  google.protobuf.Timestamp updated_at = 6;
+}
+
+// IPRotationApprovalRequest is one frozen human decision. Everything needed to
+// execute is captured at creation time so a later config change cannot silently
+// retarget an approved rotation; the guards are re-checked at execution.
+message IPRotationApprovalRequest {
+  string id = 1;
+  string server_id = 2;
+  string episode_id = 3;
+  string event_id = 4;
+  // Revisions frozen when the request was created.
+  uint64 policy_revision = 5;
+  uint64 config_revision = 6;
+  // The IPv4 the approver is asserting is current.
+  string expected_current_ip = 7;
+  // Redacted, truncated alert summary; never the raw payload.
+  string alert_summary = 8;
+  IPRotationApprovalStatus status = 9;
+  google.protobuf.Timestamp expires_at = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+  // Human admin identity that approved or rejected it.
+  string decided_by = 13;
+  google.protobuf.Timestamp decided_at = 14;
+  string decision_reason = 15;
+  // The operation submitted for this approval, once its one execution was
+  // claimed. Empty while the request is undecided or not yet executed.
+  string operation_id = 16;
+  // Derived, read-only: the request is still decidable (pending and not
+  // expired).
+  bool decidable = 17;
+}
+
+// IPRotationPolicyEpisodeClaim is the database-level at-most-once proof for one
+// alert lifecycle on one Server. The unique (server_id, episode_id) index means
+// concurrent replicas can never both act on the same alert episode.
+message IPRotationPolicyEpisodeClaim {
+  string id = 1;
+  string server_id = 2;
+  string episode_id = 3;
+  // The transition that won the claim.
+  string event_id = 4;
+  uint64 policy_revision = 5;
+  IPRotationPolicyOutcome outcome = 6;
+  string decision_id = 7;
+  string approval_id = 8;
+  string operation_id = 9;
+  google.protobuf.Timestamp claimed_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+// IPRotationPolicyDecision is the redacted audit record of one evaluation. It
+// holds only whitelisted identifiers plus a redacted summary: never the raw
+// alert payload, credentials or endpoint URLs.
+message IPRotationPolicyDecision {
+  string id = 1;
+  string server_id = 2;
+  string episode_id = 3;
+  string event_id = 4;
+  IPRotationPolicyMode mode = 5;
+  bool dry_run = 6;
+  IPRotationPolicyOutcome outcome = 7;
+  IPRotationPolicyReasonCode reason_code = 8;
+  uint64 policy_revision = 9;
+  uint64 config_revision = 10;
+  string expected_current_ip = 11;
+  string approval_id = 12;
+  string operation_id = 13;
+  // Redacted, truncated summary.
+  string summary = 14;
+  google.protobuf.Timestamp decided_at = 15;
+}
+
+message GetIPRotationPolicyRequest {
+  string server_id = 1;
+}
+
+message GetIPRotationPolicyResponse {
+  // Unset when the Server has no policy, which means DISABLED.
+  IPRotationPolicy policy = 1;
+}
+
+message ListIPRotationPoliciesRequest {
+  uint32 page_size = 1;
+  string page_token = 2;
+}
+
+message ListIPRotationPoliciesResponse {
+  // Newest first.
+  repeated IPRotationPolicy policies = 1;
+  string next_page_token = 2;
+}
+
+message UpsertIPRotationPolicyRequest {
+  // server_id and mode are required. revision is the optimistic-concurrency
+  // token: zero creates, and any other value replaces exactly that revision.
+  // created_at, updated_at and actionable are output-only.
+  IPRotationPolicy policy = 1;
+}
+
+message UpsertIPRotationPolicyResponse {
+  IPRotationPolicy policy = 1;
+}
+
+message DeleteIPRotationPolicyRequest {
+  string server_id = 1;
+}
+
+message DeleteIPRotationPolicyResponse {}
+
+message PauseIPRotationPolicyRequest {
+  string server_id = 1;
+  bool paused = 2;
+  // Redacted and capped; empty keeps no reason.
+  string reason = 3;
+}
+
+message PauseIPRotationPolicyResponse {
+  IPRotationPolicy policy = 1;
+}
+
+message GetIPRotationGlobalPauseRequest {}
+
+message GetIPRotationGlobalPauseResponse {
+  IPRotationGlobalPause pause = 1;
+}
+
+message SetIPRotationGlobalPauseRequest {
+  bool paused = 1;
+  string reason = 2;
+  // Optional optimistic-concurrency token; zero means "whatever it is now",
+  // because an emergency stop must never fail on a concurrent edit.
+  uint64 expected_revision = 3;
+}
+
+message SetIPRotationGlobalPauseResponse {
+  IPRotationGlobalPause pause = 1;
+}
+
+message GrantIPRotationAutoAuthorizationRequest {
+  string server_id = 1;
+  // Optional absolute expiry. Unset means "until revoked or until the config
+  // revision changes".
+  google.protobuf.Timestamp expires_at = 2;
+  string reason = 3;
+}
+
+message GrantIPRotationAutoAuthorizationResponse {
+  IPRotationAutoAuthorization authorization = 1;
+}
+
+message RevokeIPRotationAutoAuthorizationRequest {
+  string server_id = 1;
+  string reason = 2;
+}
+
+message RevokeIPRotationAutoAuthorizationResponse {
+  IPRotationAutoAuthorization authorization = 1;
+}
+
+message GetIPRotationAutoAuthorizationRequest {
+  string server_id = 1;
+}
+
+message GetIPRotationAutoAuthorizationResponse {
+  // Unset when no grant was ever made.
+  IPRotationAutoAuthorization authorization = 1;
+}
+
+message ListIPRotationApprovalsRequest {
+  uint32 page_size = 1;
+  string page_token = 2;
+  string server_id = 3;
+  // Unspecified means "every status".
+  IPRotationApprovalStatus status = 4;
+}
+
+message ListIPRotationApprovalsResponse {
+  // Newest first.
+  repeated IPRotationApprovalRequest approvals = 1;
+  string next_page_token = 2;
+}
+
+message GetIPRotationApprovalRequest {
+  string id = 1;
+}
+
+message GetIPRotationApprovalResponse {
+  IPRotationApprovalRequest approval = 1;
+}
+
+message ApproveIPRotationApprovalRequest {
+  string id = 1;
+  // The IPv4 the approver asserts is current. It must equal the frozen
+  // expected_current_ip; a mismatch is refused rather than silently retargeted.
+  string expected_current_ip = 2;
+  // Redacted and capped.
+  string reason = 3;
+}
+
+message ApproveIPRotationApprovalResponse {
+  IPRotationApprovalRequest approval = 1;
+  // The submitted operation; unset when a guard blocked execution. The approval
+  // stays approved either way, so the same approval may be retried while it has
+  // not expired.
+  IPRotationOperation operation = 2;
+  IPRotationPolicyDecision decision = 3;
+}
+
+message RejectIPRotationApprovalRequest {
+  string id = 1;
+  string reason = 2;
+}
+
+message RejectIPRotationApprovalResponse {
+  IPRotationApprovalRequest approval = 1;
+}
+
+// DryRunIPRotationPolicyRequest previews what the policy would do for one
+// recorded alert event. It is strictly read-only: no decision, claim, approval
+// or operation is written, and nothing is sent.
+message DryRunIPRotationPolicyRequest {
+  string server_id = 1;
+  string event_id = 2;
+}
+
+message DryRunIPRotationPolicyResponse {
+  IPRotationPolicyDecision decision = 1;
+}
+
+message ListIPRotationPolicyDecisionsRequest {
+  uint32 page_size = 1;
+  string page_token = 2;
+  string server_id = 3;
+  string episode_id = 4;
+}
+
+message ListIPRotationPolicyDecisionsResponse {
+  // Newest first.
+  repeated IPRotationPolicyDecision decisions = 1;
+  string next_page_token = 2;
+}
+
+message GetIPRotationPolicyDecisionRequest {
+  string id = 1;
+}
+
+message GetIPRotationPolicyDecisionResponse {
+  IPRotationPolicyDecision decision = 1;
+}
+
+message ListIPRotationPolicyEpisodesRequest {
+  string server_id = 1;
+  uint32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListIPRotationPolicyEpisodesResponse {
+  // Newest first.
+  repeated IPRotationPolicyEpisodeClaim claims = 1;
+  string next_page_token = 2;
+}
+
+// IPRotationPolicyService owns the automation policy surface: policy
+// configuration, the explicit auto-authorization, the global and per-Server
+// pause, approval decisions and the redacted decision audit.
+//
+// Deliberate boundaries:
+//   - MCP exposes only the read-only calls and the read-only dry run. It can
+//     never approve, reject, grant or revoke.
+//   - Approving is an Admin Connect RPC that requires a human admin session; it
+//     re-checks every guard and then submits through the same executor entry
+//     point a manual rotation uses.
+//   - No RPC here sends a provider request, and none returns an endpoint URL,
+//     credential or raw alert payload.
+service IPRotationPolicyService {
+  rpc GetIPRotationPolicy(GetIPRotationPolicyRequest) returns (GetIPRotationPolicyResponse) {}
+  rpc ListIPRotationPolicies(ListIPRotationPoliciesRequest) returns (ListIPRotationPoliciesResponse) {}
+  rpc UpsertIPRotationPolicy(UpsertIPRotationPolicyRequest) returns (UpsertIPRotationPolicyResponse) {}
+  rpc DeleteIPRotationPolicy(DeleteIPRotationPolicyRequest) returns (DeleteIPRotationPolicyResponse) {}
+  rpc PauseIPRotationPolicy(PauseIPRotationPolicyRequest) returns (PauseIPRotationPolicyResponse) {}
+
+  rpc GetIPRotationGlobalPause(GetIPRotationGlobalPauseRequest) returns (GetIPRotationGlobalPauseResponse) {}
+  rpc SetIPRotationGlobalPause(SetIPRotationGlobalPauseRequest) returns (SetIPRotationGlobalPauseResponse) {}
+
+  rpc GrantIPRotationAutoAuthorization(GrantIPRotationAutoAuthorizationRequest) returns (GrantIPRotationAutoAuthorizationResponse) {}
+  rpc RevokeIPRotationAutoAuthorization(RevokeIPRotationAutoAuthorizationRequest) returns (RevokeIPRotationAutoAuthorizationResponse) {}
+  rpc GetIPRotationAutoAuthorization(GetIPRotationAutoAuthorizationRequest) returns (GetIPRotationAutoAuthorizationResponse) {}
+
+  rpc ListIPRotationApprovals(ListIPRotationApprovalsRequest) returns (ListIPRotationApprovalsResponse) {}
+  rpc GetIPRotationApproval(GetIPRotationApprovalRequest) returns (GetIPRotationApprovalResponse) {}
+  rpc ApproveIPRotationApproval(ApproveIPRotationApprovalRequest) returns (ApproveIPRotationApprovalResponse) {}
+  rpc RejectIPRotationApproval(RejectIPRotationApprovalRequest) returns (RejectIPRotationApprovalResponse) {}
+
+  rpc DryRunIPRotationPolicy(DryRunIPRotationPolicyRequest) returns (DryRunIPRotationPolicyResponse) {}
+
+  rpc ListIPRotationPolicyDecisions(ListIPRotationPolicyDecisionsRequest) returns (ListIPRotationPolicyDecisionsResponse) {}
+  rpc GetIPRotationPolicyDecision(GetIPRotationPolicyDecisionRequest) returns (GetIPRotationPolicyDecisionResponse) {}
+  rpc ListIPRotationPolicyEpisodes(ListIPRotationPolicyEpisodesRequest) returns (ListIPRotationPolicyEpisodesResponse) {}
+}

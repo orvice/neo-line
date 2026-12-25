@@ -211,6 +211,28 @@ Down > Critical > Warning > Unknown > Healthy
 
 详见 [Server IP 轮换 — 契约、执行与运维](./server-ip-rotation.md)。
 
+## 自动化策略与审批（Grafana 告警驱动）
+
+**状态：** 进行中：T1（领域模型、MongoDB 持久化与 Protobuf 契约）已实现；策略评估引擎、Admin API / MCP 接线、端到端验收与运维 ADR 在后续阶段交付
+
+目标是把可信的 Grafana 告警事件关联到按 Server 配置的策略，并复用既有 IP Rotation 执行入口，使「收到告警」到「换 IP」之间有可审计、可暂停、可人工拦截的显式路径。Webhook 接收器保持与执行解耦：接收链路只落库，任何动作都由独立的后台消费者发起，绝不在 HTTP 请求里调用 Provider。
+
+已落地（T1 契约层）：
+
+- 领域包 `internal/iprotation/policy`：四种模式 `disabled`（默认）/ `notify_only` / `require_approval` / `automatic`；**无策略文档等价于 disabled**，TW1 / VN1 / PH1 默认关闭
+- 告警白名单匹配（`alert_names` / `rule_uids` / `match_labels`）：**空规则集永不匹配**（fail-closed），已配置类别必须全部命中
+- 护栏默认值：`max_event_age_seconds` 默认 **300**（60–3600）、`approval_ttl_seconds` 默认 **900**（60–86400）；可选 `require_ip_tracker_healthy` 默认关闭
+- 暂停：单机暂停是策略字段（暂停不丢失 mode 与匹配规则，恢复后行为完全一致）+ 独立单文档 **全局紧急暂停**
+- 显式自动授权（`AutoAuthorization`）：独立存储、绑定 `IPRotationConfig.revision`、可选过期时间，与 `mode=automatic` **正交**；撤销后立即 fail-closed 阻断执行，且不影响已配告警匹配规则；状态为派生值，配置变更即失配
+- 审批单状态机 `pending → approved | rejected | expired | cancelled`，终态不可逆；创建时冻结配置版本、期望 IP 与脱敏摘要；到期未裁决在读取时 CAS 落为 `expired`
+- 周期去重键 **`(server_id, episode_id)`**，以唯一索引作为数据库层权威防线，保证同一告警生命周期至多一次决策/审批/执行
+- 脱敏决策审计：只存白名单字段，摘要与原因强制经 `iprotation.RedactSummary`，绝不保存原始告警体、凭据或端点 URL
+- `IPRotationTrigger` 追加 `AUTOMATIC`(2) / `APPROVAL`(3) 与授权快照的只追加溯源字段；手动路径语义完全不变，自动化共享同一槽位互斥、幂等与当前 IP 检查
+- MongoDB 新增 6 个独立集合与索引（策略、全局暂停、自动授权、审批、周期占坑、决策），启动时幂等创建；删除 `NotifyGroup` 级联 `$pull` 策略引用
+- Protobuf：`proto/neoline/v1/ip_rotation_policy.proto` 与 `IPRotationPolicyService`（含只读预演 `DryRunIPRotationPolicy`），受 `buf breaking` 约束全部为新增
+
+详见 [自动化策略与审批 — 领域模型、存储与契约](./ip-rotation-automation-policy.md)。
+
 ## CloudSigma Clark 只读接入与 PH1 预检
 
 **状态：** 已实现：只读客户端、PH1 预检引擎、受控本地绑定配置、Admin API 与 MCP 工具

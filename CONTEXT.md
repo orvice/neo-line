@@ -168,6 +168,55 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 
 **IPRotationCurrentIP** 是 Server 当前记录的公网 IPv4 及可信度（`unset` / `confirmed` / `unverified`）。只有 `confirmed` 且与请求中的 `expected_current_ip` 一致时才允许提交轮换；结果不明或恢复失败后变为 `unverified`，需管理员重新确认。
 
+## IPRotationPolicy
+
+**IPRotationPolicy** 是一台 Server 的告警驱动自动化策略，存于 `ip_rotation_policies`（`server_id` 唯一）。模式为 `disabled`（默认）、`notify_only`、`require_approval`、`automatic`；**无策略文档等价于 `disabled`**，因此 TW1 / VN1 / PH1 默认关闭。
+
+要点：
+
+- 匹配规则是白名单（`alert_names` / `rule_uids` / `match_labels`），**空规则集永不匹配**（fail-closed）；已配置类别必须全部命中，新增类别只收窄范围。
+- `max_event_age_seconds` 默认 **300**（60–3600）；`approval_ttl_seconds` 默认 **900**（60–86400）；`require_ip_tracker_healthy` 可选，默认关闭，且只对两个 acting 模式有意义。
+- `notify_group_ids` 复用既有 **NotifyGroup**；删除通知组时级联 `$pull`，但策略本身及其匹配规则不受影响。
+- **单机暂停是策略字段而不是删除**：暂停不丢失 mode 与匹配规则，恢复后行为与暂停前一致；恢复时清空暂停元数据。
+- `revision` 每次写操作递增，是乐观并发（CAS）令牌。
+
+## IPRotationAutoAuthorization
+
+**IPRotationAutoAuthorization** 是 `mode=automatic` 所需的**显式、可撤销**许可，独立存于 `ip_rotation_auto_authorizations`（`server_id` 唯一），与策略文档**正交**。
+
+要点：
+
+- 记录 `granted_by`（必须是真实人类管理员）、`granted_at`、可选 `expires_at`、`revoked_at` / `revoked_by` / `revoke_reason`、`reason`。
+- `bound_config_revision` 绑定授予时的 **IPRotationConfig** revision：配置一变更，授权立即失配，无需改写授权文档。
+- 状态是**派生值**（`active` / `missing` / `revoked` / `expired` / `revision_mismatch`），不是存储字段，因此撤销与配置变更即时生效。
+- **撤销后立即 fail-closed 阻断执行，且不丢失已配告警匹配规则**——授权与策略是两份文档，撤销只动授权。
+- 重复撤销幂等并保留原撤销人；重新授予总是绑定当前配置版本。
+
+## IPRotationGlobalPause
+
+**IPRotationGlobalPause** 是 `ip_rotation_policy_global` 中的**单文档**全局紧急停止（固定 `_id = "global"`），对所有 Server 的自动化一次性生效。它是紧急操作，因此 `expected_revision` 可选：不指定表示「无论当前是什么版本都要停」，不会因并发编辑而失败。
+
+## IPRotationApprovalRequest
+
+**IPRotationApprovalRequest** 是一次冻结的人工裁决，存于 `ip_rotation_approvals`，状态机为 `pending → approved | rejected | expired | cancelled`，`pending` 是唯一非终态且终态不可逆。
+
+要点：
+
+- 创建时冻结 `server_id`、`episode_id`、`event_id`、`policy_revision`、`config_revision`、`expected_current_ip`、脱敏摘要与 `expires_at`，使后续配置变更不能悄悄改掉已批准的目标。
+- `(server_id, episode_id)` 唯一索引：同一告警生命周期至多一张审批单。
+- 裁决是 CAS（`status=pending` 且 `expires_at>now`）；到期未裁决的 `pending` 在读取时 CAS 落为 `expired`，审计总能解释它为何不再可裁决。
+- 一次审批只允许一次执行：`operation_id` 由 CAS 占用，占用后不可重复。
+
+## IPRotationPolicyEpisodeClaim
+
+**IPRotationPolicyEpisodeClaim** 是一个告警生命周期在一台 Server 上的**至多一次**占坑记录，存于 `ip_rotation_policy_episodes`，唯一索引 `(server_id, episode_id)` 是数据库层的权威防线（不是进程内锁）。不同 Server 的同名 `episode_id` 相互独立；同一周期在同一 Server 上至多产生一次决策/审批/执行。
+
+## IPRotationPolicyDecision
+
+**IPRotationPolicyDecision** 是一次策略评估的脱敏审计记录，存于 `ip_rotation_policy_decisions`。只存白名单字段（`decision_id`、`server_id`、`episode_id`、`event_id`、`mode`、`dry_run`、`outcome`、`reason_code`、两个 revision、`expected_current_ip`、`approval_id`、`operation_id`、`summary`、`decided_at`）。
+
+`summary` 与原因在写入前**强制**经 `iprotation.RedactSummary`（URL、`Bearer` 值、`api_key`/`token` 形态键值、长随机串一律替换，上限 256 字符）。**绝不**保存原始告警体、凭据或端点 URL。
+
 ## Visibility
 
 **Visibility** 是 Server 和 Monitor 上的状态页可见性设置，取值 `public`（默认，游客和登录用户均可见）或 `login_required`（仅登录可见）。

@@ -281,6 +281,9 @@ func main() {
 				if err := mongoStore.EnsureIPRotationIndexes(ctx); err != nil {
 					return fmt.Errorf("ensure ip rotation indexes: %w", err)
 				}
+				if err := mongoStore.EnsureIPRotationPolicyIndexes(ctx); err != nil {
+					return fmt.Errorf("ensure ip rotation policy indexes: %w", err)
+				}
 				if n, err := mongoStore.ScrubLegacyIPRotationSecrets(ctx); err != nil {
 					return fmt.Errorf("scrub legacy ip rotation secrets: %w", err)
 				} else if n > 0 {

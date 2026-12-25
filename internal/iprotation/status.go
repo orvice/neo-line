@@ -85,11 +85,45 @@ const (
 	IPStateUnverified IPState = "unverified"
 )
 
-// Trigger records what started an operation. Only manual exists in the first
-// version; automatic triggering is intentionally not representable.
+// Trigger records what started an operation.
+//
+// TriggerManual is the only value a human-driven preflight/submit path can
+// produce. TriggerAutomatic and TriggerApproval are produced exclusively by the
+// automation policy engine (internal/iprotation/policy): TriggerAutomatic needs
+// a live explicit auto-authorization bound to the current config revision, and
+// TriggerApproval needs a consumed approval request. Neither value relaxes any
+// manual invariant — the slot, idempotency, current-IP and confirmation checks
+// are identical for every trigger.
 type Trigger string
 
-const TriggerManual Trigger = "manual"
+const (
+	TriggerManual Trigger = "manual"
+	// TriggerAutomatic is a policy-engine submit under a live explicit
+	// auto-authorization.
+	TriggerAutomatic Trigger = "automatic"
+	// TriggerApproval is a policy-engine submit after a human approved the
+	// approval request.
+	TriggerApproval Trigger = "approval"
+)
+
+// IsAutomated reports whether the trigger came from the policy engine. The
+// storage layer uses it to require the automation provenance (policy revision
+// and alert identity) that a manual operation never carries.
+func (t Trigger) IsAutomated() bool {
+	return t == TriggerAutomatic || t == TriggerApproval
+}
+
+// SubmitSource records which entry point produced an operation. SourceAPI is a
+// human admin Connect session, SourceMCP is the MCP endpoint, and SourcePolicy
+// is the automation policy engine. The policy source is the only one that may
+// carry an automated trigger.
+type SubmitSource string
+
+const (
+	SourceAPI    SubmitSource = "api"
+	SourceMCP    SubmitSource = "mcp"
+	SourcePolicy SubmitSource = "policy"
+)
 
 // ProviderKind selects the provider implementation.
 type ProviderKind string

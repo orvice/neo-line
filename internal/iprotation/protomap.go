@@ -23,7 +23,9 @@ var ipStateToProto = map[IPState]neolinev1.IPRotationIPState{
 }
 
 var triggerToProto = map[Trigger]neolinev1.IPRotationTrigger{
-	TriggerManual: neolinev1.IPRotationTrigger_IP_ROTATION_TRIGGER_MANUAL,
+	TriggerManual:    neolinev1.IPRotationTrigger_IP_ROTATION_TRIGGER_MANUAL,
+	TriggerAutomatic: neolinev1.IPRotationTrigger_IP_ROTATION_TRIGGER_AUTOMATIC,
+	TriggerApproval:  neolinev1.IPRotationTrigger_IP_ROTATION_TRIGGER_APPROVAL,
 }
 
 var providerKindToProto = map[ProviderKind]neolinev1.IPRotationProviderKind{
