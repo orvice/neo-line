@@ -1,0 +1,794 @@
+package k8s
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/orvice/neo-line/internal/store"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+)
+
+// The KON-352 domain tests: the credential-preserving merge and the cluster
+// manager's lifecycle.
+
+// fakeClusterStore is a minimal ClusterManagerStore backed by a map.
+type fakeClusterStore struct {
+	mu      sync.Mutex
+	records map[string]store.KubernetesCluster
+	// touchCalls counts TouchKubernetesClusterVerifiedAt invocations.
+	touchCalls int
+	// createErr, when set, is returned by CreateKubernetesCluster.
+	createErr error
+}
+
+func newFakeClusterStore() *fakeClusterStore {
+	return &fakeClusterStore{records: map[string]store.KubernetesCluster{}}
+}
+
+func (f *fakeClusterStore) ListKubernetesClusters(context.Context, int64, string) ([]store.KubernetesCluster, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]store.KubernetesCluster, 0, len(f.records))
+	for _, record := range f.records {
+		out = append(out, record)
+	}
+	return out, "", nil
+}
+
+func (f *fakeClusterStore) GetKubernetesCluster(_ context.Context, id string) (store.KubernetesCluster, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	record, ok := f.records[id]
+	if !ok {
+		return store.KubernetesCluster{}, mongo.ErrNoDocuments
+	}
+	return record, nil
+}
+
+func (f *fakeClusterStore) CreateKubernetesCluster(_ context.Context, record store.KubernetesCluster) (store.KubernetesCluster, error) {
+	if f.createErr != nil {
+		return store.KubernetesCluster{}, f.createErr
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, exists := f.records[record.ID]; exists {
+		return store.KubernetesCluster{}, store.ErrKubernetesClusterIDTaken
+	}
+	now := time.Now().UTC()
+	record.CreatedAt, record.UpdatedAt = now, now
+	f.records[record.ID] = record
+	return record, nil
+}
+
+func (f *fakeClusterStore) UpdateKubernetesCluster(_ context.Context, id string, record store.KubernetesCluster) (store.KubernetesCluster, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, exists := f.records[id]; !exists {
+		return store.KubernetesCluster{}, mongo.ErrNoDocuments
+	}
+	record.ID = id
+	record.UpdatedAt = time.Now().UTC()
+	f.records[id] = record
+	return record, nil
+}
+
+func (f *fakeClusterStore) DeleteKubernetesCluster(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, exists := f.records[id]; !exists {
+		return mongo.ErrNoDocuments
+	}
+	delete(f.records, id)
+	return nil
+}
+
+func (f *fakeClusterStore) TouchKubernetesClusterVerifiedAt(_ context.Context, id string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.touchCalls++
+	record, exists := f.records[id]
+	if !exists {
+		return mongo.ErrNoDocuments
+	}
+	record.LastVerifiedAt = &at
+	f.records[id] = record
+	return nil
+}
+
+// seed inserts a record directly, bypassing the manager.
+func (f *fakeClusterStore) seed(record store.KubernetesCluster) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.records[record.ID] = record
+}
+
+// get reads a record directly.
+func (f *fakeClusterStore) get(id string) (store.KubernetesCluster, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	record, ok := f.records[id]
+	return record, ok
+}
+
+// probeFunc is a deterministic probe stub.
+func probeFunc(err error) func(context.Context, ConnectionSpec) (ProbeResult, error) {
+	return func(_ context.Context, spec ConnectionSpec) (ProbeResult, error) {
+		if err != nil {
+			return ProbeResult{ServerHost: spec.ServerHost, Reason: err}, err
+		}
+		return ProbeResult{Reachable: true, ServerVersion: "v1.31.0", ServerHost: spec.ServerHost}, nil
+	}
+}
+
+// managerFor builds a manager over a fresh store and registry, with a stub probe.
+func managerFor(t *testing.T, probeErr error) (*ClusterManager, *fakeClusterStore, *Registry) {
+	t.Helper()
+	st := newFakeClusterStore()
+	reg := NewRegistry()
+	sink := &captureSink{}
+	m := NewClusterManager(st, reg, sink, WithClusterManagerProbe(probeFunc(probeErr)))
+	return m, st, reg
+}
+
+// tokenInput builds a create submission for the api_server_token type.
+func tokenInput(id, name string) ClusterInput {
+	return ClusterInput{
+		ID: id, Name: name, AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		ServerHost: "https://air.example.test:6443", BearerToken: "MARKER-token",
+	}
+}
+
+// TestMergeClusterUpdateKeepsCredentialOnEmptyFields proves the "leave it blank to
+// keep it" rule for every auth type.
+func TestMergeClusterUpdateKeepsCredentialOnEmptyFields(t *testing.T) {
+	cases := []struct {
+		name     string
+		existing store.KubernetesCluster
+		update   ClusterInput
+		check    func(*testing.T, store.KubernetesCluster)
+	}{
+		{
+			name: "kubeconfig",
+			existing: store.KubernetesCluster{
+				ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+				Kubeconfig: "MARKER-original-doc", KubeconfigContext: "ctx-a",
+			},
+			update: ClusterInput{ID: "air", Name: "Renamed", AuthType: store.KubernetesAuthKubeconfig, Enabled: false},
+			check: func(t *testing.T, got store.KubernetesCluster) {
+				if got.Kubeconfig != "MARKER-original-doc" {
+					t.Errorf("kubeconfig = %q, want the original", got.Kubeconfig)
+				}
+				if got.KubeconfigContext != "ctx-a" {
+					t.Errorf("context = %q, want the original", got.KubeconfigContext)
+				}
+				if got.Name != "Renamed" || got.Enabled {
+					t.Errorf("metadata = %+v", got)
+				}
+			},
+		},
+		{
+			name: "token",
+			existing: store.KubernetesCluster{
+				ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+				ServerHost: "https://air.example.test", CACert: "MARKER-ca", BearerToken: "MARKER-original-token",
+			},
+			update: ClusterInput{ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true},
+			check: func(t *testing.T, got store.KubernetesCluster) {
+				if got.BearerToken != "MARKER-original-token" {
+					t.Errorf("token = %q, want the original", got.BearerToken)
+				}
+				if got.CACert != "MARKER-ca" {
+					t.Errorf("ca = %q, want the original", got.CACert)
+				}
+			},
+		},
+		{
+			name: "mtls",
+			existing: store.KubernetesCluster{
+				ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerClientCert, Enabled: true,
+				ServerHost: "https://air.example.test", ClientCert: "MARKER-cert", ClientKey: "MARKER-key",
+			},
+			update: ClusterInput{ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerClientCert, Enabled: true},
+			check: func(t *testing.T, got store.KubernetesCluster) {
+				if got.ClientCert != "MARKER-cert" || got.ClientKey != "MARKER-key" {
+					t.Error("the mTLS pair must be preserved")
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			merged, rotated, err := MergeClusterUpdate(tc.existing, tc.update)
+			if err != nil {
+				t.Fatalf("merge: %v", err)
+			}
+			if rotated {
+				t.Error("an empty credential must not report a rotation")
+			}
+			tc.check(t, merged)
+		})
+	}
+}
+
+// TestMergeClusterUpdateReportsRotation proves a supplied credential reports one,
+// including a re-submitted identical value.
+func TestMergeClusterUpdateReportsRotation(t *testing.T) {
+	existing := store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		ServerHost: "https://air.example.test", BearerToken: "MARKER-token",
+	}
+	for _, tc := range []struct {
+		name   string
+		update ClusterInput
+	}{
+		{name: "new token", update: ClusterInput{ID: "air", AuthType: store.KubernetesAuthAPIServerToken, BearerToken: "MARKER-new"}},
+		{name: "same token", update: ClusterInput{ID: "air", AuthType: store.KubernetesAuthAPIServerToken, BearerToken: "MARKER-token"}},
+		{name: "new ca", update: ClusterInput{ID: "air", AuthType: store.KubernetesAuthAPIServerToken, CACert: "MARKER-ca"}},
+		{name: "insecure toggle", update: ClusterInput{ID: "air", AuthType: store.KubernetesAuthAPIServerToken, InsecureSkipTLSVerify: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, rotated, err := MergeClusterUpdate(existing, tc.update)
+			if err != nil {
+				t.Fatalf("merge: %v", err)
+			}
+			if !rotated {
+				t.Error("a supplied credential must report a rotation")
+			}
+		})
+	}
+}
+
+// TestMergeClusterUpdateAuthTypeSwitch proves a switch requires the new type's
+// credential and clears the old one's fields.
+func TestMergeClusterUpdateAuthTypeSwitch(t *testing.T) {
+	existing := store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		ServerHost: "https://air.example.test", CACert: "MARKER-old-ca", BearerToken: "MARKER-old-token",
+	}
+
+	// Without the new credential the merge is refused.
+	if _, _, err := MergeClusterUpdate(existing, ClusterInput{
+		ID: "air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+	}); !errors.Is(err, ErrCredentialUnavailable) {
+		t.Fatalf("switch without credential = %v, want ErrCredentialUnavailable", err)
+	}
+
+	// With it, the old fields are cleared.
+	doc := kubeconfigDocFor("air", "https://air.example.test", "MARKER-new-token", "air", "")
+	merged, rotated, err := MergeClusterUpdate(existing, ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		Kubeconfig: doc,
+	})
+	if err != nil {
+		t.Fatalf("switch: %v", err)
+	}
+	if !rotated {
+		t.Error("a switch must report a rotation")
+	}
+	if merged.AuthType != store.KubernetesAuthKubeconfig {
+		t.Errorf("auth_type = %q", merged.AuthType)
+	}
+	if merged.BearerToken != "" {
+		t.Errorf("the old token must be cleared, got %q", merged.BearerToken)
+	}
+	if merged.CACert != "" {
+		t.Errorf("the old CA must be cleared, got %q", merged.CACert)
+	}
+	if strings.TrimSpace(merged.Kubeconfig) == "" {
+		t.Error("the new kubeconfig must be stored")
+	}
+}
+
+// TestMergeClusterUpdateRejectsHalfClientPair proves an mTLS update cannot supply
+// only half the pair.
+func TestMergeClusterUpdateRejectsHalfClientPair(t *testing.T) {
+	existing := store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerClientCert, Enabled: true,
+		ServerHost: "https://air.example.test", ClientCert: "MARKER-cert", ClientKey: "MARKER-key",
+	}
+	if _, _, err := MergeClusterUpdate(existing, ClusterInput{
+		ID: "air", AuthType: store.KubernetesAuthAPIServerClientCert, ClientCert: "MARKER-new-cert",
+	}); !errors.Is(err, ErrClientCertInvalid) {
+		t.Fatalf("half pair = %v, want ErrClientCertInvalid", err)
+	}
+}
+
+// TestMergeClusterUpdateRejectsUnknownAuthType proves a bogus type is refused.
+func TestMergeClusterUpdateRejectsUnknownAuthType(t *testing.T) {
+	existing := store.KubernetesCluster{ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken}
+	if _, _, err := MergeClusterUpdate(existing, ClusterInput{ID: "air", AuthType: "bogus"}); !errors.Is(err, ErrAuthTypeInvalid) {
+		t.Fatalf("merge = %v, want ErrAuthTypeInvalid", err)
+	}
+}
+
+// TestMergeClusterUpdateRecomputesServerHost proves the display host follows a
+// credential rotation, so the list page never names the previous cluster.
+func TestMergeClusterUpdateRecomputesServerHost(t *testing.T) {
+	existing := store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		Kubeconfig: kubeconfigDocFor("air", "https://old.example.test:6443", "MARKER-token", "air", ""),
+	}
+	merged, _, err := MergeClusterUpdate(existing, ClusterInput{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		Kubeconfig: kubeconfigDocFor("air", "https://new.example.test:6443", "MARKER-token", "air", ""),
+	})
+	if err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	if merged.ServerHost != "https://new.example.test:6443" {
+		t.Errorf("server_host = %q, want the new endpoint", merged.ServerHost)
+	}
+}
+
+// TestManagerCreateVerifiesAndStores proves a create probes first, stamps the
+// verification and makes the cluster live.
+func TestManagerCreateVerifiesAndStores(t *testing.T) {
+	m, st, reg := managerFor(t, nil)
+	view, err := m.CreateCluster(context.Background(), adminTestPrincipal(), tokenInput("air", "Air"))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if !view.Available {
+		t.Errorf("available = false, status_error = %q", view.StatusError)
+	}
+	if view.LastVerifiedAt == nil {
+		t.Error("a create must stamp last_verified_at")
+	}
+	stored, ok := st.get("air")
+	if !ok {
+		t.Fatal("the record must be stored")
+	}
+	if stored.LastVerifiedAt == nil {
+		t.Error("the stored record must carry the stamp")
+	}
+	if _, err := reg.Get("air"); err != nil {
+		t.Errorf("the cluster must be live immediately: %v", err)
+	}
+}
+
+// TestManagerCreateProbeFailureStoresNothing proves a failed probe aborts the
+// create before the store write.
+func TestManagerCreateProbeFailureStoresNothing(t *testing.T) {
+	m, st, reg := managerFor(t, ErrClusterAPIUnauthorized)
+	_, err := m.CreateCluster(context.Background(), adminTestPrincipal(), tokenInput("air", "Air"))
+	if !errors.Is(err, ErrClusterVerificationFailed) {
+		t.Fatalf("create = %v, want ErrClusterVerificationFailed", err)
+	}
+	if !errors.Is(err, ErrClusterAPIUnauthorized) {
+		t.Errorf("the probe sentinel must be preserved: %v", err)
+	}
+	if _, ok := st.get("air"); ok {
+		t.Error("a failed create must store nothing")
+	}
+	if reg.Has("air") {
+		t.Error("a failed create must not reach the registry")
+	}
+}
+
+// TestManagerCreateRejectsMissingCredential proves a create without a credential is
+// refused before any probe.
+func TestManagerCreateRejectsMissingCredential(t *testing.T) {
+	m, _, _ := managerFor(t, nil)
+	in := tokenInput("air", "Air")
+	in.BearerToken = ""
+	_, err := m.CreateCluster(context.Background(), adminTestPrincipal(), in)
+	if !errors.Is(err, ErrClusterCredentialRequired) {
+		t.Fatalf("create = %v, want ErrClusterCredentialRequired", err)
+	}
+}
+
+// TestManagerUpdateMetadataOnlySkipsProbe proves a rename or a disable needs no
+// probe, so an unreachable cluster can still be turned off.
+func TestManagerUpdateMetadataOnlySkipsProbe(t *testing.T) {
+	// The probe fails: a metadata-only update must not call it.
+	m, st, _ := managerFor(t, ErrClusterAPIUnavailable)
+	st.seed(store.KubernetesCluster{
+		ID: "air", Name: "Air", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+		ServerHost: "https://air.example.test", BearerToken: "MARKER-token",
+		LastVerifiedAt: verifiedLongAgo(),
+	})
+	before, _ := st.get("air")
+
+	view, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+		ID: "air", Name: "Air renamed", AuthType: store.KubernetesAuthAPIServerToken, Enabled: false,
+	})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if view.Name != "Air renamed" || view.Enabled {
+		t.Errorf("view = %+v", view)
+	}
+	stored, _ := st.get("air")
+	if stored.BearerToken != "MARKER-token" {
+		t.Error("the credential must be preserved")
+	}
+	if stored.LastVerifiedAt == nil || !stored.LastVerifiedAt.Equal(*before.LastVerifiedAt) {
+		t.Error("a metadata-only update must keep the verification stamp")
+	}
+}
+
+// TestManagerUpdateRotationFailureKeepsOldCredential is the atomicity test at the
+// domain layer.
+func TestManagerUpdateRotationFailureKeepsOldCredential(t *testing.T) {
+	m, st, reg := managerFor(t, nil)
+	if _, err := m.CreateCluster(context.Background(), adminTestPrincipal(), tokenInput("air", "Air")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// The live client is built; capture the record so the assertion is about the
+	// stored value, not the registry's internals.
+	before, _ := st.get("air")
+
+	// Now the probe fails.
+	m.probe = probeFunc(ErrClusterAPIUnauthorized)
+	in := tokenInput("air", "Air")
+	in.BearerToken = "MARKER-rotated-token"
+	if _, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", in); !errors.Is(err, ErrClusterVerificationFailed) {
+		t.Fatalf("rotation = %v, want ErrClusterVerificationFailed", err)
+	}
+
+	after, _ := st.get("air")
+	if after.BearerToken != before.BearerToken {
+		t.Errorf("stored token = %q, want the original %q", after.BearerToken, before.BearerToken)
+	}
+	// The live client still resolves: a failed rotation must not break it.
+	if _, err := reg.Get("air"); err != nil {
+		t.Errorf("the live client must survive a failed rotation: %v", err)
+	}
+}
+
+// TestManagerUpdateRotationSuccessReplaces proves a successful rotation stores the
+// new credential and refreshes the stamp.
+func TestManagerUpdateRotationSuccessReplaces(t *testing.T) {
+	m, st, _ := managerFor(t, nil)
+	created, err := m.CreateCluster(context.Background(), adminTestPrincipal(), tokenInput("air", "Air"))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	originalStamp := *created.LastVerifiedAt
+
+	in := tokenInput("air", "Air")
+	in.BearerToken = "MARKER-rotated-token"
+	if _, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", in); err != nil {
+		t.Fatalf("rotation: %v", err)
+	}
+	stored, _ := st.get("air")
+	if stored.BearerToken != "MARKER-rotated-token" {
+		t.Errorf("token = %q, want the rotated one", stored.BearerToken)
+	}
+	if stored.LastVerifiedAt == nil || stored.LastVerifiedAt.Before(originalStamp) {
+		t.Error("a rotation must refresh the verification stamp")
+	}
+}
+
+// TestManagerDeleteRemovesStoreThenRegistry proves the delete order and its effect.
+func TestManagerDeleteRemovesStoreThenRegistry(t *testing.T) {
+	m, st, reg := managerFor(t, nil)
+	if _, err := m.CreateCluster(context.Background(), adminTestPrincipal(), tokenInput("air", "Air")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := m.DeleteCluster(context.Background(), adminTestPrincipal(), "air"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, ok := st.get("air"); ok {
+		t.Error("the record must be gone")
+	}
+	if reg.Has("air") {
+		t.Error("the registry must be refreshed immediately")
+	}
+	// A second delete is a NotFound.
+	if err := m.DeleteCluster(context.Background(), adminTestPrincipal(), "air"); !errors.Is(err, ErrClusterNotFound) {
+		t.Errorf("second delete = %v, want ErrClusterNotFound", err)
+	}
+}
+
+// TestManagerTestConnectionDraftDoesNotPersist proves a draft probe writes nothing.
+func TestManagerTestConnectionDraftDoesNotPersist(t *testing.T) {
+	m, st, _ := managerFor(t, nil)
+	in := tokenInput("", "")
+	result, err := m.TestConnection(context.Background(), adminTestPrincipal(), "", in)
+	if err != nil {
+		t.Fatalf("test: %v", err)
+	}
+	if !result.Probe.Reachable {
+		t.Error("the draft must be reachable")
+	}
+	if result.VerifiedAt != nil {
+		t.Error("a draft probe must not report a verification stamp")
+	}
+	if len(st.records) != 0 {
+		t.Error("a draft probe must not persist anything")
+	}
+	if st.touchCalls != 0 {
+		t.Error("a draft probe must not touch a record")
+	}
+}
+
+// TestManagerTestConnectionSavedRecordsStamp proves a saved-cluster probe stamps the
+// record.
+func TestManagerTestConnectionSavedRecordsStamp(t *testing.T) {
+	m, st, _ := managerFor(t, nil)
+	if _, err := m.CreateCluster(context.Background(), adminTestPrincipal(), tokenInput("air", "Air")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// Clear the stamp so the update is observable.
+	record, _ := st.get("air")
+	record.LastVerifiedAt = nil
+	st.seed(record)
+	st.mu.Lock()
+	st.touchCalls = 0
+	st.mu.Unlock()
+
+	result, err := m.TestConnection(context.Background(), adminTestPrincipal(), "air", ClusterInput{})
+	if err != nil {
+		t.Fatalf("test: %v", err)
+	}
+	if result.VerifiedAt == nil {
+		t.Error("a saved-cluster probe must report a stamp")
+	}
+	if st.touchCalls != 1 {
+		t.Errorf("touch calls = %d, want 1", st.touchCalls)
+	}
+	stored, _ := st.get("air")
+	if stored.LastVerifiedAt == nil {
+		t.Error("the stamp must be persisted")
+	}
+}
+
+// TestManagerTestConnectionEditFallsBack proves an edit probe uses the supplied
+// credential and the stored endpoint, and persists nothing.
+func TestManagerTestConnectionEditFallsBack(t *testing.T) {
+	m, st, _ := managerFor(t, nil)
+	if _, err := m.CreateCluster(context.Background(), adminTestPrincipal(), tokenInput("air", "Air")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	var probedSpec ConnectionSpec
+	m.probe = func(_ context.Context, spec ConnectionSpec) (ProbeResult, error) {
+		probedSpec = spec
+		return ProbeResult{Reachable: true, ServerVersion: "v1.31.0", ServerHost: spec.ServerHost}, nil
+	}
+	if _, err := m.TestConnection(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+		AuthType: store.KubernetesAuthAPIServerToken, BearerToken: "MARKER-override",
+	}); err != nil {
+		t.Fatalf("test: %v", err)
+	}
+	if probedSpec.BearerToken != "MARKER-override" {
+		t.Errorf("probed token = %q, want the override", probedSpec.BearerToken)
+	}
+	if probedSpec.ServerHost != "https://air.example.test:6443" {
+		t.Errorf("probed host = %q, want the stored endpoint", probedSpec.ServerHost)
+	}
+	stored, _ := st.get("air")
+	if stored.BearerToken != "MARKER-token" {
+		t.Error("a test must not persist the override")
+	}
+}
+
+// TestManagerTestConnectionUnknownCluster proves an unknown id is a NotFound.
+func TestManagerTestConnectionUnknownCluster(t *testing.T) {
+	m, _, _ := managerFor(t, nil)
+	if _, err := m.TestConnection(context.Background(), adminTestPrincipal(), "nope", ClusterInput{}); !errors.Is(err, ErrClusterNotFound) {
+		t.Fatalf("test = %v, want ErrClusterNotFound", err)
+	}
+}
+
+// TestManagerRequiresAdmin proves the domain layer refuses every non-admin
+// principal, including an MCP token with write permission.
+func TestManagerRequiresAdmin(t *testing.T) {
+	m, _, _ := managerFor(t, nil)
+	principals := map[string]Principal{
+		"k8s_operator": {Source: SourceAPI, Role: RoleK8sOperator, Permission: PermissionWrite, AllowedClusters: []string{EveryCluster}},
+		"k8s_viewer":   {Source: SourceAPI, Role: RoleK8sViewer, Permission: PermissionRead, AllowedClusters: []string{EveryCluster}},
+		"other role":   {Source: SourceAPI, Role: "viewer", Permission: PermissionNone},
+		"mcp write":    {Source: SourceMCP, Role: store.RoleAdmin, Permission: PermissionWrite, AllowedClusters: []string{EveryCluster}},
+		"no role":      {Source: SourceAPI, Permission: PermissionWrite, AllowedClusters: []string{EveryCluster}},
+	}
+	for name, p := range principals {
+		t.Run(name, func(t *testing.T) {
+			if _, err := m.ListClusters(context.Background(), p); !errors.Is(err, ErrPermissionDenied) {
+				t.Errorf("list = %v, want ErrPermissionDenied", err)
+			}
+			if _, err := m.CreateCluster(context.Background(), p, tokenInput("x", "X")); !errors.Is(err, ErrPermissionDenied) {
+				t.Errorf("create = %v, want ErrPermissionDenied", err)
+			}
+			if err := m.DeleteCluster(context.Background(), p, "air"); !errors.Is(err, ErrPermissionDenied) {
+				t.Errorf("delete = %v, want ErrPermissionDenied", err)
+			}
+			if _, err := m.TestConnection(context.Background(), p, "", tokenInput("", "")); !errors.Is(err, ErrPermissionDenied) {
+				t.Errorf("test = %v, want ErrPermissionDenied", err)
+			}
+		})
+	}
+}
+
+// TestManagerUnconfiguredFailsClosed proves a manager without a store answers
+// precisely instead of panicking.
+func TestManagerUnconfiguredFailsClosed(t *testing.T) {
+	m := NewClusterManager(nil, nil, nil)
+	if m.Configured() {
+		t.Error("a nil store must not report configured")
+	}
+	if _, err := m.ListClusters(context.Background(), adminTestPrincipal()); !errors.Is(err, ErrRegistryNotConfigured) {
+		t.Errorf("list = %v", err)
+	}
+	if _, err := m.CreateCluster(context.Background(), adminTestPrincipal(), tokenInput("air", "Air")); !errors.Is(err, ErrRegistryNotConfigured) {
+		t.Errorf("create = %v", err)
+	}
+	if err := m.DeleteCluster(context.Background(), adminTestPrincipal(), "air"); !errors.Is(err, ErrRegistryNotConfigured) {
+		t.Errorf("delete = %v", err)
+	}
+}
+
+// TestManagerListIncludesUnusableClusters proves the management view shows broken
+// clusters, unlike the access view.
+func TestManagerListIncludesUnusableClusters(t *testing.T) {
+	m, st, reg := managerFor(t, nil)
+	st.seed(store.KubernetesCluster{
+		ID: "off", Name: "Off", AuthType: store.KubernetesAuthAPIServerToken, Enabled: false,
+		ServerHost: "https://off.example.test", BearerToken: "MARKER-token",
+	})
+	st.seed(store.KubernetesCluster{
+		ID: "broken", Name: "Broken", AuthType: store.KubernetesAuthKubeconfig, Enabled: true,
+		Kubeconfig: "not-a-kubeconfig",
+	})
+	// Both are in the registry as unavailable.
+	_ = reg.Upsert(store.KubernetesCluster{ID: "off", Name: "Off", AuthType: store.KubernetesAuthAPIServerToken, Enabled: false})
+	_ = reg.Upsert(store.KubernetesCluster{ID: "broken", Name: "Broken", AuthType: store.KubernetesAuthKubeconfig, Enabled: true, Kubeconfig: "not-a-kubeconfig"})
+
+	views, err := m.ListClusters(context.Background(), adminTestPrincipal())
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(views) != 2 {
+		t.Fatalf("views = %d, want both (management shows unusable clusters)", len(views))
+	}
+	for _, view := range views {
+		if view.Available {
+			t.Errorf("%s must not be available", view.ID)
+		}
+		if view.StatusError == "" {
+			t.Errorf("%s must carry a controlled reason", view.ID)
+		}
+	}
+}
+
+// TestManagerAuditNeverCarriesCredential proves a management audit row records the
+// typed metadata and nothing else.
+func TestManagerAuditNeverCarriesCredential(t *testing.T) {
+	st := newFakeClusterStore()
+	reg := NewRegistry()
+	sink := &captureSink{}
+	m := NewClusterManager(st, reg, sink, WithClusterManagerProbe(probeFunc(nil)))
+
+	in := tokenInput("air", "Air")
+	in.BearerToken = "MARKER-audit-token-DO-NOT-LEAK"
+	if _, err := m.CreateCluster(context.Background(), adminTestPrincipal(), in); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	entries := sink.entries()
+	if len(entries) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(entries))
+	}
+	entry := entries[0]
+	if entry.Action != OperationCreateCluster {
+		t.Errorf("action = %q", entry.Action)
+	}
+	if entry.ResourceType != ResourceTypeCluster {
+		t.Errorf("resource_type = %q", entry.ResourceType)
+	}
+	if entry.ResourceID != "air" {
+		t.Errorf("resource_id = %q", entry.ResourceID)
+	}
+	allowed := map[string]bool{
+		MetadataClusterID: true, MetadataNamespace: true, MetadataResourceKind: true,
+		MetadataResourceName: true, MetadataOperation: true, MetadataPermission: true,
+		MetadataSource: true, MetadataBefore: true, MetadataAfter: true, MetadataResult: true,
+		MetadataAuthType: true, MetadataEnabled: true, MetadataCredentialRotated: true, MetadataServerHost: true,
+	}
+	for k, v := range entry.Metadata {
+		if !allowed[k] {
+			t.Errorf("unexpected metadata key %q", k)
+		}
+		if strings.Contains(v, "MARKER") {
+			t.Errorf("metadata %q leaked a credential: %q", k, v)
+		}
+	}
+	if strings.Contains(entry.Error, "MARKER") {
+		t.Errorf("the audit error leaked a credential: %q", entry.Error)
+	}
+	if entry.ActorEmail != "admin@example.com" {
+		t.Errorf("actor = %q", entry.ActorEmail)
+	}
+}
+
+// TestManagerAuditRecordsFailure proves a refused operation still leaves a row with
+// a controlled reason.
+func TestManagerAuditRecordsFailure(t *testing.T) {
+	m, _, _ := managerFor(t, ErrClusterAPIUnauthorized)
+	sink := m.audit.(*captureSink)
+	_, _ = m.CreateCluster(context.Background(), adminTestPrincipal(), tokenInput("air", "Air"))
+
+	entries := sink.entries()
+	if len(entries) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(entries))
+	}
+	if entries[0].Success {
+		t.Error("the row must record the failure")
+	}
+	if entries[0].Error == "" {
+		t.Error("the row must carry a controlled reason")
+	}
+	if strings.Contains(entries[0].Error, "MARKER") {
+		t.Errorf("the row leaked a credential: %q", entries[0].Error)
+	}
+}
+
+// TestManagerAuditRecordsRotationFlag proves a rotation is distinguishable from a
+// rename without reading the credential.
+func TestManagerAuditRecordsRotationFlag(t *testing.T) {
+	m, _, _ := managerFor(t, nil)
+	sink := m.audit.(*captureSink)
+	if _, err := m.CreateCluster(context.Background(), adminTestPrincipal(), tokenInput("air", "Air")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	// A rename is not a rotation.
+	if _, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", ClusterInput{
+		ID: "air", Name: "Renamed", AuthType: store.KubernetesAuthAPIServerToken, Enabled: true,
+	}); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	// A new token is.
+	in := tokenInput("air", "Renamed")
+	in.BearerToken = "MARKER-new"
+	if _, err := m.UpdateCluster(context.Background(), adminTestPrincipal(), "air", in); err != nil {
+		t.Fatalf("rotate: %v", err)
+	}
+
+	entries := sink.entries()
+	if len(entries) != 3 {
+		t.Fatalf("audit rows = %d, want 3", len(entries))
+	}
+	if entries[1].Metadata[MetadataCredentialRotated] != "false" {
+		t.Errorf("rename rotated flag = %q, want false", entries[1].Metadata[MetadataCredentialRotated])
+	}
+	if entries[2].Metadata[MetadataCredentialRotated] != "true" {
+		t.Errorf("rotation rotated flag = %q, want true", entries[2].Metadata[MetadataCredentialRotated])
+	}
+}
+
+// TestSafeErrorTextNeverLeaks proves an unrecognised error becomes a fixed sentence.
+func TestSafeErrorTextNeverLeaks(t *testing.T) {
+	raw := fmt.Errorf("mongo: connect to %s failed", "MARKER-host")
+	if got := SafeErrorText(raw); strings.Contains(got, "MARKER") {
+		t.Errorf("SafeErrorText leaked: %q", got)
+	}
+	if got := SafeErrorText(ErrKubeconfigUnsafe); got != ErrKubeconfigUnsafe.Error() {
+		t.Errorf("a sentinel must render verbatim: %q", got)
+	}
+	if got := SafeErrorText(ErrClusterNotFound); got != ErrClusterNotFound.Error() {
+		t.Errorf("a management sentinel must render verbatim: %q", got)
+	}
+	if got := SafeErrorText(nil); got != "" {
+		t.Errorf("nil = %q", got)
+	}
+}
+
+// adminTestPrincipal is the console admin Principal.
+func adminTestPrincipal() Principal {
+	return ConsolePrincipal(store.Session{UserID: "u-admin", Email: "admin@example.com", Role: store.RoleAdmin})
+}
+
+// verifiedLongAgo returns a verification stamp far enough in the past that a
+// refresh is unambiguous, without depending on the package's own timePtr helper
+// (which returns nil for a zero time and is meant for Kubernetes conversions).
+func verifiedLongAgo() *time.Time {
+	at := time.Now().Add(-24 * time.Hour).UTC()
+	return &at
+}

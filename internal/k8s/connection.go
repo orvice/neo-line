@@ -591,6 +591,10 @@ func ParseKubeconfigContexts(raw string) (Contexts, error) {
 	sortStrings(names)
 	out.Names = names
 	out.ServerHost = kubeconfigServerHost(apiConfig, out.CurrentContext)
+	out.hosts = make(map[string]string, len(names))
+	for _, name := range names {
+		out.hosts[name] = kubeconfigServerHost(apiConfig, name)
+	}
 	return out, nil
 }
 
@@ -603,6 +607,21 @@ type Contexts struct {
 	// ServerHost is the redacted scheme://host of the current context, empty when
 	// it cannot be resolved.
 	ServerHost string
+	// hosts maps each context name to its own redacted scheme://host, so a caller
+	// listing contexts can show where each one points rather than repeating the
+	// current context's host for all of them.
+	hosts map[string]string
+}
+
+// ServerHostFor returns the redacted scheme://host one context points at.
+//
+// It returns an empty string for a name the document does not declare, so a
+// preview never becomes a second way to read a document's details.
+func (c Contexts) ServerHostFor(name string) string {
+	if c.hosts == nil {
+		return ""
+	}
+	return c.hosts[name]
 }
 
 // kubeconfigServerHost resolves the API server host of one context, redacted to

@@ -337,15 +337,17 @@ func TestKubernetesAuditResourceType(t *testing.T) {
 	}
 }
 
-// TestConsoleK8sNotConfiguredReportsPrecondition proves a deployment with no
-// cluster answers failed_precondition rather than an empty list.
+// TestConsoleK8sNotConfiguredReportsPrecondition proves a deployment that never
+// wired the Kubernetes domain service answers failed_precondition rather than an
+// empty list, so a routing or wiring mistake is distinguishable from a deployment
+// with no clusters yet.
 func TestConsoleK8sNotConfiguredReportsPrecondition(t *testing.T) {
 	st := newConsoleK8sStore(map[string]store.Session{
 		"admin": {Token: "admin", UserID: "u", Email: "a@example.com", Role: store.RoleAdmin, ExpiresAt: time.Now().Add(time.Hour)},
 	})
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	// No WithKubernetes: the feature is off.
+	// No WithKubernetes: the domain service was never attached.
 	Register(r, st, nil, nil, nil, nil)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -354,6 +356,41 @@ func TestConsoleK8sNotConfiguredReportsPrecondition(t *testing.T) {
 		ListClusters(context.Background(), withAuth(&pb.ListClustersRequest{}, "admin"))
 	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("unconfigured: %v, want failed_precondition", err)
+	}
+}
+
+// TestConsoleK8sEmptyRegistryListsEmpty proves the post-migration empty state: an
+// installed registry with no clusters answers an empty list, which is what the
+// console's empty state and the "add your first cluster" guidance are built on.
+//
+// Before the migration from config.yaml this case answered failed_precondition,
+// because a deployment with no static clusters meant the feature was off. Now zero
+// clusters is the normal starting state, so the answer had to change.
+func TestConsoleK8sEmptyRegistryListsEmpty(t *testing.T) {
+	st := newConsoleK8sStore(map[string]store.Session{
+		"admin":  {Token: "admin", UserID: "u", Email: "a@example.com", Role: store.RoleAdmin, ExpiresAt: time.Now().Add(time.Hour)},
+		"iploop": {Token: "iploop", UserID: "u-ip", Email: "ip@example.com", Role: store.RoleIPRotationViewer, ExpiresAt: time.Now().Add(time.Hour)},
+	})
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	// An installed but empty registry: the feature is on, nothing is configured.
+	Register(r, st, nil, nil, nil, nil, WithKubernetes(k8s.NewService(k8s.NewRegistry())))
+	srv := httptest.NewServer(r)
+	t.Cleanup(srv.Close)
+
+	res, err := neolinev1connect.NewKubernetesServiceClient(srv.Client(), srv.URL+BasePath).
+		ListClusters(context.Background(), withAuth(&pb.ListClustersRequest{}, "admin"))
+	if err != nil {
+		t.Fatalf("empty registry: %v, want an empty list", err)
+	}
+	if got := len(res.Msg.GetClusters()); got != 0 {
+		t.Fatalf("clusters = %d, want 0", got)
+	}
+	// A role with no Kubernetes permission is still denied: an empty deployment
+	// must not turn a denial into a success.
+	if _, err := neolinev1connect.NewKubernetesServiceClient(srv.Client(), srv.URL+BasePath).
+		ListClusters(context.Background(), withAuth(&pb.ListClustersRequest{}, "iploop")); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("unrelated role: %v, want permission_denied", err)
 	}
 }
 

@@ -7,9 +7,11 @@
 本阶段已实现：
 
 - MongoDB `kubernetes_clusters` 持久化 + Web 控制台管理，运行期热生效；每集群独立凭据。
+- Connect API `KubernetesClusterService`（admin 独占）：集群连接的列表/详情、创建、更新（留空保留凭据 / 轮换 / 切换认证方式）、删除、测试连接与 kubeconfig context 解析；创建与轮换保存前强制在线探测并写入 `last_verified_at`。
 - 每集群独立的 Kubernetes `Clientset`，凭据不跨集群复用，不回退宿主机 `~/.kube/config`。
 - 控制台与 MCP 共享的 `Principal` / `Authorizer`（`k8s:read` / `k8s:write` + 集群白名单）。
 - `McpToken` 扩展 `k8s_permission`（`none` / `read` / `write`）与 `allowed_clusters`。
+- `DataService` 配置导出/导入严格不含集群连接与凭据；导入端对 `kubernetes_clusters` 顶层键按 `DisallowUnknownFields` 拒绝。
 - Connect API `KubernetesService.ListClusters`。
 - MCP 工具 `k8s_list_clusters`。
 - K8s 领域操作的统一审计元数据。
@@ -961,6 +963,9 @@ curl -sN https://neo-line.example.com/api/mcp \
 | 控制台提交的 kubeconfig 严格安全拦截（防 LFI/RCE） | `TestKubeconfigRejectsEveryUnsafeConstruct`、`TestKubeconfigRejectsUnsafeConstructInUnusedContext`、`TestKubeconfigSizeIsBounded`、`TestKubeconfigServerMustBeAValidURL`、`TestAuthTypeMixIsRejected` | G2 |
 | 三种认证方式与连通性探测 | `TestBuildRESTConfigKubeconfigAuthType`、`TestBuildRESTConfigTokenAuthType`、`TestBuildRESTConfigClientCertAuthType`、`TestProbeReportsControlledSentinel`、`TestProbeRefusesUnusableSpec` | A1 |
 | 运行期热刷新与空列表语义 | `TestRegistryHotReload`、`TestRegistryConcurrentHotReload`、`TestServiceListClustersWithoutClusters`、`TestLoadRecordsReportsPerClusterFailure` | A1 |
+| 集群连接管理 Admin RPC 与凭据生命周期 | `TestClusterAdminCreateTokenCluster`、`TestClusterAdminUpdateKeepsCredentialOnEmptyFields`、`TestClusterAdminRotationFailureDoesNotOverwrite`、`TestClusterAdminAuthTypeSwitchClearsOldCredential`、`TestClusterAdminDeleteIsImmediate`、`TestClusterAdminTestConnectionSavedClusterUpdatesStamp` | A1 |
+| 管理接口 admin 独占（含非 admin 拒绝审计） | `TestClusterAdminRejectsEveryNonAdminRole`、`TestClusterAdminServiceIsAdminOnlyInTheInterceptor`、`TestManagerRequiresAdmin` | G3 |
+| 配置导出/导入零集群凭据 | `TestExportConfigNeverIncludesKubernetesClusterCredentials`、`TestExportNeverIncludesKubernetesClusterCredentials`、`TestImportConfigRejectsKubernetesClusterSection`、`TestImportRejectsKubernetesClusterSection` | G3 |
 | 凭据不进入响应/错误/日志/审计 | `TestNoCredentialReachesErrorsLogsOrAudit`、`TestNoCredentialsLeakFromRegistry`、`TestCrossClusterReadsShareNoCredential`、`TestWriteAuditNeverCarriesCredential`、`TestNoCredentialsReachReadResponses` | G1–G4 |
 | 控制台角色与 MCP Token 权限阶梯 | `TestPermissionLadder`、`TestConsoleRolePermissions`、`TestConsoleK8sPermissionMapping`、`TestHistoricalMcpTokenDefaultsToNone`、`TestNonePermissionHidesClustersEvenWithWildcard`、`TestEmptyAllowlistMeansNoClusters` | H2–H3 |
 | 集群列表按调用者过滤 | `TestListVisibleFiltersByAllowlist`、`TestConsoleListClustersAllowsEveryK8sRole`、`TestMCPK8sListClustersFiltersByTokenGrant` | A2 |
@@ -1050,23 +1055,26 @@ T6 补齐的跨切面回归（`internal/k8s/acceptance_regression_test.go`）。
 | `internal/k8s/annotations_test.go` | 8 | 注解允许列表与敏感标记二次拦截 |
 | `internal/k8s/events_test.go` | 3 | `Event.Series.Count` 不被覆写为 1（B4） |
 | `internal/k8s/upstream_error_test.go` | 7 | 上游运行期错误分类为受控 sentinel，响应/日志/审计不泄露路径（B3） |
+| `internal/k8s/cluster_manager_test.go` | 24 | 凭据留空保留与轮换原子性（失败不覆写）、auth_type 切换清理、创建/更新/删除/测试连接生命周期、admin 独占、审计脱敏 |
 | `internal/k8s/connection_test.go` | 25 | 三种认证方式构建、防 LFI/RCE 安全负向矩阵、集群 id slug 校验、`ProbeConnection`、`Registry` 热刷新与并发安全、0 集群空列表语义 |
 | `internal/k8s/manual_recovery_test.go` | 3 | 镜像/副本/Ingress 的手动恢复闭环 |
 | `internal/k8s/leak_test.go` | 3 | 错误/日志/审计/响应的凭据扫描 |
 | `internal/k8s/acceptance_regression_test.go` | 11 | T6 跨切面回归（见上） |
 | `internal/k8s/doc_traceability_test.go` | 4 | 文档可追踪性守卫：引用的测试必须存在、清单计数必须准确、清单必须覆盖全部测试文件、MCP 写工具参数与 Schema 一致（B6） |
-| `internal/connectapi/kubernetes_service_test.go` | 16 | Connect 入口：集群列表、权限映射、审计、非 admin 独占 |
+| `internal/connectapi/kubernetes_service_test.go` | 17 | Connect 入口：集群列表、权限映射、审计、非 admin 独占 |
 | `internal/connectapi/kubernetes_read_service_test.go` | 10 | Connect 只读入口、隔离、参数错误、凭据 |
 | `internal/connectapi/kubernetes_write_service_test.go` | 6 | Connect 写入口：镜像/扩缩容/重启/Ingress、冲突 |
 | `internal/connectapi/kubernetes_write_auth_test.go` | 4 | Connect 写权限与 `resource_version` 要求 |
 | `internal/connectapi/kubernetes_audit_test.go` | 10 | Connect 单次调用恰好一行审计、`CodeAborted→409`、写方法动作映射、越权拒绝仍含目标元数据（B5） |
+| `internal/connectapi/kubernetes_cluster_service_test.go` | 28 | 集群连接管理 Admin RPC：三种认证方式创建、列表/详情脱敏、留空保留、轮换失败不覆写、auth_type 切换、测试连接三态、context 解析、非 admin 全 RPC 拒绝与审计 |
+| `internal/connectapi/data_service_kubernetes_isolation_test.go` | 5 | `ExportConfig` 零集群凭据、`ImportConfig` 拒绝 `kubernetes_clusters` 顶层键、导出审计与资源分类隔离 |
 | `internal/connectapi/kubernetes_audit_r1_test.go` | 7 | 拒权审计记录真实操作者与权限、未知/禁用集群恰好 1 行、`UpdateIngress`/`GetPodLogs` 目标字段补齐、handler 标记判定（R1） |
 | `internal/mcpserver/kubernetes_test.go` | 10 | MCP 集群列表、Token 默认 none、工具缺失 |
 | `internal/mcpserver/kubernetes_read_test.go` | 10 | MCP 只读工具：隔离、授权、审计、错误 |
 | `internal/mcpserver/kubernetes_write_test.go` | 11 | MCP 写工具：冲突、权限、审计、响应 |
 | `internal/k8s/fixture_test.go` 等 | — | 双集群夹具（两个独立 `httptest` TLS Server、同名 namespace 与 10 类同名资源、假 API Server 执行 PUT 并校验 `resourceVersion`） |
 
-以上共 234 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
+以上共 292 个测试函数。清单本身由 `TestDocTestInventoryCountsAreAccurate` 与 `TestDocCoversEveryKubernetesTestFile` 守卫：新增测试文件若不登记进本表，或计数与文件不符，CI 会失败。
 
 ## 回滚
 

@@ -222,6 +222,10 @@ func main() {
 	// teardown can stop policy evaluation before waiting for an in-flight POST.
 	ipRotationPolicyDone := make(chan struct{})
 	var k8sService *k8s.Service
+	// k8sClusterManager backs the admin KubernetesClusterService. It is separate
+	// from k8sService because the two have different audiences: the domain service
+	// serves k8s_viewer and k8s_operator, while this one is admin-only.
+	var k8sClusterManager *k8s.ClusterManager
 	var archiver archive.Archiver = archive.Noop{}
 	var webhookHandler *grafanawebhook.Handler
 	// webhookSinkSlot is the receiver's EventSink. It starts as a no-op and is
@@ -275,6 +279,9 @@ func main() {
 			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner, ipMgr, ipRotationExec,
 				connectapi.WithGrafanaAlertQuery(grafanaAlertQuery),
 				connectapi.WithKubernetes(k8sService),
+				// The cluster-connection management surface. Admin-only, enforced
+				// both by the auth interceptor and by the domain manager.
+				connectapi.WithKubernetesClusterManager(k8sClusterManager),
 				// The automation surface is wired only when it was enabled at
 				// startup. When it is absent every procedure answers
 				// failed_precondition rather than an empty policy list.
@@ -440,6 +447,23 @@ func main() {
 					pageToken = next
 				}
 				k8sService = k8s.NewService(k8sRegistry, k8s.WithAuditSink(mongoStore), k8s.WithServiceLogger(k8sLogger))
+				// The cluster-connection manager is the only writer of the
+				// kubernetes_clusters collection and the only caller of the
+				// registry's hot-reload methods. It is a separate object from the
+				// domain service because the two serve different audiences: the
+				// service answers k8s_viewer and k8s_operator, while the manager is
+				// admin-only and decides which clusters exist at all.
+				//
+				// The store is the narrow cluster interface, not the wide store, so
+				// the manager cannot reach any other collection even by mistake.
+				clusterStore, clusterStoreOK := store.KubernetesClusterStoreOf(mongoStore)
+				if !clusterStoreOK {
+					return fmt.Errorf("init kubernetes cluster manager: cluster store unavailable")
+				}
+				k8sClusterManager = k8s.NewClusterManager(
+					clusterStore, k8sRegistry, mongoStore,
+					k8s.WithClusterManagerLogger(k8sLogger),
+				)
 				log.Printf("kubernetes multi-cluster surface enabled with %d cluster(s)", k8sRegistry.Len())
 				if err := initGrafanaWebhook(ctx, appCfg.GrafanaWebhook, mongoStore, webhookSinkSlot, &webhookHandler); err != nil {
 					return err
