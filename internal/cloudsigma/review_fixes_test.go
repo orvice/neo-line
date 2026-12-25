@@ -630,3 +630,104 @@ func newStaticScenarioEnv(t *testing.T, mutate func(*cloudsigmatest.Fixture)) *s
 		}
 	})
 }
+
+// TestContradictoryStorageMediumFailsClosed pins the union rule for the
+// storage-medium check. A drive object that reports runtime "dssd" while its
+// top-level field says "local_nvme" contradicts itself. Resolving to the runtime
+// value alone would read that contradiction as "persistent" and let a host-local
+// drive pass; taking the union means the local reading wins, which is what the
+// documentation promises.
+func TestContradictoryStorageMediumFailsClosed(t *testing.T) {
+	env := newScenarioEnv(t, func(f *cloudsigmatest.Fixture) {
+		f.SystemDriveOnly = true
+		// DriveStorageType sets runtime; DriveStorageTypeTopLevel sets the
+		// top-level field and clears runtime. To model both disagreeing at once,
+		// serve a body with a local top-level medium and a dssd runtime.
+		f.DriveStorageType = "local_nvme"
+	})
+	// Overwrite the system drive body with the contradictory shape: top-level
+	// local_nvme, runtime dssd, and an explicit is_ephemeral false.
+	env.mock.HandleJSON("drives/"+env.fixture.SystemDriveUUID+"/", map[string]any{
+		"uuid":         env.fixture.SystemDriveUUID,
+		"name":         "fixture-contradictory-drive",
+		"status":       "mounted",
+		"media":        "disk",
+		"storage_type": "local_nvme",
+		"runtime": map[string]any{
+			"is_ephemeral":    false,
+			"is_snapshotable": true,
+			"storage_type":    "dssd",
+		},
+		"mounted_on": []any{
+			map[string]any{"uuid": env.fixture.ServerUUID},
+		},
+	})
+
+	report := env.evaluator.Evaluate(context.Background())
+
+	if !report.EphemeralDriveDetected {
+		t.Fatal("a top-level local_nvme medium must be treated as ephemeral even when runtime says dssd")
+	}
+	assertBlocked(t, report, ReasonEphemeralDrive)
+	if report.Recoverable {
+		t.Fatal("Recoverable = true for a drive whose top-level medium is host-local")
+	}
+	if report.EphemeralDependencyExcluded {
+		t.Fatal("EphemeralDependencyExcluded = true despite a local medium")
+	}
+	var system *DriveReport
+	for i := range report.Drives {
+		if report.Drives[i].UUID == env.fixture.SystemDriveUUID {
+			system = &report.Drives[i]
+		}
+	}
+	if system == nil || system.Status != DriveEphemeral || !system.Confirmed {
+		t.Fatalf("system drive = %+v, want confirmed ephemeral", system)
+	}
+}
+
+// TestDriveIsLocalMediumIsAUnion covers the helper directly, both directions.
+func TestDriveIsLocalMediumIsAUnion(t *testing.T) {
+	cases := map[string]struct {
+		drive Drive
+		want  bool
+	}{
+		"top-level local only": {
+			drive: Drive{StorageType: "local_nvme"},
+			want:  true,
+		},
+		"runtime local only": {
+			drive: Drive{Runtime: &DriveRuntime{StorageType: "local_nvme"}},
+			want:  true,
+		},
+		"both local": {
+			drive: Drive{StorageType: "local_nvme", Runtime: &DriveRuntime{StorageType: "local_ssd"}},
+			want:  true,
+		},
+		"contradictory: top local, runtime dssd": {
+			drive: Drive{StorageType: "local_nvme", Runtime: &DriveRuntime{StorageType: "dssd"}},
+			want:  true,
+		},
+		"contradictory: top dssd, runtime local": {
+			drive: Drive{StorageType: "dssd", Runtime: &DriveRuntime{StorageType: "local_nvme"}},
+			want:  true,
+		},
+		"both persistent": {
+			drive: Drive{StorageType: "dssd", Runtime: &DriveRuntime{StorageType: "dssd"}},
+			want:  false,
+		},
+		"no runtime, persistent top": {
+			drive: Drive{StorageType: "dssd"},
+			want:  false,
+		},
+		"empty": {
+			drive: Drive{},
+			want:  false,
+		},
+	}
+	for name, tc := range cases {
+		if got := driveIsLocalMedium(tc.drive); got != tc.want {
+			t.Fatalf("%s: driveIsLocalMedium = %t, want %t", name, got, tc.want)
+		}
+	}
+}

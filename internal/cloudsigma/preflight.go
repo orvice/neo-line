@@ -482,6 +482,7 @@ func (e *PreflightEvaluator) checkDrives(ctx context.Context, acc *evaluate, ser
 		// runtime.storage_type; either may be present without the other. Reading
 		// only one would let a local drive slip through as persistent.
 		report.StorageType = driveStorageType(drive)
+		localMedium := driveIsLocalMedium(drive)
 
 		// A drive that reports it is mounted somewhere other than this instance
 		// contradicts the server detail, which is where the attachment came from.
@@ -497,7 +498,11 @@ func (e *PreflightEvaluator) checkDrives(ctx context.Context, acc *evaluate, ser
 		// local drive is self-contradictory. Failing closed on the medium keeps
 		// that contradiction from being read as "safe to stop".
 		switch {
-		case isLocalStorageType(report.StorageType):
+		case localMedium:
+			// Either field naming a local medium is enough. A drive whose runtime
+			// says "dssd" while its top-level field says "local_nvme" contradicts
+			// itself, and the local reading wins so the contradiction cannot be
+			// resolved into "persistent".
 			report.Confirmed = true
 			report.Status = DriveEphemeral
 			acc.report.EphemeralDriveDetected = true
@@ -557,6 +562,25 @@ func driveStorageType(drive Drive) string {
 		}
 	}
 	return strings.TrimSpace(drive.StorageType)
+}
+
+// driveIsLocalMedium reports whether either storage-medium field names a
+// host-local medium.
+//
+// The check is a union rather than a single resolved value on purpose. The two
+// fields normally agree, but an object that says runtime "dssd" and top-level
+// "local_nvme" contradicts itself, and picking either one alone would resolve the
+// contradiction silently. Taking the union means a local medium anywhere is enough
+// to treat the drive as ephemeral, which is the fail-closed reading and what the
+// documentation promises.
+func driveIsLocalMedium(drive Drive) bool {
+	if isLocalStorageType(drive.StorageType) {
+		return true
+	}
+	if drive.Runtime != nil && isLocalStorageType(drive.Runtime.StorageType) {
+		return true
+	}
+	return false
 }
 
 // mountedElsewhere reports whether the drive claims to be mounted on a set of
