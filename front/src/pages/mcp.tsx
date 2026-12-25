@@ -1,12 +1,25 @@
 import { useMemo, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Check, Copy, KeyRound, Plug, Plus, RefreshCw, Trash2 } from "lucide-react"
+import {
+  Check,
+  Copy,
+  KeyRound,
+  Plug,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react"
 import { toast } from "sonner"
 
 import { api, ApiError } from "@/lib/api"
-import type { McpToken } from "@/lib/types"
+import type { KubernetesPermissionValue, McpToken } from "@/lib/types"
 import { formatRelative, formatTime } from "@/lib/format"
 import { ConfirmDialog } from "@/components/confirm-dialog"
+import {
+  KubernetesTokenAccessBadges,
+  KubernetesTokenAccessEditor,
+} from "@/components/kubernetes-token-access"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -76,6 +89,63 @@ const writeTools: ToolEntry[] = [
 const sshTools: ToolEntry[] = [
   { name: "ssh_test_connection", description: "对指定 server 建立 SSH 连接并执行轻量探测命令。" },
   { name: "ssh_exec", description: "在启用 SSH 的 server 上执行命令，返回 stdout、stderr 与 exit code。" },
+]
+
+// The Kubernetes tools, split by the permission each requires.
+//
+// Every one of them names cluster_id explicitly, and the namespaced kinds also
+// require namespace: there is no ambient "current cluster", so a call cannot land
+// on a cluster the caller did not name. The write tools complete validate →
+// submit → read back → audit in a single call.
+const k8sReadTools: ToolEntry[] = [
+  {
+    name: "k8s_list_clusters",
+    description:
+      "列出该 Token 可访问的集群（脱敏：仅 id、展示名与 server_host）。需显式授予 k8s_permission 与 allowed_clusters。",
+  },
+  {
+    name: "k8s_list_resources",
+    description:
+      "在指定 cluster_id 列出 10 类受支持资源之一；命名空间级资源必须传 namespace，集群级（Namespace / Node）必须留空。",
+  },
+  {
+    name: "k8s_get_resource",
+    description:
+      "按 cluster_id + kind + namespace + name 读取单个资源详情（含容器、副本、路由等专属块与关联 Pod）。",
+  },
+  {
+    name: "k8s_list_events",
+    description:
+      "读取某资源的关联 Events，按 involved object 匹配；可传 uid 排除同名重建对象的事件。",
+  },
+  {
+    name: "k8s_get_pod_logs",
+    description:
+      "读取指定容器当前或上一次运行日志；tail_lines 默认 200 / 上限 2000，内容上限 1 MiB 并返回 truncated 标记。",
+  },
+]
+
+const k8sWriteTools: ToolEntry[] = [
+  {
+    name: "k8s_update_workload_image",
+    description:
+      "修改 Deployment / StatefulSet / DaemonSet 指定容器的镜像。必须传 resource_version；单次调用完成校验、提交、回读与审计。",
+  },
+  {
+    name: "k8s_scale_workload",
+    description:
+      "调整 Deployment / StatefulSet 副本数（0–1000）。DaemonSet 会被明确拒绝，因为其副本数由节点数决定。",
+  },
+  {
+    name: "k8s_restart_workload",
+    description:
+      "对 Deployment / StatefulSet / DaemonSet 滚动重启（写 restartedAt 注解，与 kubectl rollout restart 同机制）。",
+  },
+  {
+    name: "k8s_update_ingress",
+    description:
+      "整体替换现有 Ingress 的 rules 与 tls 引用；保留 ingressClassName、注解与默认后端，不读取 Secret 内容。",
+  },
 ]
 
 function CodeBlock({ code, language = "" }: { code: string; language?: string }) {
@@ -187,7 +257,12 @@ export function McpPage() {
                 <code className="bg-muted rounded px-1">/api/mcp</code>{" "}
                 不做鉴权（仅适合受信任内网或本地开发）。
               </li>
-              <li>读写工具共用同一组 token，没有更细粒度的权限区分。</li>
+              <li>
+                Token 的 Kubernetes 权限与集群范围在下方「访问 Token」中按 Token 单独配置
+                （<code className="bg-muted rounded px-1">k8s_permission</code> 与{" "}
+                <code className="bg-muted rounded px-1">allowed_clusters</code>）；
+                其余工具仍共用同一组 token。
+              </li>
             </ul>
           </div>
         </CardContent>
@@ -251,6 +326,18 @@ export function McpPage() {
               <TabsTrigger value="ssh">
                 SSH <Badge variant="secondary" className="ml-1.5">{sshTools.length}</Badge>
               </TabsTrigger>
+              <TabsTrigger value="k8s-read">
+                K8s 只读{" "}
+                <Badge variant="secondary" className="ml-1.5">
+                  {k8sReadTools.length}
+                </Badge>
+              </TabsTrigger>
+              <TabsTrigger value="k8s-write">
+                K8s 写入{" "}
+                <Badge variant="secondary" className="ml-1.5">
+                  {k8sWriteTools.length}
+                </Badge>
+              </TabsTrigger>
             </TabsList>
             <TabsContent value="read">
               <ToolList tools={readTools} />
@@ -269,6 +356,27 @@ export function McpPage() {
                 时注册；命令执行与连接测试会写入审计日志。
               </p>
             </TabsContent>
+            <TabsContent value="k8s-read">
+              <ToolList tools={k8sReadTools} />
+              <p className="text-muted-foreground mt-3 text-xs">
+                只读工具要求 Token 的 <code className="bg-muted rounded px-1">k8s_permission</code>{" "}
+                至少为 <code className="bg-muted rounded px-1">read</code>。所有调用都显式传{" "}
+                <code className="bg-muted rounded px-1">cluster_id</code>；命名空间级资源还必须传{" "}
+                <code className="bg-muted rounded px-1">namespace</code>，集群级资源必须留空（服务端会拒绝带 namespace 的集群级请求）。
+                工具仅在服务端配置了集群时注册。
+              </p>
+            </TabsContent>
+            <TabsContent value="k8s-write">
+              <ToolList tools={k8sWriteTools} />
+              <p className="text-muted-foreground mt-3 text-xs">
+                写工具要求 <code className="bg-muted rounded px-1">k8s_permission = write</code> 且目标集群在{" "}
+                <code className="bg-muted rounded px-1">allowed_clusters</code> 内。全部写操作<strong>必填</strong>{" "}
+                <code className="bg-muted rounded px-1">resource_version</code>：版本过期时返回{" "}
+                <code className="bg-muted rounded px-1">Aborted</code>（并发冲突）并附当前版本，<strong>不会</strong>静默覆盖或自动重试。
+                单次调用即完成校验、提交、回读与审计；响应区分「API 已受理」与「回读到的当前状态」，
+                <code className="bg-muted rounded px-1">traffic_verified</code> 恒为 false，流量需操作者自行验证。
+              </p>
+            </TabsContent>
           </Tabs>
         </CardContent>
       </Card>
@@ -282,6 +390,14 @@ function TokenManager() {
   const [name, setName] = useState("")
   const [newSecret, setNewSecret] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<McpToken | undefined>()
+  const [editingAccess, setEditingAccess] = useState<McpToken | undefined>()
+
+  // The creation form's Kubernetes grant. It starts at "none" — the fail-closed
+  // default — so creating a token without touching these fields cannot grant
+  // cluster access by accident.
+  const [createPermission, setCreatePermission] =
+    useState<KubernetesPermissionValue>("none")
+  const [createClusters, setCreateClusters] = useState<string[]>([])
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ["mcp-tokens"],
@@ -290,12 +406,18 @@ function TokenManager() {
   const tokens = data?.tokens ?? []
 
   const createMutation = useMutation({
-    mutationFn: (tokenName: string) => api.createMcpToken(tokenName),
+    mutationFn: (input: { name: string; permission: KubernetesPermissionValue; clusters: string[] }) =>
+      api.createMcpToken(input.name, {
+        permission: input.permission,
+        clusters: input.clusters,
+      }),
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ["mcp-tokens"] })
       setNewSecret(res.secret)
       setCreateOpen(false)
       setName("")
+      setCreatePermission("none")
+      setCreateClusters([])
     },
     onError: (err) => {
       toast.error(err instanceof ApiError ? err.message : "创建失败")
@@ -356,6 +478,7 @@ function TokenManager() {
               <TableRow>
                 <TableHead>名称</TableHead>
                 <TableHead>前缀</TableHead>
+                <TableHead>Kubernetes 权限</TableHead>
                 <TableHead>创建时间</TableHead>
                 <TableHead>最近使用</TableHead>
                 <TableHead className="text-right">操作</TableHead>
@@ -370,6 +493,12 @@ function TokenManager() {
                       {t.prefix}…
                     </code>
                   </TableCell>
+                  <TableCell>
+                    <KubernetesTokenAccessBadges
+                      permission={t.k8s_permission}
+                      clusters={t.allowed_clusters}
+                    />
+                  </TableCell>
                   <TableCell className="text-muted-foreground text-sm">
                     {formatTime(t.created_at)}
                   </TableCell>
@@ -377,14 +506,24 @@ function TokenManager() {
                     {formatRelative(t.last_used_at)}
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => setDeleting(t)}
-                      title="吊销"
-                    >
-                      <Trash2 className="text-destructive" />
-                    </Button>
+                    <div className="flex items-center justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => setEditingAccess(t)}
+                        title="配置 Kubernetes 权限与集群范围"
+                      >
+                        <ShieldCheck />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => setDeleting(t)}
+                        title="吊销"
+                      >
+                        <Trash2 className="text-destructive" />
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
@@ -394,16 +533,16 @@ function TokenManager() {
       </CardContent>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>生成 Token</DialogTitle>
             <DialogDescription>
-              为该 token 起一个便于识别的名称，例如使用方或用途。
+              为该 token 起一个便于识别的名称，例如使用方或用途。Kubernetes 权限默认无，需要时再显式授予。
             </DialogDescription>
           </DialogHeader>
           <form
             id="create-mcp-token"
-            className="flex flex-col gap-2"
+            className="flex flex-col gap-4"
             onSubmit={(e) => {
               e.preventDefault()
               const trimmed = name.trim()
@@ -411,16 +550,38 @@ function TokenManager() {
                 toast.error("请输入名称")
                 return
               }
-              createMutation.mutate(trimmed)
+              if (createPermission !== "none" && createClusters.length === 0) {
+                toast.error("授予 Kubernetes 权限时必须至少选择一个集群")
+                return
+              }
+              createMutation.mutate({
+                name: trimmed,
+                permission: createPermission,
+                clusters: createClusters,
+              })
             }}
           >
-            <Label htmlFor="mcp-token-name">名称</Label>
-            <Input
-              id="mcp-token-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="例如：claude-desktop"
-              autoFocus
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="mcp-token-name">名称</Label>
+              <Input
+                id="mcp-token-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="例如：claude-desktop"
+                autoFocus
+              />
+            </div>
+            <KubernetesTokenAccessEditor
+              permission={createPermission}
+              clusters={createClusters}
+              onPermissionChange={(next) => {
+                setCreatePermission(next)
+                // Dropping to "none" clears the list rather than leaving an
+                // authorization the permission no longer supports.
+                if (next === "none") setCreateClusters([])
+              }}
+              onClustersChange={setCreateClusters}
+              disabled={createMutation.isPending}
             />
           </form>
           <DialogFooter>
@@ -465,7 +626,105 @@ function TokenManager() {
         pending={deleteMutation.isPending}
         onConfirm={() => deleting && deleteMutation.mutate(deleting.id)}
       />
+
+      <KubernetesAccessDialog
+        token={editingAccess}
+        onClose={() => setEditingAccess(undefined)}
+        onSaved={() => {
+          queryClient.invalidateQueries({ queryKey: ["mcp-tokens"] })
+          setEditingAccess(undefined)
+        }}
+      />
     </Card>
+  )
+}
+
+// KubernetesAccessDialog edits an existing token's Kubernetes grant.
+//
+// It sends permission and cluster list in one call because the server replaces
+// them together. Granting a permission without a cluster is refused here as well as
+// server-side: an empty allowlist is not a wildcard, and letting the form submit it
+// would produce a token that silently reaches nothing.
+function KubernetesAccessDialog({
+  token,
+  onClose,
+  onSaved,
+}: {
+  token: McpToken | undefined
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const [permission, setPermission] = useState<KubernetesPermissionValue>("none")
+  const [clusters, setClusters] = useState<string[]>([])
+
+  // The form is seeded from the token being edited. Seeding is keyed on the token
+  // id so opening a different token starts from that token's grant rather than the
+  // previous one's.
+  const [seededTokenId, setSeededTokenId] = useState<string | undefined>(undefined)
+  if (token && seededTokenId !== token.id) {
+    setSeededTokenId(token.id)
+    setPermission(token.k8s_permission)
+    setClusters(token.allowed_clusters)
+  }
+  if (!token && seededTokenId !== undefined) {
+    setSeededTokenId(undefined)
+  }
+
+  const mutation = useMutation({
+    mutationFn: () =>
+      api.updateMcpTokenK8sAccess(token!.id, { permission, clusters }),
+    onSuccess: () => {
+      toast.success("Kubernetes 权限已更新")
+      onSaved()
+    },
+    onError: (err) => {
+      toast.error(err instanceof ApiError ? err.message : "更新失败")
+    },
+  })
+
+  return (
+    <Dialog open={Boolean(token)} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>配置 Kubernetes 权限</DialogTitle>
+          <DialogDescription>
+            为「{token?.name}」配置 MCP Kubernetes 工具的权限与集群范围。历史 Token
+            默认无权限；改为无权限会同时清空集群列表。
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-4">
+          <KubernetesTokenAccessEditor
+            permission={permission}
+            clusters={clusters}
+            onPermissionChange={(next) => {
+              setPermission(next)
+              if (next === "none") setClusters([])
+            }}
+            onClustersChange={setClusters}
+            disabled={mutation.isPending}
+          />
+          {permission !== "none" && clusters.length === 0 ? (
+            <p className="text-destructive text-xs">
+              授予权限时必须至少选择一个集群；空列表不是通配。
+            </p>
+          ) : null}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            取消
+          </Button>
+          <Button
+            disabled={
+              mutation.isPending ||
+              (permission !== "none" && clusters.length === 0)
+            }
+            onClick={() => mutation.mutate()}
+          >
+            {mutation.isPending ? "保存中…" : "保存"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 

@@ -42,6 +42,9 @@ const (
 	// McpTokenServiceDeleteMcpTokenProcedure is the fully-qualified name of the McpTokenService's
 	// DeleteMcpToken RPC.
 	McpTokenServiceDeleteMcpTokenProcedure = "/neoline.v1.McpTokenService/DeleteMcpToken"
+	// McpTokenServiceUpdateMcpTokenK8SAccessProcedure is the fully-qualified name of the
+	// McpTokenService's UpdateMcpTokenK8sAccess RPC.
+	McpTokenServiceUpdateMcpTokenK8SAccessProcedure = "/neoline.v1.McpTokenService/UpdateMcpTokenK8sAccess"
 )
 
 // McpTokenServiceClient is a client for the neoline.v1.McpTokenService service.
@@ -49,6 +52,7 @@ type McpTokenServiceClient interface {
 	ListMcpTokens(context.Context, *connect.Request[v1.ListMcpTokensRequest]) (*connect.Response[v1.ListMcpTokensResponse], error)
 	CreateMcpToken(context.Context, *connect.Request[v1.CreateMcpTokenRequest]) (*connect.Response[v1.CreateMcpTokenResponse], error)
 	DeleteMcpToken(context.Context, *connect.Request[v1.DeleteMcpTokenRequest]) (*connect.Response[v1.DeleteMcpTokenResponse], error)
+	UpdateMcpTokenK8SAccess(context.Context, *connect.Request[v1.UpdateMcpTokenK8SAccessRequest]) (*connect.Response[v1.UpdateMcpTokenK8SAccessResponse], error)
 }
 
 // NewMcpTokenServiceClient constructs a client for the neoline.v1.McpTokenService service. By
@@ -80,14 +84,21 @@ func NewMcpTokenServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(mcpTokenServiceMethods.ByName("DeleteMcpToken")),
 			connect.WithClientOptions(opts...),
 		),
+		updateMcpTokenK8SAccess: connect.NewClient[v1.UpdateMcpTokenK8SAccessRequest, v1.UpdateMcpTokenK8SAccessResponse](
+			httpClient,
+			baseURL+McpTokenServiceUpdateMcpTokenK8SAccessProcedure,
+			connect.WithSchema(mcpTokenServiceMethods.ByName("UpdateMcpTokenK8sAccess")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // mcpTokenServiceClient implements McpTokenServiceClient.
 type mcpTokenServiceClient struct {
-	listMcpTokens  *connect.Client[v1.ListMcpTokensRequest, v1.ListMcpTokensResponse]
-	createMcpToken *connect.Client[v1.CreateMcpTokenRequest, v1.CreateMcpTokenResponse]
-	deleteMcpToken *connect.Client[v1.DeleteMcpTokenRequest, v1.DeleteMcpTokenResponse]
+	listMcpTokens           *connect.Client[v1.ListMcpTokensRequest, v1.ListMcpTokensResponse]
+	createMcpToken          *connect.Client[v1.CreateMcpTokenRequest, v1.CreateMcpTokenResponse]
+	deleteMcpToken          *connect.Client[v1.DeleteMcpTokenRequest, v1.DeleteMcpTokenResponse]
+	updateMcpTokenK8SAccess *connect.Client[v1.UpdateMcpTokenK8SAccessRequest, v1.UpdateMcpTokenK8SAccessResponse]
 }
 
 // ListMcpTokens calls neoline.v1.McpTokenService.ListMcpTokens.
@@ -105,11 +116,17 @@ func (c *mcpTokenServiceClient) DeleteMcpToken(ctx context.Context, req *connect
 	return c.deleteMcpToken.CallUnary(ctx, req)
 }
 
+// UpdateMcpTokenK8SAccess calls neoline.v1.McpTokenService.UpdateMcpTokenK8sAccess.
+func (c *mcpTokenServiceClient) UpdateMcpTokenK8SAccess(ctx context.Context, req *connect.Request[v1.UpdateMcpTokenK8SAccessRequest]) (*connect.Response[v1.UpdateMcpTokenK8SAccessResponse], error) {
+	return c.updateMcpTokenK8SAccess.CallUnary(ctx, req)
+}
+
 // McpTokenServiceHandler is an implementation of the neoline.v1.McpTokenService service.
 type McpTokenServiceHandler interface {
 	ListMcpTokens(context.Context, *connect.Request[v1.ListMcpTokensRequest]) (*connect.Response[v1.ListMcpTokensResponse], error)
 	CreateMcpToken(context.Context, *connect.Request[v1.CreateMcpTokenRequest]) (*connect.Response[v1.CreateMcpTokenResponse], error)
 	DeleteMcpToken(context.Context, *connect.Request[v1.DeleteMcpTokenRequest]) (*connect.Response[v1.DeleteMcpTokenResponse], error)
+	UpdateMcpTokenK8SAccess(context.Context, *connect.Request[v1.UpdateMcpTokenK8SAccessRequest]) (*connect.Response[v1.UpdateMcpTokenK8SAccessResponse], error)
 }
 
 // NewMcpTokenServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -137,6 +154,12 @@ func NewMcpTokenServiceHandler(svc McpTokenServiceHandler, opts ...connect.Handl
 		connect.WithSchema(mcpTokenServiceMethods.ByName("DeleteMcpToken")),
 		connect.WithHandlerOptions(opts...),
 	)
+	mcpTokenServiceUpdateMcpTokenK8SAccessHandler := connect.NewUnaryHandler(
+		McpTokenServiceUpdateMcpTokenK8SAccessProcedure,
+		svc.UpdateMcpTokenK8SAccess,
+		connect.WithSchema(mcpTokenServiceMethods.ByName("UpdateMcpTokenK8sAccess")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/neoline.v1.McpTokenService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case McpTokenServiceListMcpTokensProcedure:
@@ -145,6 +168,8 @@ func NewMcpTokenServiceHandler(svc McpTokenServiceHandler, opts ...connect.Handl
 			mcpTokenServiceCreateMcpTokenHandler.ServeHTTP(w, r)
 		case McpTokenServiceDeleteMcpTokenProcedure:
 			mcpTokenServiceDeleteMcpTokenHandler.ServeHTTP(w, r)
+		case McpTokenServiceUpdateMcpTokenK8SAccessProcedure:
+			mcpTokenServiceUpdateMcpTokenK8SAccessHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -164,4 +189,8 @@ func (UnimplementedMcpTokenServiceHandler) CreateMcpToken(context.Context, *conn
 
 func (UnimplementedMcpTokenServiceHandler) DeleteMcpToken(context.Context, *connect.Request[v1.DeleteMcpTokenRequest]) (*connect.Response[v1.DeleteMcpTokenResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("neoline.v1.McpTokenService.DeleteMcpToken is not implemented"))
+}
+
+func (UnimplementedMcpTokenServiceHandler) UpdateMcpTokenK8SAccess(context.Context, *connect.Request[v1.UpdateMcpTokenK8SAccessRequest]) (*connect.Response[v1.UpdateMcpTokenK8SAccessResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("neoline.v1.McpTokenService.UpdateMcpTokenK8sAccess is not implemented"))
 }

@@ -25,14 +25,21 @@ const (
 // McpToken is an issued MCP API token. The plaintext secret is returned only
 // once on creation and is never stored.
 type McpToken struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Prefix        string                 `protobuf:"bytes,3,opt,name=prefix,proto3" json:"prefix,omitempty"`
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	LastUsedAt    *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Id         string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name       string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Prefix     string                 `protobuf:"bytes,3,opt,name=prefix,proto3" json:"prefix,omitempty"`
+	CreatedAt  *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	LastUsedAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
+	// k8s_permission is the token's Kubernetes access level: "none", "read" or
+	// "write". Tokens issued before this field existed report "none".
+	K8SPermission string `protobuf:"bytes,6,opt,name=k8s_permission,json=k8sPermission,proto3" json:"k8s_permission,omitempty"`
+	// allowed_clusters is the explicit Kubernetes cluster allowlist. Empty means
+	// no clusters; it is never a wildcard. The value "*" means every enabled
+	// cluster and must be granted deliberately.
+	AllowedClusters []string `protobuf:"bytes,7,rep,name=allowed_clusters,json=allowedClusters,proto3" json:"allowed_clusters,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *McpToken) Reset() {
@@ -96,6 +103,20 @@ func (x *McpToken) GetCreatedAt() *timestamppb.Timestamp {
 func (x *McpToken) GetLastUsedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.LastUsedAt
+	}
+	return nil
+}
+
+func (x *McpToken) GetK8SPermission() string {
+	if x != nil {
+		return x.K8SPermission
+	}
+	return ""
+}
+
+func (x *McpToken) GetAllowedClusters() []string {
+	if x != nil {
+		return x.AllowedClusters
 	}
 	return nil
 }
@@ -181,10 +202,16 @@ func (x *ListMcpTokensResponse) GetTokens() []*McpToken {
 }
 
 type CreateMcpTokenRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// k8s_permission optionally grants Kubernetes access at creation time. Empty
+	// leaves the token at "none", which is the fail-closed default.
+	K8SPermission string `protobuf:"bytes,2,opt,name=k8s_permission,json=k8sPermission,proto3" json:"k8s_permission,omitempty"`
+	// allowed_clusters is the cluster allowlist to grant with that permission.
+	// Ignored when k8s_permission is empty or "none".
+	AllowedClusters []string `protobuf:"bytes,3,rep,name=allowed_clusters,json=allowedClusters,proto3" json:"allowed_clusters,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CreateMcpTokenRequest) Reset() {
@@ -222,6 +249,20 @@ func (x *CreateMcpTokenRequest) GetName() string {
 		return x.Name
 	}
 	return ""
+}
+
+func (x *CreateMcpTokenRequest) GetK8SPermission() string {
+	if x != nil {
+		return x.K8SPermission
+	}
+	return ""
+}
+
+func (x *CreateMcpTokenRequest) GetAllowedClusters() []string {
+	if x != nil {
+		return x.AllowedClusters
+	}
+	return nil
 }
 
 type CreateMcpTokenResponse struct {
@@ -356,12 +397,121 @@ func (*DeleteMcpTokenResponse) Descriptor() ([]byte, []int) {
 	return file_neoline_v1_mcp_token_proto_rawDescGZIP(), []int{6}
 }
 
+// UpdateMcpTokenK8sAccessRequest replaces a token's Kubernetes permission and
+// cluster allowlist together, so a permission is never left pointing at a stale
+// cluster list.
+type UpdateMcpTokenK8SAccessRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	TokenId string                 `protobuf:"bytes,1,opt,name=token_id,json=tokenId,proto3" json:"token_id,omitempty"`
+	// k8s_permission must be "none", "read" or "write".
+	K8SPermission string `protobuf:"bytes,2,opt,name=k8s_permission,json=k8sPermission,proto3" json:"k8s_permission,omitempty"`
+	// allowed_clusters replaces the allowlist. Empty clears it.
+	AllowedClusters []string `protobuf:"bytes,3,rep,name=allowed_clusters,json=allowedClusters,proto3" json:"allowed_clusters,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *UpdateMcpTokenK8SAccessRequest) Reset() {
+	*x = UpdateMcpTokenK8SAccessRequest{}
+	mi := &file_neoline_v1_mcp_token_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateMcpTokenK8SAccessRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateMcpTokenK8SAccessRequest) ProtoMessage() {}
+
+func (x *UpdateMcpTokenK8SAccessRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_neoline_v1_mcp_token_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateMcpTokenK8SAccessRequest.ProtoReflect.Descriptor instead.
+func (*UpdateMcpTokenK8SAccessRequest) Descriptor() ([]byte, []int) {
+	return file_neoline_v1_mcp_token_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *UpdateMcpTokenK8SAccessRequest) GetTokenId() string {
+	if x != nil {
+		return x.TokenId
+	}
+	return ""
+}
+
+func (x *UpdateMcpTokenK8SAccessRequest) GetK8SPermission() string {
+	if x != nil {
+		return x.K8SPermission
+	}
+	return ""
+}
+
+func (x *UpdateMcpTokenK8SAccessRequest) GetAllowedClusters() []string {
+	if x != nil {
+		return x.AllowedClusters
+	}
+	return nil
+}
+
+type UpdateMcpTokenK8SAccessResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Token         *McpToken              `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateMcpTokenK8SAccessResponse) Reset() {
+	*x = UpdateMcpTokenK8SAccessResponse{}
+	mi := &file_neoline_v1_mcp_token_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateMcpTokenK8SAccessResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateMcpTokenK8SAccessResponse) ProtoMessage() {}
+
+func (x *UpdateMcpTokenK8SAccessResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_neoline_v1_mcp_token_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateMcpTokenK8SAccessResponse.ProtoReflect.Descriptor instead.
+func (*UpdateMcpTokenK8SAccessResponse) Descriptor() ([]byte, []int) {
+	return file_neoline_v1_mcp_token_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *UpdateMcpTokenK8SAccessResponse) GetToken() *McpToken {
+	if x != nil {
+		return x.Token
+	}
+	return nil
+}
+
 var File_neoline_v1_mcp_token_proto protoreflect.FileDescriptor
 
 const file_neoline_v1_mcp_token_proto_rawDesc = "" +
 	"\n" +
 	"\x1aneoline/v1/mcp_token.proto\x12\n" +
-	"neoline.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xbf\x01\n" +
+	"neoline.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x91\x02\n" +
 	"\bMcpToken\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -369,22 +519,33 @@ const file_neoline_v1_mcp_token_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12<\n" +
 	"\flast_used_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"lastUsedAt\"\x16\n" +
+	"lastUsedAt\x12%\n" +
+	"\x0ek8s_permission\x18\x06 \x01(\tR\rk8sPermission\x12)\n" +
+	"\x10allowed_clusters\x18\a \x03(\tR\x0fallowedClusters\"\x16\n" +
 	"\x14ListMcpTokensRequest\"E\n" +
 	"\x15ListMcpTokensResponse\x12,\n" +
-	"\x06tokens\x18\x01 \x03(\v2\x14.neoline.v1.McpTokenR\x06tokens\"+\n" +
+	"\x06tokens\x18\x01 \x03(\v2\x14.neoline.v1.McpTokenR\x06tokens\"}\n" +
 	"\x15CreateMcpTokenRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"\\\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12%\n" +
+	"\x0ek8s_permission\x18\x02 \x01(\tR\rk8sPermission\x12)\n" +
+	"\x10allowed_clusters\x18\x03 \x03(\tR\x0fallowedClusters\"\\\n" +
 	"\x16CreateMcpTokenResponse\x12*\n" +
 	"\x05token\x18\x01 \x01(\v2\x14.neoline.v1.McpTokenR\x05token\x12\x16\n" +
 	"\x06secret\x18\x02 \x01(\tR\x06secret\"2\n" +
 	"\x15DeleteMcpTokenRequest\x12\x19\n" +
 	"\btoken_id\x18\x01 \x01(\tR\atokenId\"\x18\n" +
-	"\x16DeleteMcpTokenResponse2\x9f\x02\n" +
+	"\x16DeleteMcpTokenResponse\"\x8d\x01\n" +
+	"\x1eUpdateMcpTokenK8sAccessRequest\x12\x19\n" +
+	"\btoken_id\x18\x01 \x01(\tR\atokenId\x12%\n" +
+	"\x0ek8s_permission\x18\x02 \x01(\tR\rk8sPermission\x12)\n" +
+	"\x10allowed_clusters\x18\x03 \x03(\tR\x0fallowedClusters\"M\n" +
+	"\x1fUpdateMcpTokenK8sAccessResponse\x12*\n" +
+	"\x05token\x18\x01 \x01(\v2\x14.neoline.v1.McpTokenR\x05token2\x95\x03\n" +
 	"\x0fMcpTokenService\x12V\n" +
 	"\rListMcpTokens\x12 .neoline.v1.ListMcpTokensRequest\x1a!.neoline.v1.ListMcpTokensResponse\"\x00\x12Y\n" +
 	"\x0eCreateMcpToken\x12!.neoline.v1.CreateMcpTokenRequest\x1a\".neoline.v1.CreateMcpTokenResponse\"\x00\x12Y\n" +
-	"\x0eDeleteMcpToken\x12!.neoline.v1.DeleteMcpTokenRequest\x1a\".neoline.v1.DeleteMcpTokenResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x0eDeleteMcpToken\x12!.neoline.v1.DeleteMcpTokenRequest\x1a\".neoline.v1.DeleteMcpTokenResponse\"\x00\x12t\n" +
+	"\x17UpdateMcpTokenK8sAccess\x12*.neoline.v1.UpdateMcpTokenK8sAccessRequest\x1a+.neoline.v1.UpdateMcpTokenK8sAccessResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_mcp_token_proto_rawDescOnce sync.Once
@@ -398,33 +559,38 @@ func file_neoline_v1_mcp_token_proto_rawDescGZIP() []byte {
 	return file_neoline_v1_mcp_token_proto_rawDescData
 }
 
-var file_neoline_v1_mcp_token_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_neoline_v1_mcp_token_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_neoline_v1_mcp_token_proto_goTypes = []any{
-	(*McpToken)(nil),               // 0: neoline.v1.McpToken
-	(*ListMcpTokensRequest)(nil),   // 1: neoline.v1.ListMcpTokensRequest
-	(*ListMcpTokensResponse)(nil),  // 2: neoline.v1.ListMcpTokensResponse
-	(*CreateMcpTokenRequest)(nil),  // 3: neoline.v1.CreateMcpTokenRequest
-	(*CreateMcpTokenResponse)(nil), // 4: neoline.v1.CreateMcpTokenResponse
-	(*DeleteMcpTokenRequest)(nil),  // 5: neoline.v1.DeleteMcpTokenRequest
-	(*DeleteMcpTokenResponse)(nil), // 6: neoline.v1.DeleteMcpTokenResponse
-	(*timestamppb.Timestamp)(nil),  // 7: google.protobuf.Timestamp
+	(*McpToken)(nil),                        // 0: neoline.v1.McpToken
+	(*ListMcpTokensRequest)(nil),            // 1: neoline.v1.ListMcpTokensRequest
+	(*ListMcpTokensResponse)(nil),           // 2: neoline.v1.ListMcpTokensResponse
+	(*CreateMcpTokenRequest)(nil),           // 3: neoline.v1.CreateMcpTokenRequest
+	(*CreateMcpTokenResponse)(nil),          // 4: neoline.v1.CreateMcpTokenResponse
+	(*DeleteMcpTokenRequest)(nil),           // 5: neoline.v1.DeleteMcpTokenRequest
+	(*DeleteMcpTokenResponse)(nil),          // 6: neoline.v1.DeleteMcpTokenResponse
+	(*UpdateMcpTokenK8SAccessRequest)(nil),  // 7: neoline.v1.UpdateMcpTokenK8sAccessRequest
+	(*UpdateMcpTokenK8SAccessResponse)(nil), // 8: neoline.v1.UpdateMcpTokenK8sAccessResponse
+	(*timestamppb.Timestamp)(nil),           // 9: google.protobuf.Timestamp
 }
 var file_neoline_v1_mcp_token_proto_depIdxs = []int32{
-	7, // 0: neoline.v1.McpToken.created_at:type_name -> google.protobuf.Timestamp
-	7, // 1: neoline.v1.McpToken.last_used_at:type_name -> google.protobuf.Timestamp
+	9, // 0: neoline.v1.McpToken.created_at:type_name -> google.protobuf.Timestamp
+	9, // 1: neoline.v1.McpToken.last_used_at:type_name -> google.protobuf.Timestamp
 	0, // 2: neoline.v1.ListMcpTokensResponse.tokens:type_name -> neoline.v1.McpToken
 	0, // 3: neoline.v1.CreateMcpTokenResponse.token:type_name -> neoline.v1.McpToken
-	1, // 4: neoline.v1.McpTokenService.ListMcpTokens:input_type -> neoline.v1.ListMcpTokensRequest
-	3, // 5: neoline.v1.McpTokenService.CreateMcpToken:input_type -> neoline.v1.CreateMcpTokenRequest
-	5, // 6: neoline.v1.McpTokenService.DeleteMcpToken:input_type -> neoline.v1.DeleteMcpTokenRequest
-	2, // 7: neoline.v1.McpTokenService.ListMcpTokens:output_type -> neoline.v1.ListMcpTokensResponse
-	4, // 8: neoline.v1.McpTokenService.CreateMcpToken:output_type -> neoline.v1.CreateMcpTokenResponse
-	6, // 9: neoline.v1.McpTokenService.DeleteMcpToken:output_type -> neoline.v1.DeleteMcpTokenResponse
-	7, // [7:10] is the sub-list for method output_type
-	4, // [4:7] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	0, // 4: neoline.v1.UpdateMcpTokenK8sAccessResponse.token:type_name -> neoline.v1.McpToken
+	1, // 5: neoline.v1.McpTokenService.ListMcpTokens:input_type -> neoline.v1.ListMcpTokensRequest
+	3, // 6: neoline.v1.McpTokenService.CreateMcpToken:input_type -> neoline.v1.CreateMcpTokenRequest
+	5, // 7: neoline.v1.McpTokenService.DeleteMcpToken:input_type -> neoline.v1.DeleteMcpTokenRequest
+	7, // 8: neoline.v1.McpTokenService.UpdateMcpTokenK8sAccess:input_type -> neoline.v1.UpdateMcpTokenK8sAccessRequest
+	2, // 9: neoline.v1.McpTokenService.ListMcpTokens:output_type -> neoline.v1.ListMcpTokensResponse
+	4, // 10: neoline.v1.McpTokenService.CreateMcpToken:output_type -> neoline.v1.CreateMcpTokenResponse
+	6, // 11: neoline.v1.McpTokenService.DeleteMcpToken:output_type -> neoline.v1.DeleteMcpTokenResponse
+	8, // 12: neoline.v1.McpTokenService.UpdateMcpTokenK8sAccess:output_type -> neoline.v1.UpdateMcpTokenK8sAccessResponse
+	9, // [9:13] is the sub-list for method output_type
+	5, // [5:9] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_neoline_v1_mcp_token_proto_init() }
@@ -438,7 +604,7 @@ func file_neoline_v1_mcp_token_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_neoline_v1_mcp_token_proto_rawDesc), len(file_neoline_v1_mcp_token_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

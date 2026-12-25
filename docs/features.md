@@ -1190,6 +1190,40 @@ AuthService.Logout          # 需鉴权，吊销当前 token
 - 公开接口：`GET /ping`、`AuthService.Login`、`SettingsService.GetSettings`、`StatusService.GetStatusOverview`。
 - 需鉴权的接口：除上述公开 Connect procedure 外的所有 Connect API，包括 server / monitor / monitor group / notify group / MCP token 的读写操作、审计日志查询、SSH 远程执行、`SettingsService.UpdateSettings`、`AuthService.GetCurrentUser` 和 `AuthService.Logout`。
 - 需 `admin` 角色的接口：在已登录的基础上，所有 mutating procedure（方法名以 `Create` / `Update` / `Delete` 开头）、`SshService`、`McpTokenService`、`DataService`、`GrafanaAlertService` 全部接口额外要求会话角色为 `admin`，否则返回 `permission_denied`。`AuthService`（登录、登出、查询当前用户）不受此限制。`GrafanaAlertService` 的四个方法虽然都是读操作，但按**服务**整体要求 admin，避免告警历史（含各服务器故障时间）对普通只读会话可见。
+- `KubernetesService` 例外于上述 admin 规则，改由 Kubernetes 权限阶梯判定：`admin` 与 `k8s_operator` 为 `write`，`k8s_viewer` 为 `read`，其他角色无权限。详见 [Kubernetes 多集群管理](./kubernetes-multi-cluster.md)。
+
+## Kubernetes 多集群管理
+
+**状态：** 已实现（T1 底座 + T2 资源读取 + T3 临时修改 + T4 控制台只读视图 + T5 控制台写确认流 + T6 回归与文档收敛）
+
+在已登录的管理控制台与现有 MCP 入口提供多集群 Kubernetes 访问的统一底座。
+
+- 集群连接在 `config.yaml` 的 `kubernetes.clusters` 中静态配置，每集群具备唯一 `id`、展示名、`enabled` 与**互斥**的凭据来源：`kubeconfig_path`（+ 可选 `kubeconfig_context`）、`kubeconfig_env`，或 `api_server` + `ca_cert_*` + `bearer_token_env`。
+- 每集群构建独立 REST config 与 `Clientset`。凭据不跨集群复用，**不**读取 `KUBECONFIG` 或 `~/.kube/config`；凭据缺失或配置错误时该集群 fail-closed，其他集群与服务不受影响。
+- 凭据、kubeconfig 内容与 `kubeconfig_path` 不出现在响应、错误、结构化日志、审计记录或测试样本中；集群摘要只暴露 `id`、展示名与去敏的 `server_host`。
+- 控制台与 MCP 共享权限阶梯 `none` < `read` < `write` 与集群白名单。`McpToken` 新增 `k8s_permission` 与 `allowed_clusters`；历史 Token、静态 `MCP_AUTH_TOKEN` 与匿名本地开发路径默认 `none`。
+- `KubernetesService.ListClusters` 与 MCP 工具 `k8s_list_clusters` 返回按调用者过滤的脱敏集群摘要；被拒绝的调用同样写入审计。
+- 审计复用 `audit_logs`，为 K8s 操作写入 `cluster_id` / `namespace` / `resource_kind` / `resource_name` / `operation` / `permission` / `source` 等规范化元数据。
+- 10 类资源的只读列表与详情（`Namespace`、`Node`、`Deployment`、`StatefulSet`、`DaemonSet`、`Job`、`CronJob`、`Pod`、`Service`、`Ingress`），Workload 详情可直接下钻到其所属 Pod；`Secret` 与 `ConfigMap` 不在可读类型内。
+- 按 involved object 匹配的关联 Kubernetes Events；集群级资源（如 Node）跨命名空间查询。
+- Pod 指定容器的当前与上一次运行日志：`tail_lines` 默认 200 / 上限 2000，内容上限 1 MiB 且在读取时生效，截断时返回 `truncated` 标记；容器不存在或没有上一次运行时给出明确错误。
+- 详情响应中的注解经允许列表过滤，配置材料类 key 一律丢弃；Ingress 的 TLS 只暴露 Secret 引用名，不读取 Secret 内容。
+- 临时修改：Deployment/StatefulSet/DaemonSet 改容器镜像与滚动重启，Deployment/StatefulSet 扩缩容（DaemonSet 明确拒绝），现有 Ingress 替换 `rules` 与 `tls` 引用并保留 `ingressClassName`、注解、标签等无关字段。
+- 所有写操作必填 `resource_version`；版本过期或 K8s 返回 `409` 时返回明确冲突（附当前版本），不自动重试、不静默覆盖。
+- 写响应显式区分 **API 受理**（`accepted` + 新版本 + `generation`）与 **立即回读的当前状态**（Workload rollout/副本进度、Ingress 实际保存路由），`traffic_verified` 恒为 false 并附说明。
+- 写审计记录操作者、来源、集群、namespace、资源、操作与 `before`/`after` 规范化值，足以按原值手动恢复；成功、冲突、参数错误与越权均记录。
+- 管理控制台顶栏「集群」入口（`/kubernetes`，受 `RequireAuth` 保护）：集群/资源类型/namespace 全部编码在 URL 中，切换集群即导航，旧集群的 namespace 与详情状态无法残留；Query Key 严格包含 `cluster_id`（命名空间级还包含 `namespace`），同名资源在两个集群间不会命中同一缓存。
+- 控制台只读视图：10 类资源列表与详情、Workload→关联 Pod 下钻、关联 Events，以及 Pod 指定容器的当前/上一次运行日志查看器（含 1 MiB 截断提示与「没有上一次运行」提示）。
+- 控制台受控写交互：Deployment/StatefulSet 改镜像/扩缩容/滚动重启、DaemonSet 改镜像/滚动重启（不展示扩缩容）、现有 Ingress 路由与 TLS 编辑；每次提交前弹出确认弹窗展示**集群（名+ID）+ namespace + 资源 + 完整 before→after 差异**（Ingress 附逐行 diff），确认后才携带 `resource_version` 提交。
+- 提交后分两层展示「API 已受理」与「回读的当前状态」：Workload 显示副本进度与 `rollout_status` 并在未收敛时每 4 秒回读，Ingress 显示已保存路由；均提示流量需操作者自行验证（`traffic_verified` 恒为 false）。
+- 并发冲突（`Aborted` → 409，或本地拒绝过期版本的 400 文案）明确提示「资源已被其他操作修改」，只提供「重新加载最新状态」，**不提供重试**，杜绝静默覆盖。
+- 审计页可展开 K8s `metadata`（集群/namespace/资源/操作/权限/来源/结果），写操作并排展示 before/after 供手动恢复，`rejected` 明确标注未写入；不提供一键自动回滚。
+- MCP 页列出全部 9 个 `k8s_*` 工具（5 只读 + 4 写入）及单次调用语义，并在 Token 列表与生成/编辑弹窗中管理 `k8s_permission`（`none`/`read`/`write`）与 `allowed_clusters`；授予权限时必须显式选集群，空列表不是通配。
+- 最小权限 RBAC：文档给出只读与可写两套 `ClusterRole` / `Role` / `ServiceAccount` 示例，覆盖 10 类只读 + 指定 Workload/Ingress 写权限，**不含任何 Secret 读取权限**。
+- 跨集群回归：`air` / `tiger` 同名 namespace 与同名资源下的列表/详情/Events/日志/写入/审计/手动恢复均断言互不串集群（含双向 Ingress 写隔离），并做全功能凭据扫描；文档附「验收要求 → 测试」追踪矩阵与测试文件清单，两者由 Go 测试守卫不会腐化。
+- 操作者验收：文档提供 `air` 只读/写入/Ingress/并发冲突/审计恢复、`air`+`tiger` 同名隔离、凭据边界与 MCP 入口共 8 组手动验收步骤。
+
+详细配置、权限矩阵、入口契约、控制台视图、RBAC 示例、MCP 调用示例与操作者验收步骤见 [Kubernetes 多集群管理](./kubernetes-multi-cluster.md)。
 
 ## Monitor 分组
 

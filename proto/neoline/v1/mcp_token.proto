@@ -14,6 +14,13 @@ message McpToken {
   string prefix = 3;
   google.protobuf.Timestamp created_at = 4;
   google.protobuf.Timestamp last_used_at = 5;
+  // k8s_permission is the token's Kubernetes access level: "none", "read" or
+  // "write". Tokens issued before this field existed report "none".
+  string k8s_permission = 6;
+  // allowed_clusters is the explicit Kubernetes cluster allowlist. Empty means
+  // no clusters; it is never a wildcard. The value "*" means every enabled
+  // cluster and must be granted deliberately.
+  repeated string allowed_clusters = 7;
 }
 
 message ListMcpTokensRequest {}
@@ -24,6 +31,12 @@ message ListMcpTokensResponse {
 
 message CreateMcpTokenRequest {
   string name = 1;
+  // k8s_permission optionally grants Kubernetes access at creation time. Empty
+  // leaves the token at "none", which is the fail-closed default.
+  string k8s_permission = 2;
+  // allowed_clusters is the cluster allowlist to grant with that permission.
+  // Ignored when k8s_permission is empty or "none".
+  repeated string allowed_clusters = 3;
 }
 
 message CreateMcpTokenResponse {
@@ -37,9 +50,25 @@ message DeleteMcpTokenRequest {
 
 message DeleteMcpTokenResponse {}
 
+// UpdateMcpTokenK8sAccessRequest replaces a token's Kubernetes permission and
+// cluster allowlist together, so a permission is never left pointing at a stale
+// cluster list.
+message UpdateMcpTokenK8sAccessRequest {
+  string token_id = 1;
+  // k8s_permission must be "none", "read" or "write".
+  string k8s_permission = 2;
+  // allowed_clusters replaces the allowlist. Empty clears it.
+  repeated string allowed_clusters = 3;
+}
+
+message UpdateMcpTokenK8sAccessResponse {
+  McpToken token = 1;
+}
+
 // McpTokenService manages MCP API tokens.
 service McpTokenService {
   rpc ListMcpTokens(ListMcpTokensRequest) returns (ListMcpTokensResponse) {}
   rpc CreateMcpToken(CreateMcpTokenRequest) returns (CreateMcpTokenResponse) {}
   rpc DeleteMcpToken(DeleteMcpTokenRequest) returns (DeleteMcpTokenResponse) {}
+  rpc UpdateMcpTokenK8sAccess(UpdateMcpTokenK8sAccessRequest) returns (UpdateMcpTokenK8sAccessResponse) {}
 }

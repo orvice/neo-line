@@ -372,7 +372,17 @@ export interface McpToken {
   prefix: string
   created_at: string
   last_used_at?: string
+  // k8s_permission is the token's Kubernetes access level. Tokens issued before
+  // the field existed report "none", which is the fail-closed default.
+  k8s_permission: KubernetesPermissionValue
+  // allowed_clusters is the explicit cluster allowlist. Empty means no clusters;
+  // "*" means every enabled cluster and must be granted deliberately.
+  allowed_clusters: string[]
 }
+
+// The MCP token permission vocabulary, matching the persisted values so no
+// translation table is needed.
+export type KubernetesPermissionValue = "none" | "read" | "write"
 
 export interface CreateMcpTokenResponse {
   token: McpToken
@@ -611,4 +621,312 @@ export interface IPRotationPreflight {
   verify_https_host?: string
   verification_timeout_seconds?: number
   impact_summary?: string
+}
+
+// ---- Kubernetes ----
+
+// The Kubernetes browser reads a closed set of ten kinds. The values are the
+// exact strings the API accepts, so a kind can travel from a URL segment into a
+// request field without a translation table that could drift.
+export type KubernetesKind =
+  | "Namespace"
+  | "Node"
+  | "Deployment"
+  | "StatefulSet"
+  | "DaemonSet"
+  | "Job"
+  | "CronJob"
+  | "Pod"
+  | "Service"
+  | "Ingress"
+
+// KubernetesCluster is the redacted cluster summary. It carries no kubeconfig
+// path, context or credential, because those never leave the deployment.
+export interface KubernetesCluster {
+  id: string
+  name: string
+  server_host: string
+}
+
+export interface KubernetesResourceSummary {
+  kind: string
+  name: string
+  // namespace is absent for the cluster-scoped kinds.
+  namespace?: string
+  uid: string
+  // resource_version is what a write must echo back (T5). It is read-only here.
+  resource_version: string
+  generation: number
+  created_at?: string
+  labels?: Record<string, string>
+  // status is a derived, human-readable summary such as "3/3 ready".
+  status: string
+  images: string[]
+  node_name?: string
+}
+
+export interface KubernetesContainer {
+  name: string
+  // image is the image declared in the spec, not the image ID that is running.
+  image: string
+  ready: boolean
+  restart_count: number
+  state: string
+  reason: string
+}
+
+export interface KubernetesPodCondition {
+  type: string
+  status: string
+  reason: string
+  message: string
+}
+
+export interface KubernetesWorkloadDetail {
+  containers: KubernetesContainer[]
+  desired_replicas: number
+  ready_replicas: number
+  available_replicas: number
+  updated_replicas: number
+  strategy: string
+  selector: string
+  rollout_status: string
+}
+
+export interface KubernetesPodDetail {
+  phase: string
+  node_name: string
+  pod_ip: string
+  host_ip: string
+  containers: KubernetesContainer[]
+  init_containers: KubernetesContainer[]
+  conditions: KubernetesPodCondition[]
+  qos_class: string
+  restart_count: number
+  owner_kind: string
+  owner_name: string
+}
+
+export interface KubernetesServicePort {
+  name: string
+  protocol: string
+  port: number
+  target_port: number
+  node_port: number
+}
+
+export interface KubernetesServiceDetail {
+  type: string
+  cluster_ip: string
+  external_ips: string[]
+  ports: KubernetesServicePort[]
+  selector?: Record<string, string>
+  load_balancer_ingress: string[]
+}
+
+export interface KubernetesIngressBackend {
+  service_name: string
+  service_port: number
+  service_port_name: string
+}
+
+export interface KubernetesIngressPath {
+  path: string
+  path_type: string
+  backend?: KubernetesIngressBackend
+}
+
+export interface KubernetesIngressRule {
+  host: string
+  paths: KubernetesIngressPath[]
+}
+
+export interface KubernetesIngressTLS {
+  hosts: string[]
+  // secret_name is a reference. The Secret's contents are never read.
+  secret_name: string
+}
+
+export interface KubernetesIngressDetail {
+  ingress_class_name: string
+  rules: KubernetesIngressRule[]
+  tls: KubernetesIngressTLS[]
+  load_balancer_ingress: string[]
+}
+
+export interface KubernetesNodeCondition {
+  type: string
+  status: string
+  reason: string
+  message: string
+}
+
+export interface KubernetesNodeAddress {
+  type: string
+  address: string
+}
+
+export interface KubernetesNodeDetail {
+  ready: boolean
+  kubelet_version: string
+  os_image: string
+  container_runtime: string
+  conditions: KubernetesNodeCondition[]
+  addresses: KubernetesNodeAddress[]
+  capacity_cpu: string
+  capacity_memory: string
+  capacity_pods: string
+  unschedulable: boolean
+}
+
+export interface KubernetesNamespaceDetail {
+  phase: string
+}
+
+export interface KubernetesJobDetail {
+  active: number
+  succeeded: number
+  failed: number
+  completions: number
+  parallelism: number
+  start_time?: string
+  completion_time?: string
+}
+
+export interface KubernetesCronJobDetail {
+  schedule: string
+  time_zone: string
+  suspend: boolean
+  concurrency_policy: string
+  last_schedule_time?: string
+  active: number
+}
+
+// KubernetesResource is the detail view. Exactly one kind block is populated,
+// matching summary.kind; the others are absent. related_pods is populated for
+// workloads so an operator can drill from a workload to the pods it owns.
+export interface KubernetesResource {
+  summary: KubernetesResourceSummary
+  // annotations carries only read-only, non-sensitive entries: the server filters
+  // out anything whose key suggests configuration material.
+  annotations?: Record<string, string>
+  workload?: KubernetesWorkloadDetail
+  pod?: KubernetesPodDetail
+  service?: KubernetesServiceDetail
+  ingress?: KubernetesIngressDetail
+  node?: KubernetesNodeDetail
+  namespace_info?: KubernetesNamespaceDetail
+  job?: KubernetesJobDetail
+  cron_job?: KubernetesCronJobDetail
+  related_pods: KubernetesResourceSummary[]
+}
+
+export interface KubernetesEvent {
+  namespace: string
+  type: string
+  reason: string
+  message: string
+  count: number
+  first_timestamp?: string
+  last_timestamp?: string
+  involved_kind: string
+  involved_namespace: string
+  involved_name: string
+  involved_uid: string
+  reporting_component: string
+}
+
+export interface KubernetesPodLogs {
+  pod_name: string
+  container: string
+  previous: boolean
+  content: string
+  // truncated reports that the server's byte cap was hit, so an operator knows
+  // the log is incomplete rather than genuinely short.
+  truncated: boolean
+  byte_size: number
+  line_count: number
+}
+
+// KubernetesFieldChange is one field's before and after value. Both are rendered
+// as strings by the server because they come from different types, and both are
+// already sanitized: no credential or Secret reference content appears here.
+export interface KubernetesFieldChange {
+  field: string
+  before: string
+  after: string
+}
+
+// KubernetesRolloutStatus is the replica and generation progress of a workload at
+// read-back time. It is the object's current state, never a prediction.
+export interface KubernetesRolloutStatus {
+  desired_replicas: number
+  updated_replicas: number
+  ready_replicas: number
+  available_replicas: number
+  status: string
+  generation: number
+  observed_generation: number
+}
+
+// KubernetesWriteOutcome separates what the API server accepted from what the
+// object looks like right now. A merged response would let an operator believe a
+// rollout finished when it has only been accepted.
+export interface KubernetesWriteOutcome {
+  accepted: boolean
+  resource_version: string
+  generation: number
+  observed_generation: number
+  object?: KubernetesResource
+  // rollout is present for workload writes and absent for an Ingress, which has no
+  // replicas to roll.
+  rollout?: KubernetesRolloutStatus
+  // traffic_verified is always false: this API never claims request traffic has
+  // switched, because only the operator can verify that.
+  traffic_verified: boolean
+  // note explains the accepted-versus-observed distinction in one sentence.
+  note: string
+}
+
+export interface KubernetesWriteResult {
+  outcome: KubernetesWriteOutcome
+  changes: KubernetesFieldChange[]
+}
+
+// The three workload mutations and the Ingress route replacement, as the console
+// submits them. target.resource_version is the version the operator read and based
+// the decision on; it is required, and a stale one is refused rather than applied.
+export interface KubernetesWriteTarget {
+  cluster_id: string
+  namespace: string
+  name: string
+  resource_version: string
+}
+
+export interface UpdateWorkloadImageInput {
+  target: KubernetesWriteTarget
+  kind: string
+  container_name: string
+  image: string
+}
+
+export interface ScaleWorkloadInput {
+  target: KubernetesWriteTarget
+  kind: string
+  replicas: number
+}
+
+export interface RestartWorkloadInput {
+  target: KubernetesWriteTarget
+  kind: string
+}
+
+export interface KubernetesIngressRoute {
+  rules: KubernetesIngressRule[]
+  tls: KubernetesIngressTLS[]
+}
+
+export interface UpdateIngressInput {
+  target: KubernetesWriteTarget
+  route: KubernetesIngressRoute
 }

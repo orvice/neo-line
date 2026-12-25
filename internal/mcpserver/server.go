@@ -13,6 +13,7 @@ import (
 	"github.com/orvice/neo-line/internal/grafanawebhook"
 	"github.com/orvice/neo-line/internal/iphistory"
 	"github.com/orvice/neo-line/internal/iprotation/executor"
+	"github.com/orvice/neo-line/internal/k8s"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
 	"github.com/orvice/neo-line/internal/sshjob"
 	"github.com/orvice/neo-line/internal/statusview"
@@ -218,6 +219,10 @@ func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistor
 
 	registerCloudSigmaTools(srv, st, t.cloudSigma)
 
+	// Kubernetes cluster listing. Registered only when a cluster is configured,
+	// so a deployment without Kubernetes advertises no tool that can only deny.
+	t.registerKubernetesTools(srv)
+
 	// Read-only Grafana alert history. Registered last so the alert tools sit
 	// after the existing surface; nothing here writes.
 	registerGrafanaAlertTools(srv, t, st)
@@ -240,6 +245,12 @@ func WithCloudSigma(registry *cloudsigma.Registry) ServerOption {
 	return func(t *tools) { t.cloudSigma = registry }
 }
 
+// WithKubernetes attaches the shared Kubernetes domain service. A nil service, or
+// one with no configured cluster, registers no Kubernetes tools.
+func WithKubernetes(svc *k8s.Service) ServerOption {
+	return func(t *tools) { t.kubernetes = svc }
+}
+
 type tools struct {
 	store      store.Store
 	ssh        *nlssh.Runner
@@ -250,6 +261,8 @@ type tools struct {
 	grafanaAlerts grafanawebhook.EventQuery
 	// cloudSigma is nil unless the CloudSigma read-only tools are enabled.
 	cloudSigma *cloudsigma.Registry
+	// kubernetes is nil unless the Kubernetes tools are enabled.
+	kubernetes *k8s.Service
 }
 
 type emptyInput struct{}

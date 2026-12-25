@@ -26,6 +26,7 @@ import (
 	"github.com/orvice/neo-line/internal/iprotation"
 	"github.com/orvice/neo-line/internal/iprotation/executor"
 	"github.com/orvice/neo-line/internal/iprotation/httppost"
+	"github.com/orvice/neo-line/internal/k8s"
 	"github.com/orvice/neo-line/internal/mcpserver"
 	"github.com/orvice/neo-line/internal/scheduler"
 	nlssh "github.com/orvice/neo-line/internal/ssh"
@@ -42,6 +43,7 @@ type runtimeConfig struct {
 	IPHistory      ipHistoryConfig      `yaml:"ip_history"`
 	IPRotation     ipRotationConfig     `yaml:"ip_rotation"`
 	GrafanaWebhook grafanaWebhookConfig `yaml:"grafana_webhook"`
+	Kubernetes     k8s.KubernetesConfig `yaml:"kubernetes"`
 }
 
 // grafanaWebhookConfig configures the Grafana alert webhook receiver.
@@ -183,6 +185,7 @@ func main() {
 	var sshJobs *sshjob.Manager
 	var cloudSigmaRegistry *cloudsigma.Registry
 	var ipRotationExec *executor.Service
+	var k8sService *k8s.Service
 	var archiver archive.Archiver = archive.Noop{}
 	var webhookHandler *grafanawebhook.Handler
 	// grafanaAlertQuery backs the read-only admin RPC and MCP alert tools. It is
@@ -220,13 +223,15 @@ func main() {
 			// The alert query surface is read-only and admin-only on the Connect
 			// side; it can never write, rotate an IP, or call a provider.
 			connectapi.Register(r, apiStore, certRuntime.Manager, sshRunner, ipMgr, ipRotationExec,
-				connectapi.WithGrafanaAlertQuery(grafanaAlertQuery))
+				connectapi.WithGrafanaAlertQuery(grafanaAlertQuery),
+				connectapi.WithKubernetes(k8sService))
 			// The MCP mount carries both optional capabilities: the read-only
 			// Grafana alert tools and the read-only CloudSigma tools. Neither can
 			// write, and both are absent when their engine is unconfigured.
 			mcpserver.Register(r, apiStore, sshRunner, sshJobs, ipMgr, ipRotationExec,
 				mcpserver.WithGrafanaAlertQuery(grafanaAlertQuery),
-				mcpserver.WithCloudSigma(cloudSigmaRegistry))
+				mcpserver.WithCloudSigma(cloudSigmaRegistry),
+				mcpserver.WithKubernetes(k8sService))
 			// The CloudSigma admin surface is a separate read-only route group.
 			if err := cloudsigmaapi.Register(r, apiStore, cloudSigmaRegistry); err != nil {
 				slog.Error("mount cloudsigma admin api", "error", err.Error())
@@ -321,6 +326,19 @@ func main() {
 				cloudSigmaRegistry, err = newCloudSigmaRegistry(appCfg.CloudSigma)
 				if err != nil {
 					return fmt.Errorf("init cloudsigma: %w", err)
+				}
+				// Kubernetes cluster connections. Credentials come only from the
+				// deployment (per-cluster kubeconfig files or environment values),
+				// never from MongoDB, and a cluster whose credentials fail to load
+				// is recorded as unavailable rather than falling back to the host's
+				// default kubeconfig.
+				k8sRegistry, err := k8s.Load(appCfg.Kubernetes, k8s.WithLogger(slog.Default().With("component", "kubernetes")))
+				if err != nil {
+					return fmt.Errorf("init kubernetes: %w", err)
+				}
+				k8sService = k8s.NewService(k8sRegistry, k8s.WithAuditSink(mongoStore), k8s.WithServiceLogger(slog.Default().With("component", "kubernetes")))
+				if k8sService.Configured() {
+					log.Printf("kubernetes multi-cluster surface enabled with %d cluster(s)", k8sRegistry.Len())
 				}
 				if err := initGrafanaWebhook(ctx, appCfg.GrafanaWebhook, mongoStore, &webhookHandler); err != nil {
 					return err
