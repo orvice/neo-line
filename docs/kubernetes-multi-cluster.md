@@ -16,6 +16,7 @@
 - 10 类资源的列表与详情、Workload→Pod 关联、关联 Events、Pod 当前/上次容器日志（T2）。
 - Deployment/StatefulSet/DaemonSet 的改镜像、扩缩容（DaemonSet 除外）与滚动重启；现有 Ingress 的路由与 TLS 引用替换；`resource_version` 乐观并发校验、提交后回读与手动恢复闭环（T3）。
 - 管理控制台 `/kubernetes` 只读集群浏览器：集群切换防串上下文、10 类资源列表与详情、Workload→Pod 下钻、关联 Events、Pod 容器当前/上一次日志查看器（T4）。
+- 管理控制台受控写交互：Workload 改镜像/扩缩容/滚动重启与现有 Ingress 路由编辑，全部经过「目标 + 字段差异」确认弹窗；提交后区分 API 受理与回读状态，并发冲突提供重新加载路径；审计页展开 K8s 前后值，MCP 页列出全部 K8s 工具并管理 Token 的 `k8s_permission` / `allowed_clusters`（T5）。
 
 本页同时覆盖 T2 的资源只读查询、关联 Events 与 Pod 容器日志（见「资源只读查询」一节）。
 
@@ -23,9 +24,10 @@
 
 本页还覆盖 T4 的管理控制台只读视图、集群切换隔离与日志查看器（见「管理控制台只读视图」一节）。
 
+本页还覆盖 T5 的控制台写确认流、回读/冲突处理与审计、MCP 页联动（见「控制台临时修改」一节）。
+
 仍未实现（后续阶段）：
 
-- 管理控制台的写操作表单、diff 确认弹窗、回读/rollout 展示与审计恢复视图（T5）。
 - 跨集群端到端回归、中文接入文档与操作者验收指南（T6）。
 
 ## 部署配置
@@ -299,9 +301,108 @@ Workload 详情额外返回 `related_pods`，用于从失败的 Workload 直接�
 
 ### 范围边界
 
-- 不包含写操作（改镜像、扩缩容、滚动重启、Ingress 路由编辑）、diff 确认弹窗与审计恢复视图——属 T5。
-- 不读取 Secret / ConfigMap：前端只调用后端封闭集合内的四个读取 RPC，没有读取配置材料的路径。
+- 本节的只读视图本身不包含写操作；写操作在下一节「控制台临时修改（T5）」中说明。
+- 不读取 Secret / ConfigMap：前端只调用后端封闭集合内的读取 RPC，没有读取配置材料的路径。
 - 未引入新的前端依赖：只使用现有的 React 19、TanStack Query、Radix/shadcn 原语与 lucide-react。
+
+## 控制台临时修改（T5）
+
+在 T4 的只读视图上补齐受控写交互。所有写入走同一个门禁：**目标 + 完整字段差异 + 操作者确认**。
+
+### 可用的写操作
+
+| 资源 | 改镜像 | 扩缩容 | 滚动重启 | 编辑路由 / TLS |
+| --- | --- | --- | --- | --- |
+| Deployment | ✅ | ✅ | ✅ | — |
+| StatefulSet | ✅ | ✅ | ✅ | — |
+| DaemonSet | ✅ | **不展示** | ✅ | — |
+| Ingress（现有） | — | — | — | ✅ |
+
+控制项由 `kubernetesMutationSupport` 决定，与服务端写矩阵一一对应。DaemonSet 不展示扩缩容：副本数由节点数决定，服务端会拒绝——展示一个注定失败的控件会让操作者开始不信任其他能用的控件。
+
+写权限由会话角色推导，与服务端 `k8s.ConsoleRolePermission` 一致：`admin` / `k8s_operator` 可写，`k8s_viewer` 只读，其他角色无入口。无写权限时面板显示所需角色说明而不是隐藏整块区域，服务端仍会强制鉴权兜底。
+
+### 提交前确认弹窗
+
+每次写入前弹出确认对话框，包含三部分：
+
+1. **目标**：集群**显示名 + ID**、namespace、资源类型与名称。ID 是请求真正携带的值，名称是操作者认得的值，两者都显示。
+2. **字段差异（before → after）**：
+   - 改镜像：`containers[app].image`，旧镜像 → 新镜像（字段名与服务端审计行一致，便于事后对照）；
+   - 扩缩容：`replicas`，旧值 → 新值（缩到 0 也会显示为 `0`，不会被当成空值）；
+   - 滚动重启：`template.annotations[kubectl.kubernetes.io/restartedAt]`，旧值 → 「提交时写入当前时间」。时间戳由服务端在提交时决定，弹窗不会编造一个必然对不上的值；
+   - Ingress：`spec.rules+spec.tls`，附**逐行 diff**（`−` 移除 / `+` 新增 / 未变），见下。
+3. **风险提示**：变更直接提交 Kubernetes API、用于临时验证、不是 GitOps 提交；GitOps 托管的资源可能被控制器 reconcile 回原值且本接口不会告警；滚动重启期间服务容量下降。
+
+仅在操作者显式确认后才提交，并携带详情加载时的 `resource_version`。
+
+### Ingress 的整体替换语义与逐行 diff
+
+`UpdateIngress` 是**整体替换** `spec.rules` 与 `spec.tls`，不是补丁。因此：
+
+- 编辑器编辑的是**完整**路由（可增删规则、path、TLS 块），并实时显示提交后的完整路由预览。
+- 确认弹窗把前后路由各渲染为「一行一条规则 / 一行一个 TLS 块」，再做**逐行 diff**。未在此处列出的规则会被移除，弹窗逐行标出——这是整体替换唯一诚实的呈现方式。
+- 行 diff 用**多重集**遍历而非 LCS：路由行很短，重复行合法（两个完全相同的 TLS 块），计数保留的走法能保证每一行在两侧各出现一次，正好回答操作者真正的问题——「这行还在吗」。
+- 编辑区在本地按服务端规则预校验（至少一条规则、path 以 `/` 开头、pathType 三选一、后端 Service 必填、端口号与端口名只能给一个、端口范围、TLS secretName 必填、host 为合法 DNS 或通配 DNS）。有错误时确认按钮禁用并列出问题；服务端仍会再校验一次。
+
+### 受理 vs 回读
+
+提交成功后分两层展示，不合并：
+
+- **API 已受理**：`accepted`、写入后的 `resource_version`、`generation`、`observed_generation`，以及服务端记录的字段变更。文案明确「不代表 rollout 已完成，也不代表流量已切换」。
+- **回读的当前状态**：用详情页同一个 Query Key 重新读取对象，因此顺带更新详情页缓存而不是另建一份真相。
+  - Workload：副本进度（`ready/desired`）、`rollout_status`、当前镜像、回读时间与对象状态徽标。rollout 未收敛时每 4 秒自动回读，收敛后停止。
+  - Ingress：已保存的路由与 TLS（渲染形状与确认弹窗一致，可直接对照）。
+  - 两者都提示「流量是否生效请自行验证」；`traffic_verified` 恒为 false。
+
+### 并发冲突
+
+冲突有两条到达路径，都已处理：
+
+- **服务端返回 `Aborted`**：`front/src/lib/api.ts` 把它映射为 **409**，与普通服务器错误区分。
+- **本地拒绝过期版本**：服务端在提交前发现版本不匹配时返回 `InvalidArgument`（400），错误文本含 `resource_version` / conflict。因此识别同时看状态码与文案。
+
+命中冲突时：
+
+- 明确提示「资源已被其他操作修改」，说明本次变更**未**写入；
+- 提供「重新加载最新状态」按钮重新拉取对象与 `resource_version`；
+- **不提供重试按钮**，也不自动刷新版本后重提——那正是静默覆盖他人修改的路径。
+
+### 审计页联动
+
+`front/src/pages/audit-logs.tsx` 升级：
+
+- 识别 `resource_type = kubernetes_cluster`，动作标签覆盖 9 个 K8s 操作（`list_clusters` / `list_resources` / `get_resource` / `list_resource_events` / `get_pod_logs` / `update_workload_image` / `scale_workload` / `restart_workload` / `update_ingress`）。
+- 写操作行额外标注「写操作」徽标。
+- 资源列直接显示 `资源类型 · namespace/名称`，无需展开即可定位。
+- 可展开查看完整 K8s `metadata`：集群、namespace、资源、操作、调用时权限、来源（`api` / `mcp`）、结果，以及日志读取特有的 `container` / `previous` / `bytes` / `truncated`。
+- 写操作展开后以 before / after 并排展示修改前后值，供**手动恢复**；`result=rejected` 时标注「被拒绝（未写入集群）」并显示原因。
+- 明确**不提供**一键自动回滚：Spec 要求操作者结合审计原值与当前状态手动恢复。
+
+筛选区提示 K8s 行的资源类型是 `kubernetes_cluster`，动作示例含 `update_ingress`。
+
+### MCP 页联动
+
+`front/src/pages/mcp.tsx` 升级：
+
+- 工具列表新增「K8s 只读」（5 个）与「K8s 写入」（4 个）两个标签页，覆盖服务端注册的全部 9 个 `k8s_*` 工具。测试直接比对服务端源码中的工具名与页面列表，任何一侧新增都会失败。
+- 说明每类工具**显式传 `cluster_id`**、命名空间级还必须传 `namespace`、集群级必须留空；写工具单次调用即完成校验、提交、回读与审计。
+- Token 列表新增「Kubernetes 权限」列，显示权限等级与集群白名单；`none` 显示为「无 K8s 权限」而不是错误态（它是安全的默认值）。
+- 生成 Token 时可同时授予 `k8s_permission` 与 `allowed_clusters`，默认 `none` + 空列表。
+- 每个 Token 可打开「配置 Kubernetes 权限」弹窗，通过 `UpdateMcpTokenK8sAccess` 一次性替换权限与集群列表。
+- 授予非 `none` 权限时必须至少选一个集群：空列表等于没有集群可访问，**不是**通配，前端与服务端都会拒绝。
+- 修正了原先「读写工具共用同一组 token，没有更细粒度的权限区分」的过时说法。
+
+### 前端测试
+
+仓库前端无单测框架，本阶段用仓库自带 esbuild 打包后在 node 下运行断言（临时脚本，未入库），共 **52 项**：
+
+- **写流程纯函数 37 项**：权限镜像、写矩阵（含 DaemonSet 无扩缩容、只读类型零写操作）、三类 workload diff、Ingress 路由渲染（含空 host、端口名）、**路由 diff 必须能发现删除规则/删除 TLS/改端口**、逐行 diff（含重复行与空侧）、本地校验 13 条规则、rollout 进度与轮询判定、写目标描述必须含集群 ID 与名称。
+- **冲突识别 6 项**：409 与 500/403 区分、`InvalidArgument` 文案路径、无关 400 不误判、缺失 `resource_version` 识别。
+- **错误码映射 4 项**：`Aborted → 409`、`FailedPrecondition → 412`、既有 403/400/404 未变。
+- **MCP 工具清单 5 项**：页面列表与服务端注册工具集合双向一致、5 读 + 4 写、权限与冲突文案存在、过时说法已移除。
+
+**变异测试 2 项**（均先确认变异可编译）：把 `ingressRouteDiff` 改成恒返回 null（静默丢弃路由变更）→ 删除规则用例失败；把行 diff 改成先去重 → 重复 TLS 块用例失败（实际 0，期望 1）。
 
 ## 临时修改（T3）
 

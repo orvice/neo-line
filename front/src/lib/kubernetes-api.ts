@@ -7,23 +7,36 @@ import { timestampDate } from "@bufbuild/protobuf/wkt"
 import type { Timestamp } from "@bufbuild/protobuf/wkt"
 
 import { call, transport } from "@/lib/api"
+import { ApiError } from "@/lib/api"
 import {
   KubernetesService,
   type KubernetesCluster as PbKubernetesCluster,
   type KubernetesContainer as PbKubernetesContainer,
   type KubernetesEvent as PbKubernetesEvent,
+  type KubernetesFieldChange as PbKubernetesFieldChange,
   type KubernetesResource as PbKubernetesResource,
   type KubernetesResourceSummary as PbKubernetesResourceSummary,
+  type KubernetesRolloutStatus as PbKubernetesRolloutStatus,
+  type KubernetesWriteOutcome as PbKubernetesWriteOutcome,
 } from "@/gen/neoline/v1/kubernetes_pb"
 import type {
   KubernetesCluster,
   KubernetesContainer,
   KubernetesEvent,
+  KubernetesFieldChange,
   KubernetesIngressDetail,
+  KubernetesIngressRoute,
   KubernetesKind,
   KubernetesPodLogs,
   KubernetesResource,
   KubernetesResourceSummary,
+  KubernetesRolloutStatus,
+  KubernetesWriteResult,
+  KubernetesWriteTarget,
+  RestartWorkloadInput,
+  ScaleWorkloadInput,
+  UpdateIngressInput,
+  UpdateWorkloadImageInput,
 } from "@/lib/types"
 
 const kubernetesClient = createClient(KubernetesService, transport)
@@ -363,4 +376,153 @@ export async function getPodLogs(input: {
       line_count: res.lineCount,
     }
   })
+}
+
+// ---- writes ----
+//
+// Every write carries the resource_version the operator read. A stale version is
+// refused by the server rather than applied, so a concurrent change is never
+// silently overwritten. The response splits "the API accepted it" from "what the
+// object looks like now", which is why both are returned rather than merged.
+
+function rolloutFromProto(
+  rollout?: PbKubernetesRolloutStatus
+): KubernetesRolloutStatus | undefined {
+  if (!rollout) return undefined
+  return {
+    desired_replicas: rollout.desiredReplicas,
+    updated_replicas: rollout.updatedReplicas,
+    ready_replicas: rollout.readyReplicas,
+    available_replicas: rollout.availableReplicas,
+    status: rollout.status,
+    generation: Number(rollout.generation),
+    observed_generation: Number(rollout.observedGeneration),
+  }
+}
+
+function fieldChangeFromProto(
+  change: PbKubernetesFieldChange
+): KubernetesFieldChange {
+  return { field: change.field, before: change.before, after: change.after }
+}
+
+function writeResultFromProto(res: {
+  outcome?: PbKubernetesWriteOutcome
+  changes: PbKubernetesFieldChange[]
+}): KubernetesWriteResult {
+  if (!res.outcome) throw new Error("服务端未返回写入结果")
+  return {
+    outcome: {
+      accepted: res.outcome.accepted,
+      resource_version: res.outcome.resourceVersion,
+      generation: Number(res.outcome.generation),
+      observed_generation: Number(res.outcome.observedGeneration),
+      object: res.outcome.object
+        ? resourceFromProto(res.outcome.object)
+        : undefined,
+      rollout: rolloutFromProto(res.outcome.rollout),
+      traffic_verified: res.outcome.trafficVerified,
+      note: res.outcome.note,
+    },
+    changes: res.changes.map(fieldChangeFromProto),
+  }
+}
+
+function writeTargetToProto(target: KubernetesWriteTarget) {
+  return {
+    clusterId: target.cluster_id,
+    namespace: target.namespace,
+    name: target.name,
+    resourceVersion: target.resource_version,
+  }
+}
+
+export async function updateWorkloadImage(
+  input: UpdateWorkloadImageInput
+): Promise<KubernetesWriteResult> {
+  return call(async () => {
+    const res = await kubernetesClient.updateWorkloadImage({
+      target: writeTargetToProto(input.target),
+      kind: input.kind,
+      containerName: input.container_name,
+      image: input.image,
+    })
+    return writeResultFromProto(res)
+  })
+}
+
+export async function scaleWorkload(
+  input: ScaleWorkloadInput
+): Promise<KubernetesWriteResult> {
+  return call(async () => {
+    const res = await kubernetesClient.scaleWorkload({
+      target: writeTargetToProto(input.target),
+      kind: input.kind,
+      replicas: input.replicas,
+    })
+    return writeResultFromProto(res)
+  })
+}
+
+export async function restartWorkload(
+  input: RestartWorkloadInput
+): Promise<KubernetesWriteResult> {
+  return call(async () => {
+    const res = await kubernetesClient.restartWorkload({
+      target: writeTargetToProto(input.target),
+      kind: input.kind,
+    })
+    return writeResultFromProto(res)
+  })
+}
+
+function ingressRouteToProto(route: KubernetesIngressRoute) {
+  return {
+    rules: route.rules.map((rule) => ({
+      host: rule.host,
+      paths: rule.paths.map((path) => ({
+        path: path.path,
+        pathType: path.path_type,
+        backend: path.backend
+          ? {
+              serviceName: path.backend.service_name,
+              servicePort: path.backend.service_port,
+              servicePortName: path.backend.service_port_name,
+            }
+          : undefined,
+      })),
+    })),
+    tls: route.tls.map((block) => ({
+      hosts: block.hosts,
+      secretName: block.secret_name,
+    })),
+  }
+}
+
+export async function updateIngress(
+  input: UpdateIngressInput
+): Promise<KubernetesWriteResult> {
+  return call(async () => {
+    const res = await kubernetesClient.updateIngress({
+      target: writeTargetToProto(input.target),
+      route: ingressRouteToProto(input.route),
+    })
+    return writeResultFromProto(res)
+  })
+}
+
+// A conflict is a 409 from Code.Aborted: the object changed between the read and
+// the write. It is detected by status so the UI can offer "reload the latest
+// state" rather than a retry that would overwrite the other change.
+export function isKubernetesConflict(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409
+}
+
+// A stale version also arrives as InvalidArgument in one path: the server refuses
+// a missing or already-superseded version locally before submitting. The message
+// names the conflict, so it is recognised by text as well as by status.
+export function isKubernetesVersionConflict(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false
+  if (error.status === 409) return true
+  return /resource.?version|conflict|已被其他操作修改/i.test(error.message)
 }

@@ -1194,7 +1194,7 @@ AuthService.Logout          # 需鉴权，吊销当前 token
 
 ## Kubernetes 多集群管理
 
-**状态：** 已实现（T1 底座 + T2 资源读取 + T3 临时修改 + T4 控制台只读视图）
+**状态：** 已实现（T1 底座 + T2 资源读取 + T3 临时修改 + T4 控制台只读视图 + T5 控制台写确认流）
 
 在已登录的管理控制台与现有 MCP 入口提供多集群 Kubernetes 访问的统一底座。
 
@@ -1214,6 +1214,11 @@ AuthService.Logout          # 需鉴权，吊销当前 token
 - 写审计记录操作者、来源、集群、namespace、资源、操作与 `before`/`after` 规范化值，足以按原值手动恢复；成功、冲突、参数错误与越权均记录。
 - 管理控制台顶栏「集群」入口（`/kubernetes`，受 `RequireAuth` 保护）：集群/资源类型/namespace 全部编码在 URL 中，切换集群即导航，旧集群的 namespace 与详情状态无法残留；Query Key 严格包含 `cluster_id`（命名空间级还包含 `namespace`），同名资源在两个集群间不会命中同一缓存。
 - 控制台只读视图：10 类资源列表与详情、Workload→关联 Pod 下钻、关联 Events，以及 Pod 指定容器的当前/上一次运行日志查看器（含 1 MiB 截断提示与「没有上一次运行」提示）。
+- 控制台受控写交互：Deployment/StatefulSet 改镜像/扩缩容/滚动重启、DaemonSet 改镜像/滚动重启（不展示扩缩容）、现有 Ingress 路由与 TLS 编辑；每次提交前弹出确认弹窗展示**集群（名+ID）+ namespace + 资源 + 完整 before→after 差异**（Ingress 附逐行 diff），确认后才携带 `resource_version` 提交。
+- 提交后分两层展示「API 已受理」与「回读的当前状态」：Workload 显示副本进度与 `rollout_status` 并在未收敛时每 4 秒回读，Ingress 显示已保存路由；均提示流量需操作者自行验证（`traffic_verified` 恒为 false）。
+- 并发冲突（`Aborted` → 409，或本地拒绝过期版本的 400 文案）明确提示「资源已被其他操作修改」，只提供「重新加载最新状态」，**不提供重试**，杜绝静默覆盖。
+- 审计页可展开 K8s `metadata`（集群/namespace/资源/操作/权限/来源/结果），写操作并排展示 before/after 供手动恢复，`rejected` 明确标注未写入；不提供一键自动回滚。
+- MCP 页列出全部 9 个 `k8s_*` 工具（5 只读 + 4 写入）及单次调用语义，并在 Token 列表与生成/编辑弹窗中管理 `k8s_permission`（`none`/`read`/`write`）与 `allowed_clusters`；授予权限时必须显式选集群，空列表不是通配。
 
 详细配置、权限矩阵、入口契约、控制台视图与回滚方式见 [Kubernetes 多集群管理](./kubernetes-multi-cluster.md)。
 

@@ -102,6 +102,7 @@ import type {
   Heartbeat,
   LoginResponse,
   McpToken,
+  KubernetesPermissionValue,
   Monitor,
   MonitorGroup,
   MonitorUptime,
@@ -212,6 +213,19 @@ function statusFromCode(code: Code): number {
       return 400
     case Code.AlreadyExists:
       return 409
+    case Code.Aborted:
+      // Aborted is what the Kubernetes write RPCs return when a resource_version
+      // precondition failed, i.e. someone else changed the object between the read
+      // and the write. 409 keeps it distinguishable from a generic server error so
+      // the UI can offer "reload the latest state" instead of a retry that would
+      // blindly overwrite the other change.
+      return 409
+    case Code.FailedPrecondition:
+      // FailedPrecondition covers "the feature is not configured" and "the read
+      // cannot be satisfied in the object's current state" (for example no
+      // previous container run to read). It is a client-visible condition, not a
+      // server fault, so it must not be reported as 500.
+      return 412
     default:
       return 500
   }
@@ -773,6 +787,13 @@ function settingsFromProto(s?: PbSettings): Settings {
   }
 }
 
+// permissionFromProto maps a stored permission string onto the closed set. An
+// empty or unrecognised value is "none": a token written before the field existed
+// must never be treated as authorized.
+function permissionFromProto(raw: string): KubernetesPermissionValue {
+  return raw === "read" || raw === "write" ? raw : "none"
+}
+
 function mcpTokenFromProto(t: McpTokenPb): McpToken {
   return {
     id: t.id,
@@ -780,6 +801,8 @@ function mcpTokenFromProto(t: McpTokenPb): McpToken {
     prefix: t.prefix,
     created_at: iso(t.createdAt) ?? "",
     last_used_at: iso(t.lastUsedAt),
+    k8s_permission: permissionFromProto(t.k8sPermission),
+    allowed_clusters: [...t.allowedClusters],
   }
 }
 
@@ -1693,10 +1716,30 @@ export const api = {
       const res = await mcpClient.listMcpTokens({})
       return { tokens: res.tokens.map(mcpTokenFromProto) }
     }),
-  createMcpToken: (name: string) =>
+  createMcpToken: (name: string, k8s?: { permission: KubernetesPermissionValue; clusters: string[] }) =>
     call<CreateMcpTokenResponse>(async () => {
-      const res = await mcpClient.createMcpToken({ name })
+      const res = await mcpClient.createMcpToken({
+        name,
+        // A "none" grant sends no clusters: the server ignores the list anyway, and
+        // sending one would imply an authorization that does not exist.
+        k8sPermission: k8s && k8s.permission !== "none" ? k8s.permission : "",
+        allowedClusters:
+          k8s && k8s.permission !== "none" ? k8s.clusters : [],
+      })
       return { token: mcpTokenFromProto(res.token!), secret: res.secret }
+    }),
+  updateMcpTokenK8sAccess: (
+    tokenId: string,
+    k8s: { permission: KubernetesPermissionValue; clusters: string[] }
+  ) =>
+    call<{ token: McpToken }>(async () => {
+      const res = await mcpClient.updateMcpTokenK8sAccess({
+        tokenId,
+        k8sPermission: k8s.permission,
+        // An empty list clears the allowlist; it is never a wildcard.
+        allowedClusters: k8s.permission === "none" ? [] : k8s.clusters,
+      })
+      return { token: mcpTokenFromProto(res.token!) }
     }),
   deleteMcpToken: (id: string) =>
     call<void>(async () => {

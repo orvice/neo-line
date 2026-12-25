@@ -372,7 +372,17 @@ export interface McpToken {
   prefix: string
   created_at: string
   last_used_at?: string
+  // k8s_permission is the token's Kubernetes access level. Tokens issued before
+  // the field existed report "none", which is the fail-closed default.
+  k8s_permission: KubernetesPermissionValue
+  // allowed_clusters is the explicit cluster allowlist. Empty means no clusters;
+  // "*" means every enabled cluster and must be granted deliberately.
+  allowed_clusters: string[]
 }
+
+// The MCP token permission vocabulary, matching the persisted values so no
+// translation table is needed.
+export type KubernetesPermissionValue = "none" | "read" | "write"
 
 export interface CreateMcpTokenResponse {
   token: McpToken
@@ -836,4 +846,87 @@ export interface KubernetesPodLogs {
   truncated: boolean
   byte_size: number
   line_count: number
+}
+
+// KubernetesFieldChange is one field's before and after value. Both are rendered
+// as strings by the server because they come from different types, and both are
+// already sanitized: no credential or Secret reference content appears here.
+export interface KubernetesFieldChange {
+  field: string
+  before: string
+  after: string
+}
+
+// KubernetesRolloutStatus is the replica and generation progress of a workload at
+// read-back time. It is the object's current state, never a prediction.
+export interface KubernetesRolloutStatus {
+  desired_replicas: number
+  updated_replicas: number
+  ready_replicas: number
+  available_replicas: number
+  status: string
+  generation: number
+  observed_generation: number
+}
+
+// KubernetesWriteOutcome separates what the API server accepted from what the
+// object looks like right now. A merged response would let an operator believe a
+// rollout finished when it has only been accepted.
+export interface KubernetesWriteOutcome {
+  accepted: boolean
+  resource_version: string
+  generation: number
+  observed_generation: number
+  object?: KubernetesResource
+  // rollout is present for workload writes and absent for an Ingress, which has no
+  // replicas to roll.
+  rollout?: KubernetesRolloutStatus
+  // traffic_verified is always false: this API never claims request traffic has
+  // switched, because only the operator can verify that.
+  traffic_verified: boolean
+  // note explains the accepted-versus-observed distinction in one sentence.
+  note: string
+}
+
+export interface KubernetesWriteResult {
+  outcome: KubernetesWriteOutcome
+  changes: KubernetesFieldChange[]
+}
+
+// The three workload mutations and the Ingress route replacement, as the console
+// submits them. target.resource_version is the version the operator read and based
+// the decision on; it is required, and a stale one is refused rather than applied.
+export interface KubernetesWriteTarget {
+  cluster_id: string
+  namespace: string
+  name: string
+  resource_version: string
+}
+
+export interface UpdateWorkloadImageInput {
+  target: KubernetesWriteTarget
+  kind: string
+  container_name: string
+  image: string
+}
+
+export interface ScaleWorkloadInput {
+  target: KubernetesWriteTarget
+  kind: string
+  replicas: number
+}
+
+export interface RestartWorkloadInput {
+  target: KubernetesWriteTarget
+  kind: string
+}
+
+export interface KubernetesIngressRoute {
+  rules: KubernetesIngressRule[]
+  tls: KubernetesIngressTLS[]
+}
+
+export interface UpdateIngressInput {
+  target: KubernetesWriteTarget
+  route: KubernetesIngressRoute
 }

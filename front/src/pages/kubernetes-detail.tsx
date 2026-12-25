@@ -8,6 +8,7 @@ import {
 } from "lucide-react"
 
 import { ApiError } from "@/lib/api"
+import { useAuth } from "@/lib/auth"
 import {
   kubernetesKindMeta,
   kubernetesPaths,
@@ -19,6 +20,7 @@ import {
   kubernetesQueryKeys,
   listClusters,
 } from "@/lib/kubernetes-api"
+import { canWriteKubernetes } from "@/lib/kubernetes-write"
 import { formatTime } from "@/lib/format"
 import type {
   KubernetesContainer,
@@ -28,8 +30,10 @@ import type {
 } from "@/lib/types"
 import { KubernetesClusterBar } from "@/components/kubernetes-cluster-bar"
 import { KubernetesEvents } from "@/components/kubernetes-events"
+import { KubernetesIngressMutations } from "@/components/kubernetes-ingress-mutations"
 import { KubernetesPodLogViewer } from "@/components/kubernetes-pod-logs"
 import { KubernetesStatusBadge } from "@/components/kubernetes-status-badge"
+import { KubernetesWorkloadMutations } from "@/components/kubernetes-workload-mutations"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -607,6 +611,10 @@ function JobDetailPanel({ resource }: { resource: KubernetesResource }) {
 export function KubernetesDetailPage() {
   const params = useParams()
   const [searchParams] = useSearchParams()
+  const { user } = useAuth()
+  // The server enforces this; mirroring it hides a control that is guaranteed to
+  // fail rather than letting an operator discover the denial by clicking.
+  const canWrite = canWriteKubernetes(user?.role)
 
   const clusterId = params.clusterId ?? ""
   const rawKind = params.kind ?? ""
@@ -652,6 +660,10 @@ export function KubernetesDetailPage() {
   }
 
   const resource = resourceQuery.data
+  // The confirmation dialog must name the cluster, not just its id: the id is what
+  // the request carries, the name is what the operator recognises.
+  const clusterName =
+    clustersQuery.data?.find((entry) => entry.id === clusterId)?.name ?? clusterId
   // The server's own namespace is authoritative: a namespaced object always has
   // one, and trusting it means a detail URL that omitted the query parameter still
   // queries events in the right namespace instead of failing or going cluster-wide.
@@ -836,6 +848,37 @@ export function KubernetesDetailPage() {
               ) : null}
             </CardContent>
           </Card>
+
+          {/* The mutation panel sits between the read-only detail and the
+              annotations: an operator reads the current state, then acts on it,
+              without scrolling past metadata first.
+
+              It is keyed on the object's identity only, never on its version: a
+              write triggers a refetch, and remounting on the new version would
+              throw away the outcome panel the operator is reading. The draft
+              fields re-sync from the object through effects instead. */}
+          {kind === "Deployment" ||
+          kind === "StatefulSet" ||
+          kind === "DaemonSet" ? (
+            <KubernetesWorkloadMutations
+              key={`${clusterId}/${resource.summary.namespace ?? ""}/${resource.summary.name}`}
+              clusterId={clusterId}
+              clusterName={clusterName}
+              resource={resource}
+              canWrite={canWrite}
+              onReload={() => resourceQuery.refetch()}
+            />
+          ) : null}
+          {kind === "Ingress" ? (
+            <KubernetesIngressMutations
+              key={`${clusterId}/${resource.summary.namespace ?? ""}/${resource.summary.name}`}
+              clusterId={clusterId}
+              clusterName={clusterName}
+              resource={resource}
+              canWrite={canWrite}
+              onReload={() => resourceQuery.refetch()}
+            />
+          ) : null}
 
           {resource.annotations &&
           Object.keys(resource.annotations).length > 0 ? (
