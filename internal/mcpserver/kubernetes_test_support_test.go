@@ -1,20 +1,30 @@
 package mcpserver
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/orvice/neo-line/internal/k8s"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/serializer"
+	clientscheme "k8s.io/client-go/kubernetes/scheme"
 )
+
+// mcpCodecs decodes and encodes the objects the MCP fixture serves.
+var mcpCodecs = serializer.NewCodecFactory(clientscheme.Scheme)
 
 // Fixtures shared by the Kubernetes MCP tests. Every cluster is a local
 // httptest TLS server and every kubeconfig a temporary file with a fictional
@@ -51,6 +61,12 @@ func newFakeK8sServerNamed(t *testing.T, name string) *fakeK8sServer {
 		logBody, hasLog := s.logs[mcpLogKey(r.URL.Path, r.URL.Query().Get("previous"))]
 		s.mu.Unlock()
 
+		// Writes apply the resourceVersion precondition, so the write tools are
+		// tested against the same semantics a real API server enforces.
+		if r.Method == http.MethodPut {
+			s.handlePut(w, r)
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/log") && hasLog {
 			w.Header().Set("Content-Type", "text/plain")
 			_, _ = w.Write([]byte(logBody))
@@ -67,6 +83,142 @@ func newFakeK8sServerNamed(t *testing.T, name string) *fakeK8sServer {
 	}))
 	t.Cleanup(s.Close)
 	return s
+}
+
+// handlePut applies an update with the resourceVersion precondition.
+func (s *fakeK8sServer) handlePut(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		mcpWriteStatus(w, r, http.StatusBadRequest, "BadRequest", "unreadable body")
+		return
+	}
+	contentType := r.Header.Get("Content-Type")
+
+	s.mu.Lock()
+	storedRaw, hasStored := s.objects[r.URL.Path]
+	s.mu.Unlock()
+
+	if !hasStored {
+		mcpWriteStatus(w, r, http.StatusNotFound, "NotFound", "the server could not find the requested resource")
+		return
+	}
+
+	storedVersion := mcpStoredVersion(storedRaw)
+	if mcpSubmittedVersion(raw) != storedVersion {
+		mcpWriteStatus(w, r, http.StatusConflict, "Conflict",
+			"Operation cannot be fulfilled on the resource: the object has been modified; please apply your changes to the latest version and try again")
+		return
+	}
+
+	next := mcpNextVersion(storedVersion)
+	encoded, err := mcpRewriteVersion(raw, contentType, next)
+	if err != nil {
+		mcpWriteStatus(w, r, http.StatusInternalServerError, "InternalError", "cannot rewrite the submitted object")
+		return
+	}
+	storedJSON, err := mcpRewriteVersion(raw, "application/json", next)
+	if err != nil {
+		mcpWriteStatus(w, r, http.StatusInternalServerError, "InternalError", "cannot store the submitted object")
+		return
+	}
+
+	s.mu.Lock()
+	s.objects[r.URL.Path] = string(storedJSON)
+	s.mu.Unlock()
+
+	w.Header().Set("Content-Type", contentType)
+	_, _ = w.Write(encoded)
+}
+
+// mcpStoredVersion reads the version from a stored JSON object.
+func mcpStoredVersion(storedRaw string) string {
+	var stored map[string]any
+	if err := json.Unmarshal([]byte(storedRaw), &stored); err != nil {
+		return ""
+	}
+	meta, _ := stored["metadata"].(map[string]any)
+	version, _ := meta["resourceVersion"].(string)
+	return version
+}
+
+// mcpSubmittedVersion reads the version from a submitted body.
+func mcpSubmittedVersion(raw []byte) string {
+	obj, _, err := mcpCodecs.UniversalDeserializer().Decode(raw, nil, nil)
+	if err != nil {
+		return ""
+	}
+	meta, ok := obj.(metav1.Object)
+	if !ok {
+		return ""
+	}
+	return meta.GetResourceVersion()
+}
+
+// mcpRewriteVersion re-encodes the submitted object with a new version.
+func mcpRewriteVersion(raw []byte, outputContentType, version string) ([]byte, error) {
+	obj, _, err := mcpCodecs.UniversalDeserializer().Decode(raw, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	meta, ok := obj.(metav1.Object)
+	if !ok {
+		return nil, err
+	}
+	meta.SetResourceVersion(version)
+	runtimeObj, ok := obj.(runtime.Object)
+	if !ok {
+		return nil, err
+	}
+	info, ok := runtime.SerializerInfoForMediaType(mcpCodecs.SupportedMediaTypes(), outputContentType)
+	if !ok {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := info.Serializer.Encode(runtimeObj, &buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// mcpNextVersion produces a version that differs from the current one.
+func mcpNextVersion(current string) string {
+	var n int64
+	for _, r := range current {
+		if r < '0' || r > '9' {
+			return current + "-next"
+		}
+		n = n*10 + int64(r-'0')
+	}
+	if n == 0 {
+		return "101"
+	}
+	return strconv.FormatInt(n+1, 10)
+}
+
+// mcpWriteStatus writes a Status in the encoding that matches the request.
+func mcpWriteStatus(w http.ResponseWriter, r *http.Request, code int, reason, message string) {
+	status := &metav1.Status{
+		TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+		Status:   metav1.StatusFailure,
+		Message:  message,
+		Reason:   metav1.StatusReason(reason),
+		Code:     int32(code),
+	}
+	if strings.Contains(r.Header.Get("Content-Type"), "protobuf") {
+		info, ok := runtime.SerializerInfoForMediaType(mcpCodecs.SupportedMediaTypes(), "application/vnd.kubernetes.protobuf")
+		if ok {
+			var buf bytes.Buffer
+			if err := info.Serializer.Encode(status, &buf); err == nil {
+				w.Header().Set("Content-Type", "application/vnd.kubernetes.protobuf")
+				w.WriteHeader(code)
+				_, _ = w.Write(buf.Bytes())
+				return
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(status)
 }
 
 // mcpLogKey identifies one log stream.

@@ -48,6 +48,18 @@ const (
 	// KubernetesServiceGetPodLogsProcedure is the fully-qualified name of the KubernetesService's
 	// GetPodLogs RPC.
 	KubernetesServiceGetPodLogsProcedure = "/neoline.v1.KubernetesService/GetPodLogs"
+	// KubernetesServiceUpdateWorkloadImageProcedure is the fully-qualified name of the
+	// KubernetesService's UpdateWorkloadImage RPC.
+	KubernetesServiceUpdateWorkloadImageProcedure = "/neoline.v1.KubernetesService/UpdateWorkloadImage"
+	// KubernetesServiceScaleWorkloadProcedure is the fully-qualified name of the KubernetesService's
+	// ScaleWorkload RPC.
+	KubernetesServiceScaleWorkloadProcedure = "/neoline.v1.KubernetesService/ScaleWorkload"
+	// KubernetesServiceRestartWorkloadProcedure is the fully-qualified name of the KubernetesService's
+	// RestartWorkload RPC.
+	KubernetesServiceRestartWorkloadProcedure = "/neoline.v1.KubernetesService/RestartWorkload"
+	// KubernetesServiceUpdateIngressProcedure is the fully-qualified name of the KubernetesService's
+	// UpdateIngress RPC.
+	KubernetesServiceUpdateIngressProcedure = "/neoline.v1.KubernetesService/UpdateIngress"
 )
 
 // KubernetesServiceClient is a client for the neoline.v1.KubernetesService service.
@@ -57,6 +69,10 @@ type KubernetesServiceClient interface {
 	GetResource(context.Context, *connect.Request[v1.GetResourceRequest]) (*connect.Response[v1.GetResourceResponse], error)
 	ListResourceEvents(context.Context, *connect.Request[v1.ListResourceEventsRequest]) (*connect.Response[v1.ListResourceEventsResponse], error)
 	GetPodLogs(context.Context, *connect.Request[v1.GetPodLogsRequest]) (*connect.Response[v1.GetPodLogsResponse], error)
+	UpdateWorkloadImage(context.Context, *connect.Request[v1.UpdateWorkloadImageRequest]) (*connect.Response[v1.UpdateWorkloadImageResponse], error)
+	ScaleWorkload(context.Context, *connect.Request[v1.ScaleWorkloadRequest]) (*connect.Response[v1.ScaleWorkloadResponse], error)
+	RestartWorkload(context.Context, *connect.Request[v1.RestartWorkloadRequest]) (*connect.Response[v1.RestartWorkloadResponse], error)
+	UpdateIngress(context.Context, *connect.Request[v1.UpdateIngressRequest]) (*connect.Response[v1.UpdateIngressResponse], error)
 }
 
 // NewKubernetesServiceClient constructs a client for the neoline.v1.KubernetesService service. By
@@ -100,16 +116,44 @@ func NewKubernetesServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			connect.WithSchema(kubernetesServiceMethods.ByName("GetPodLogs")),
 			connect.WithClientOptions(opts...),
 		),
+		updateWorkloadImage: connect.NewClient[v1.UpdateWorkloadImageRequest, v1.UpdateWorkloadImageResponse](
+			httpClient,
+			baseURL+KubernetesServiceUpdateWorkloadImageProcedure,
+			connect.WithSchema(kubernetesServiceMethods.ByName("UpdateWorkloadImage")),
+			connect.WithClientOptions(opts...),
+		),
+		scaleWorkload: connect.NewClient[v1.ScaleWorkloadRequest, v1.ScaleWorkloadResponse](
+			httpClient,
+			baseURL+KubernetesServiceScaleWorkloadProcedure,
+			connect.WithSchema(kubernetesServiceMethods.ByName("ScaleWorkload")),
+			connect.WithClientOptions(opts...),
+		),
+		restartWorkload: connect.NewClient[v1.RestartWorkloadRequest, v1.RestartWorkloadResponse](
+			httpClient,
+			baseURL+KubernetesServiceRestartWorkloadProcedure,
+			connect.WithSchema(kubernetesServiceMethods.ByName("RestartWorkload")),
+			connect.WithClientOptions(opts...),
+		),
+		updateIngress: connect.NewClient[v1.UpdateIngressRequest, v1.UpdateIngressResponse](
+			httpClient,
+			baseURL+KubernetesServiceUpdateIngressProcedure,
+			connect.WithSchema(kubernetesServiceMethods.ByName("UpdateIngress")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // kubernetesServiceClient implements KubernetesServiceClient.
 type kubernetesServiceClient struct {
-	listClusters       *connect.Client[v1.ListClustersRequest, v1.ListClustersResponse]
-	listResources      *connect.Client[v1.ListResourcesRequest, v1.ListResourcesResponse]
-	getResource        *connect.Client[v1.GetResourceRequest, v1.GetResourceResponse]
-	listResourceEvents *connect.Client[v1.ListResourceEventsRequest, v1.ListResourceEventsResponse]
-	getPodLogs         *connect.Client[v1.GetPodLogsRequest, v1.GetPodLogsResponse]
+	listClusters        *connect.Client[v1.ListClustersRequest, v1.ListClustersResponse]
+	listResources       *connect.Client[v1.ListResourcesRequest, v1.ListResourcesResponse]
+	getResource         *connect.Client[v1.GetResourceRequest, v1.GetResourceResponse]
+	listResourceEvents  *connect.Client[v1.ListResourceEventsRequest, v1.ListResourceEventsResponse]
+	getPodLogs          *connect.Client[v1.GetPodLogsRequest, v1.GetPodLogsResponse]
+	updateWorkloadImage *connect.Client[v1.UpdateWorkloadImageRequest, v1.UpdateWorkloadImageResponse]
+	scaleWorkload       *connect.Client[v1.ScaleWorkloadRequest, v1.ScaleWorkloadResponse]
+	restartWorkload     *connect.Client[v1.RestartWorkloadRequest, v1.RestartWorkloadResponse]
+	updateIngress       *connect.Client[v1.UpdateIngressRequest, v1.UpdateIngressResponse]
 }
 
 // ListClusters calls neoline.v1.KubernetesService.ListClusters.
@@ -137,6 +181,26 @@ func (c *kubernetesServiceClient) GetPodLogs(ctx context.Context, req *connect.R
 	return c.getPodLogs.CallUnary(ctx, req)
 }
 
+// UpdateWorkloadImage calls neoline.v1.KubernetesService.UpdateWorkloadImage.
+func (c *kubernetesServiceClient) UpdateWorkloadImage(ctx context.Context, req *connect.Request[v1.UpdateWorkloadImageRequest]) (*connect.Response[v1.UpdateWorkloadImageResponse], error) {
+	return c.updateWorkloadImage.CallUnary(ctx, req)
+}
+
+// ScaleWorkload calls neoline.v1.KubernetesService.ScaleWorkload.
+func (c *kubernetesServiceClient) ScaleWorkload(ctx context.Context, req *connect.Request[v1.ScaleWorkloadRequest]) (*connect.Response[v1.ScaleWorkloadResponse], error) {
+	return c.scaleWorkload.CallUnary(ctx, req)
+}
+
+// RestartWorkload calls neoline.v1.KubernetesService.RestartWorkload.
+func (c *kubernetesServiceClient) RestartWorkload(ctx context.Context, req *connect.Request[v1.RestartWorkloadRequest]) (*connect.Response[v1.RestartWorkloadResponse], error) {
+	return c.restartWorkload.CallUnary(ctx, req)
+}
+
+// UpdateIngress calls neoline.v1.KubernetesService.UpdateIngress.
+func (c *kubernetesServiceClient) UpdateIngress(ctx context.Context, req *connect.Request[v1.UpdateIngressRequest]) (*connect.Response[v1.UpdateIngressResponse], error) {
+	return c.updateIngress.CallUnary(ctx, req)
+}
+
 // KubernetesServiceHandler is an implementation of the neoline.v1.KubernetesService service.
 type KubernetesServiceHandler interface {
 	ListClusters(context.Context, *connect.Request[v1.ListClustersRequest]) (*connect.Response[v1.ListClustersResponse], error)
@@ -144,6 +208,10 @@ type KubernetesServiceHandler interface {
 	GetResource(context.Context, *connect.Request[v1.GetResourceRequest]) (*connect.Response[v1.GetResourceResponse], error)
 	ListResourceEvents(context.Context, *connect.Request[v1.ListResourceEventsRequest]) (*connect.Response[v1.ListResourceEventsResponse], error)
 	GetPodLogs(context.Context, *connect.Request[v1.GetPodLogsRequest]) (*connect.Response[v1.GetPodLogsResponse], error)
+	UpdateWorkloadImage(context.Context, *connect.Request[v1.UpdateWorkloadImageRequest]) (*connect.Response[v1.UpdateWorkloadImageResponse], error)
+	ScaleWorkload(context.Context, *connect.Request[v1.ScaleWorkloadRequest]) (*connect.Response[v1.ScaleWorkloadResponse], error)
+	RestartWorkload(context.Context, *connect.Request[v1.RestartWorkloadRequest]) (*connect.Response[v1.RestartWorkloadResponse], error)
+	UpdateIngress(context.Context, *connect.Request[v1.UpdateIngressRequest]) (*connect.Response[v1.UpdateIngressResponse], error)
 }
 
 // NewKubernetesServiceHandler builds an HTTP handler from the service implementation. It returns
@@ -183,6 +251,30 @@ func NewKubernetesServiceHandler(svc KubernetesServiceHandler, opts ...connect.H
 		connect.WithSchema(kubernetesServiceMethods.ByName("GetPodLogs")),
 		connect.WithHandlerOptions(opts...),
 	)
+	kubernetesServiceUpdateWorkloadImageHandler := connect.NewUnaryHandler(
+		KubernetesServiceUpdateWorkloadImageProcedure,
+		svc.UpdateWorkloadImage,
+		connect.WithSchema(kubernetesServiceMethods.ByName("UpdateWorkloadImage")),
+		connect.WithHandlerOptions(opts...),
+	)
+	kubernetesServiceScaleWorkloadHandler := connect.NewUnaryHandler(
+		KubernetesServiceScaleWorkloadProcedure,
+		svc.ScaleWorkload,
+		connect.WithSchema(kubernetesServiceMethods.ByName("ScaleWorkload")),
+		connect.WithHandlerOptions(opts...),
+	)
+	kubernetesServiceRestartWorkloadHandler := connect.NewUnaryHandler(
+		KubernetesServiceRestartWorkloadProcedure,
+		svc.RestartWorkload,
+		connect.WithSchema(kubernetesServiceMethods.ByName("RestartWorkload")),
+		connect.WithHandlerOptions(opts...),
+	)
+	kubernetesServiceUpdateIngressHandler := connect.NewUnaryHandler(
+		KubernetesServiceUpdateIngressProcedure,
+		svc.UpdateIngress,
+		connect.WithSchema(kubernetesServiceMethods.ByName("UpdateIngress")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/neoline.v1.KubernetesService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case KubernetesServiceListClustersProcedure:
@@ -195,6 +287,14 @@ func NewKubernetesServiceHandler(svc KubernetesServiceHandler, opts ...connect.H
 			kubernetesServiceListResourceEventsHandler.ServeHTTP(w, r)
 		case KubernetesServiceGetPodLogsProcedure:
 			kubernetesServiceGetPodLogsHandler.ServeHTTP(w, r)
+		case KubernetesServiceUpdateWorkloadImageProcedure:
+			kubernetesServiceUpdateWorkloadImageHandler.ServeHTTP(w, r)
+		case KubernetesServiceScaleWorkloadProcedure:
+			kubernetesServiceScaleWorkloadHandler.ServeHTTP(w, r)
+		case KubernetesServiceRestartWorkloadProcedure:
+			kubernetesServiceRestartWorkloadHandler.ServeHTTP(w, r)
+		case KubernetesServiceUpdateIngressProcedure:
+			kubernetesServiceUpdateIngressHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -222,4 +322,20 @@ func (UnimplementedKubernetesServiceHandler) ListResourceEvents(context.Context,
 
 func (UnimplementedKubernetesServiceHandler) GetPodLogs(context.Context, *connect.Request[v1.GetPodLogsRequest]) (*connect.Response[v1.GetPodLogsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("neoline.v1.KubernetesService.GetPodLogs is not implemented"))
+}
+
+func (UnimplementedKubernetesServiceHandler) UpdateWorkloadImage(context.Context, *connect.Request[v1.UpdateWorkloadImageRequest]) (*connect.Response[v1.UpdateWorkloadImageResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("neoline.v1.KubernetesService.UpdateWorkloadImage is not implemented"))
+}
+
+func (UnimplementedKubernetesServiceHandler) ScaleWorkload(context.Context, *connect.Request[v1.ScaleWorkloadRequest]) (*connect.Response[v1.ScaleWorkloadResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("neoline.v1.KubernetesService.ScaleWorkload is not implemented"))
+}
+
+func (UnimplementedKubernetesServiceHandler) RestartWorkload(context.Context, *connect.Request[v1.RestartWorkloadRequest]) (*connect.Response[v1.RestartWorkloadResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("neoline.v1.KubernetesService.RestartWorkload is not implemented"))
+}
+
+func (UnimplementedKubernetesServiceHandler) UpdateIngress(context.Context, *connect.Request[v1.UpdateIngressRequest]) (*connect.Response[v1.UpdateIngressResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("neoline.v1.KubernetesService.UpdateIngress is not implemented"))
 }

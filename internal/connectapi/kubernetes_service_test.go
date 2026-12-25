@@ -1,19 +1,28 @@
 package connectapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/serializer"
+	clientscheme "k8s.io/client-go/kubernetes/scheme"
 
 	"connectrpc.com/connect"
 	"github.com/gin-gonic/gin"
@@ -529,7 +538,8 @@ func newConsoleFakeServer(t *testing.T) *consoleFakeServer {
 
 // newConsoleFakeServerNamed builds a fake Kubernetes API that serves the ten kinds
 // with content tagged by the cluster name, so a cross-cluster mix-up is visible in
-// the data.
+// the data. It also applies PUTs with the resourceVersion precondition, so the write
+// tests exercise the real client path.
 func newConsoleFakeServerNamed(t *testing.T, name string) *consoleFakeServer {
 	t.Helper()
 	s := &consoleFakeServer{name: name, objects: map[string]string{}, logs: map[string]string{}}
@@ -540,6 +550,10 @@ func newConsoleFakeServerNamed(t *testing.T, name string) *consoleFakeServer {
 		logBody, hasLog := s.logs[consoleLogKey(r.URL.Path, r.URL.Query().Get("previous"))]
 		s.mu.Unlock()
 
+		if r.Method == http.MethodPut {
+			s.handlePut(w, r)
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/log") && hasLog {
 			w.Header().Set("Content-Type", "text/plain")
 			_, _ = w.Write([]byte(logBody))
@@ -556,6 +570,146 @@ func newConsoleFakeServerNamed(t *testing.T, name string) *consoleFakeServer {
 	}))
 	t.Cleanup(s.Close)
 	return s
+}
+
+// handlePut applies an update with the resourceVersion precondition, mirroring the
+// domain package's fake. client-go negotiates protobuf, so the body is decoded and
+// re-encoded with the scheme the client uses.
+func (s *consoleFakeServer) handlePut(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeConsoleStatus(w, r, http.StatusBadRequest, "BadRequest", "unreadable body")
+		return
+	}
+	contentType := r.Header.Get("Content-Type")
+
+	s.mu.Lock()
+	storedRaw, hasStored := s.objects[r.URL.Path]
+	s.mu.Unlock()
+
+	if !hasStored {
+		writeConsoleStatus(w, r, http.StatusNotFound, "NotFound", "the server could not find the requested resource")
+		return
+	}
+
+	storedVersion := consoleStoredVersion(storedRaw)
+	incomingVersion := consoleSubmittedVersion(raw)
+	if incomingVersion != storedVersion {
+		writeConsoleStatus(w, r, http.StatusConflict, "Conflict",
+			"Operation cannot be fulfilled on the resource: the object has been modified; please apply your changes to the latest version and try again")
+		return
+	}
+
+	next := consoleNextVersion(storedVersion)
+	encoded, err := consoleRewriteVersion(raw, contentType, next)
+	if err != nil {
+		writeConsoleStatus(w, r, http.StatusInternalServerError, "InternalError", "cannot rewrite the submitted object")
+		return
+	}
+	// Store as JSON so a later GET can serve it regardless of the write encoding.
+	storedJSON, err := consoleRewriteVersion(raw, "application/json", next)
+	if err != nil {
+		writeConsoleStatus(w, r, http.StatusInternalServerError, "InternalError", "cannot store the submitted object")
+		return
+	}
+
+	s.mu.Lock()
+	s.objects[r.URL.Path] = string(storedJSON)
+	s.mu.Unlock()
+
+	w.Header().Set("Content-Type", contentType)
+	_, _ = w.Write(encoded)
+}
+
+// consoleStoredVersion reads the version from a stored JSON object.
+func consoleStoredVersion(storedRaw string) string {
+	var stored map[string]any
+	if err := json.Unmarshal([]byte(storedRaw), &stored); err != nil {
+		return ""
+	}
+	meta, _ := stored["metadata"].(map[string]any)
+	version, _ := meta["resourceVersion"].(string)
+	return version
+}
+
+// consoleSubmittedVersion reads the version from a submitted body.
+func consoleSubmittedVersion(raw []byte) string {
+	obj, _, err := consoleCodecs.UniversalDeserializer().Decode(raw, nil, nil)
+	if err != nil {
+		return ""
+	}
+	meta, ok := obj.(metav1.Object)
+	if !ok {
+		return ""
+	}
+	return meta.GetResourceVersion()
+}
+
+// consoleRewriteVersion re-encodes the submitted object with a new version.
+func consoleRewriteVersion(raw []byte, outputContentType, version string) ([]byte, error) {
+	obj, _, err := consoleCodecs.UniversalDeserializer().Decode(raw, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	meta, ok := obj.(metav1.Object)
+	if !ok {
+		return nil, errNoMetadata
+	}
+	meta.SetResourceVersion(version)
+	runtimeObj, ok := obj.(runtime.Object)
+	if !ok {
+		return nil, errNoMetadata
+	}
+	info, ok := runtime.SerializerInfoForMediaType(consoleCodecs.SupportedMediaTypes(), outputContentType)
+	if !ok {
+		return nil, errNoMetadata
+	}
+	var buf bytes.Buffer
+	if err := info.Serializer.Encode(runtimeObj, &buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// consoleNextVersion produces a version that differs from the current one.
+func consoleNextVersion(current string) string {
+	var n int64
+	for _, r := range current {
+		if r < '0' || r > '9' {
+			return current + "-next"
+		}
+		n = n*10 + int64(r-'0')
+	}
+	if n == 0 {
+		return "101"
+	}
+	return strconv.FormatInt(n+1, 10)
+}
+
+// writeConsoleStatus writes a Status in the encoding that matches the request.
+func writeConsoleStatus(w http.ResponseWriter, r *http.Request, code int, reason, message string) {
+	status := &metav1.Status{
+		TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+		Status:   metav1.StatusFailure,
+		Message:  message,
+		Reason:   metav1.StatusReason(reason),
+		Code:     int32(code),
+	}
+	if strings.Contains(r.Header.Get("Content-Type"), "protobuf") {
+		info, ok := runtime.SerializerInfoForMediaType(consoleCodecs.SupportedMediaTypes(), "application/vnd.kubernetes.protobuf")
+		if ok {
+			var buf bytes.Buffer
+			if err := info.Serializer.Encode(status, &buf); err == nil {
+				w.Header().Set("Content-Type", "application/vnd.kubernetes.protobuf")
+				w.WriteHeader(code)
+				_, _ = w.Write(buf.Bytes())
+				return
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(status)
 }
 
 // consoleLogKey identifies one log stream.
@@ -613,3 +767,9 @@ users:
 	}
 	return path
 }
+
+// consoleCodecs decodes and encodes the objects the console fixture serves.
+var consoleCodecs = serializer.NewCodecFactory(clientscheme.Scheme)
+
+// errNoMetadata reports an object that could not be handled.
+var errNoMetadata = errors.New("object has no metadata or no serializer is available")

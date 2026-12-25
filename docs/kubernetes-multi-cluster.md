@@ -14,13 +14,15 @@
 - MCP 工具 `k8s_list_clusters`。
 - K8s 领域操作的统一审计元数据。
 - 10 类资源的列表与详情、Workload→Pod 关联、关联 Events、Pod 当前/上次容器日志（T2）。
+- Deployment/StatefulSet/DaemonSet 的改镜像、扩缩容（DaemonSet 除外）与滚动重启；现有 Ingress 的路由与 TLS 引用替换；`resource_version` 乐观并发校验、提交后回读与手动恢复闭环（T3）。
 
 本页同时覆盖 T2 的资源只读查询、关联 Events 与 Pod 容器日志（见「资源只读查询」一节）。
 
+本页还覆盖 T3 的临时修改能力、乐观并发校验、提交后状态回读与手动恢复闭环（见「临时修改」一节）。
+
 仍未实现（后续阶段）：
 
-- Workload 与现有 Ingress 的临时修改、`resource_version` 并发校验、回读与 rollout（T3）。
-- 管理控制台 Kubernetes 页面（T4 / T5）。
+- 管理控制台 Kubernetes 页面与写操作确认弹窗（T4 / T5）。
 
 ## 部署配置
 
@@ -214,6 +216,73 @@ Workload 详情额外返回 `related_pods`，用于从失败的 Workload 直接�
 
 四个读取 RPC 均只要求 `read`，因此 `k8s_viewer` 可用。MCP 工具的 `cluster_id` 是 schema 必填项，缺失时在进入 handler 前即被拒绝。
 
+## 临时修改（T3）
+
+### 支持的操作
+
+| 资源 | 改镜像 | 扩缩容 | 滚动重启 |
+| --- | --- | --- | --- |
+| `Deployment` | 是 | 是 | 是 |
+| `StatefulSet` | 是 | 是 | 是 |
+| `DaemonSet` | 是 | **否**（副本数由节点数决定） | 是 |
+| `Ingress` | — | — | — （改为路由/TLS 替换） |
+
+写操作**只覆盖这四类资源**。读支持 10 类，写只支持 4 类，差异是有意的：其余类型的写不在首版范围内，调用会得到明确的 `ErrWriteKindUnsupported`。
+
+- **改镜像**：`container_name` 必须存在于 Pod 模板；只改该容器的 `image`，模板其余字段逐字节保留。
+- **扩缩容**：`replicas` 取值 0–1000；DaemonSet 明确拒绝（`ErrScaleDaemonSet`），因为接受一个会被控制器忽略的值比拒绝更糟。
+- **滚动重启**：写入 `spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"]`，与 `kubectl rollout restart` 同一机制，因此 GitOps 控制器看到的是普通 spec 变更。
+- **Ingress 路由替换**：`rules` 整体替换 `spec.rules`，`tls` 整体替换 `spec.tls`。**只改这两个字段**——`ingressClassName`、`annotations`、`labels`、默认后端与 owner references 都因为仍是服务端读到的值而保留。TLS 只写 Secret **引用名**，从不读取 Secret 内容。不支持创建或删除 Ingress：对象不存在返回 `ErrResourceNotFound`。
+
+### 并发控制（决策 3：`resource_version` 必填）
+
+每次写都必须携带 `resource_version`，缺失即 `ErrResourceVersionRequired`。写入流程是：
+
+1. 读取对象；
+2. 比对调用方版本与服务端版本（不一致 → `ConflictError`，附当前版本）；
+3. 在**读到的对象副本**上就地修改；
+4. 带版本前置条件提交 Update；
+5. 回读对象并同时报告受理结果与当前状态。
+
+第 2 步给出精确、廉价的冲突信息；第 4 步才是真正的并发保证——当另一个写入者在上面的读与写之间提交时，API Server 返回 `409 Conflict`，本模块同样翻译成 `ConflictError` 并附上回读到的当前版本。**任何情况下都不会自动重试或静默覆盖**。
+
+Connect 侧冲突映射为 `CodeAborted`（并发前置条件失败的标准码）。
+
+### API 受理 vs 当前状态
+
+响应显式分成两半：
+
+- `accepted` + 写后的 `resource_version` / `generation`：API Server **已受理**这次变更。
+- `object`：立即回读的对象，字段是**当前已存储**的状态。
+- `rollout`（仅 Workload）：回读时的 `desired` / `updated` / `ready` / `available` 副本数与 `rollout_status`，以及 `generation` 与 `observed_generation` 的对比——后者落后说明控制器尚未观察到变更。
+- `traffic_verified` **恒为 false**，并在 `note` 中说明：本 API 从不声称请求流量已切换，也不声称 rollout 已完成。操作者需自行验证。
+
+### 入口
+
+| 操作 | Connect RPC | MCP 工具 |
+| --- | --- | --- |
+| 改镜像 | `UpdateWorkloadImage` | `k8s_update_workload_image` |
+| 扩缩容 | `ScaleWorkload` | `k8s_scale_workload` |
+| 滚动重启 | `RestartWorkload` | `k8s_restart_workload` |
+| Ingress 路由 | `UpdateIngress` | `k8s_update_ingress` |
+
+四个写 RPC 均要求 `write`，因此 `k8s_viewer` 与只读 MCP Token 会被拒绝。MCP 写工具是**单次调用即完成**校验、提交、回读与审计，没有额外的确认步骤——确认由调用方在读到对象与 `resource_version` 时完成。
+
+### 审计与手动恢复
+
+每次写（成功、冲突、参数错误、越权）都记录一行审计：操作者、来源（`api`/`mcp`）、集群、namespace、资源类型与名称、操作、`before` / `after`、结果（`accepted` / `rejected`）。
+
+`before` / `after` 是 `field=value; field=value` 形式的字符串，例如：
+
+```
+before: containers[app].image=ghcr.io/example/api:v1
+after:  containers[app].image=ghcr.io/example/api:v2
+```
+
+Ingress 的变更把整条路由渲染成可比较的字符串，例如 `host=air.example.test;path=/api(Prefix)->api:80 | tls=air.example.test->air-tls-secret`。这个格式的**全部用途就是手动恢复**：操作者从审计页读出 `before`，重新读取对象拿到当前 `resource_version`，再把原值提交回去即可。集成测试 `TestManualRecoveryOfWorkloadImage` / `...Replicas` / `...IngressRoute` 正是这样做的——解析审计行、按原值提交、回读确认。
+
+审计中的值来自响应已经暴露的脱敏字段，因此审计行不可能比响应持有更多信息；凭据、kubeconfig 与 Secret 内容都不会出现。
+
 ## 审计
 
 Kubernetes 操作复用既有 `audit_logs` 集合与 `SaveAuditLog`，写入规范化元数据：
@@ -234,6 +303,8 @@ Kubernetes 操作复用既有 `audit_logs` 集合与 `SaveAuditLog`，写入规�
 | `bytes` / `truncated` | 日志读取返回的字节数与是否被截断 |
 | `resource_uid` | 详情读取的对象 UID |
 | `related_pods` | Workload 详情解析到的关联 Pod 数量 |
+| `before` / `after` | 写操作的规范化前后值（`field=value` 形式） |
+| `result` | `accepted` 或 `rejected` |
 
 `resource_type` 固定为 `kubernetes_cluster`，`resource_id` 为集群 id。被拒绝的调用同样记录：谁能看到哪些集群、谁尝试了被拒的操作，正是运维需要的证据。
 
@@ -263,6 +334,14 @@ T2 的双模拟集群夹具（`internal/k8s/fixture_test.go`）在 `air` 与 `ti
 - 注解过滤双向用例：允许列表内的运维注解保留，配置材料类 key（含允许前缀下的 `token` / `secret` / `last-applied-configuration`）丢弃。
 - 日志字节上限在**读取时**生效（用一个记录消费字节数的 reader 证明，而非只断言返回长度）。
 - 参数边界（缺 `cluster_id` / 缺 `namespace` / 集群级带 `namespace` / 未知类型 / 未知集群）均不触达集群。
+
+T3 的写测试使用同一个双集群夹具，但夹具的假 API Server 会**真的执行 PUT 并校验 `resourceVersion` 前置条件**（与真实 API Server 一致，含 protobuf 编解码），因此冲突用例走的是真实路径而不只是本模块自己的版本比对。覆盖：
+
+- 四类写操作 × 两套入口；`air` 写入不影响 `tiger`（同版本、同镜像、且 tiger **零写入**）。
+- 两条冲突路径：调用方版本过期（本地比对）与 API Server 返回 `409`（模拟竞态）。两者都返回 `ConflictError` 并附当前版本，且远端对象保持不变。
+- 缺 `resource_version`、未知容器、非法副本数、DaemonSet 扩缩容、非法 Ingress 路由（无规则 / 无 path / 非法 pathType / 无后端 / 同时给端口号与名 / 非法 host / TLS 无 secretName）全部在触达集群前拒绝。
+- Ingress 字段保留：`ingressClassName`、`labels` 在路由替换后仍在（并断言集群侧存储值，而不只是响应）。
+- 手动恢复闭环：从审计行解析 `before`、按原值重新提交、回读确认，Workload 镜像、副本数与 Ingress 路由各验证一次。
 
 测试样本中的 token 与 CA 均为虚构标记值，`httptest` 服务器使用自签证书；不连接任何真实集群。
 

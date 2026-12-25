@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file neoline/v1/kubernetes.proto.
  */
 export const file_neoline_v1_kubernetes: GenFile = /*@__PURE__*/
-  fileDesc("ChtuZW9saW5lL3YxL2t1YmVybmV0ZXMucHJvdG8SCm5lb2xpbmUudjEiQgoRS3ViZXJuZXRlc0NsdXN0ZXISCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRITCgtzZXJ2ZXJfaG9zdBgDIAEoCSIVChNMaXN0Q2x1c3RlcnNSZXF1ZXN0IkcKFExpc3RDbHVzdGVyc1Jlc3BvbnNlEi8KCGNsdXN0ZXJzGAEgAygLMh0ubmVvbGluZS52MS5LdWJlcm5ldGVzQ2x1c3RlciLaAgoZS3ViZXJuZXRlc1Jlc291cmNlU3VtbWFyeRIMCgRraW5kGAEgASgJEgwKBG5hbWUYAiABKAkSEQoJbmFtZXNwYWNlGAMgASgJEgsKA3VpZBgEIAEoCRIYChByZXNvdXJjZV92ZXJzaW9uGAUgASgJEhIKCmdlbmVyYXRpb24YBiABKAMSLgoKY3JlYXRlZF9hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASQQoGbGFiZWxzGAggAygLMjEubmVvbGluZS52MS5LdWJlcm5ldGVzUmVzb3VyY2VTdW1tYXJ5LkxhYmVsc0VudHJ5Eg4KBnN0YXR1cxgJIAEoCRIOCgZpbWFnZXMYCiADKAkSEQoJbm9kZV9uYW1lGAsgASgJGi0KC0xhYmVsc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEidwoTS3ViZXJuZXRlc0NvbnRhaW5lchIMCgRuYW1lGAEgASgJEg0KBWltYWdlGAIgASgJEg0KBXJlYWR5GAMgASgIEhUKDXJlc3RhcnRfY291bnQYBCABKAUSDQoFc3RhdGUYBSABKAkSDgoGcmVhc29uGAYgASgJIlcKFkt1YmVybmV0ZXNQb2RDb25kaXRpb24SDAoEdHlwZRgBIAEoCRIOCgZzdGF0dXMYAiABKAkSDgoGcmVhc29uGAMgASgJEg8KB21lc3NhZ2UYBCABKAki8wEKGEt1YmVybmV0ZXNXb3JrbG9hZERldGFpbBIzCgpjb250YWluZXJzGAEgAygLMh8ubmVvbGluZS52MS5LdWJlcm5ldGVzQ29udGFpbmVyEhgKEGRlc2lyZWRfcmVwbGljYXMYAiABKAUSFgoOcmVhZHlfcmVwbGljYXMYAyABKAUSGgoSYXZhaWxhYmxlX3JlcGxpY2FzGAQgASgFEhgKEHVwZGF0ZWRfcmVwbGljYXMYBSABKAUSEAoIc3RyYXRlZ3kYBiABKAkSEAoIc2VsZWN0b3IYByABKAkSFgoOcm9sbG91dF9zdGF0dXMYCCABKAki0QIKE0t1YmVybmV0ZXNQb2REZXRhaWwSDQoFcGhhc2UYASABKAkSEQoJbm9kZV9uYW1lGAIgASgJEg4KBnBvZF9pcBgDIAEoCRIPCgdob3N0X2lwGAQgASgJEjMKCmNvbnRhaW5lcnMYBSADKAsyHy5uZW9saW5lLnYxLkt1YmVybmV0ZXNDb250YWluZXISOAoPaW5pdF9jb250YWluZXJzGAYgAygLMh8ubmVvbGluZS52MS5LdWJlcm5ldGVzQ29udGFpbmVyEjYKCmNvbmRpdGlvbnMYByADKAsyIi5uZW9saW5lLnYxLkt1YmVybmV0ZXNQb2RDb25kaXRpb24SEQoJcW9zX2NsYXNzGAggASgJEhUKDXJlc3RhcnRfY291bnQYCSABKAUSEgoKb3duZXJfa2luZBgKIAEoCRISCgpvd25lcl9uYW1lGAsgASgJIm0KFUt1YmVybmV0ZXNTZXJ2aWNlUG9ydBIMCgRuYW1lGAEgASgJEhAKCHByb3RvY29sGAIgASgJEgwKBHBvcnQYAyABKAUSEwoLdGFyZ2V0X3BvcnQYBCABKAUSEQoJbm9kZV9wb3J0GAUgASgFIpgCChdLdWJlcm5ldGVzU2VydmljZURldGFpbBIMCgR0eXBlGAEgASgJEhIKCmNsdXN0ZXJfaXAYAiABKAkSFAoMZXh0ZXJuYWxfaXBzGAMgAygJEjAKBXBvcnRzGAQgAygLMiEubmVvbGluZS52MS5LdWJlcm5ldGVzU2VydmljZVBvcnQSQwoIc2VsZWN0b3IYBSADKAsyMS5uZW9saW5lLnYxLkt1YmVybmV0ZXNTZXJ2aWNlRGV0YWlsLlNlbGVjdG9yRW50cnkSHQoVbG9hZF9iYWxhbmNlcl9pbmdyZXNzGAYgAygJGi8KDVNlbGVjdG9yRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJhChhLdWJlcm5ldGVzSW5ncmVzc0JhY2tlbmQSFAoMc2VydmljZV9uYW1lGAEgASgJEhQKDHNlcnZpY2VfcG9ydBgCIAEoBRIZChFzZXJ2aWNlX3BvcnRfbmFtZRgDIAEoCSJvChVLdWJlcm5ldGVzSW5ncmVzc1BhdGgSDAoEcGF0aBgBIAEoCRIRCglwYXRoX3R5cGUYAiABKAkSNQoHYmFja2VuZBgDIAEoCzIkLm5lb2xpbmUudjEuS3ViZXJuZXRlc0luZ3Jlc3NCYWNrZW5kIlcKFUt1YmVybmV0ZXNJbmdyZXNzUnVsZRIMCgRob3N0GAEgASgJEjAKBXBhdGhzGAIgAygLMiEubmVvbGluZS52MS5LdWJlcm5ldGVzSW5ncmVzc1BhdGgiOgoUS3ViZXJuZXRlc0luZ3Jlc3NUTFMSDQoFaG9zdHMYASADKAkSEwoLc2VjcmV0X25hbWUYAiABKAkitQEKF0t1YmVybmV0ZXNJbmdyZXNzRGV0YWlsEhoKEmluZ3Jlc3NfY2xhc3NfbmFtZRgBIAEoCRIwCgVydWxlcxgCIAMoCzIhLm5lb2xpbmUudjEuS3ViZXJuZXRlc0luZ3Jlc3NSdWxlEi0KA3RscxgDIAMoCzIgLm5lb2xpbmUudjEuS3ViZXJuZXRlc0luZ3Jlc3NUTFMSHQoVbG9hZF9iYWxhbmNlcl9pbmdyZXNzGAQgAygJIlgKF0t1YmVybmV0ZXNOb2RlQ29uZGl0aW9uEgwKBHR5cGUYASABKAkSDgoGc3RhdHVzGAIgASgJEg4KBnJlYXNvbhgDIAEoCRIPCgdtZXNzYWdlGAQgASgJIjYKFUt1YmVybmV0ZXNOb2RlQWRkcmVzcxIMCgR0eXBlGAEgASgJEg8KB2FkZHJlc3MYAiABKAkitwIKFEt1YmVybmV0ZXNOb2RlRGV0YWlsEg0KBXJlYWR5GAEgASgIEhcKD2t1YmVsZXRfdmVyc2lvbhgCIAEoCRIQCghvc19pbWFnZRgDIAEoCRIZChFjb250YWluZXJfcnVudGltZRgEIAEoCRI3Cgpjb25kaXRpb25zGAUgAygLMiMubmVvbGluZS52MS5LdWJlcm5ldGVzTm9kZUNvbmRpdGlvbhI0CglhZGRyZXNzZXMYBiADKAsyIS5uZW9saW5lLnYxLkt1YmVybmV0ZXNOb2RlQWRkcmVzcxIUCgxjYXBhY2l0eV9jcHUYByABKAkSFwoPY2FwYWNpdHlfbWVtb3J5GAggASgJEhUKDWNhcGFjaXR5X3BvZHMYCSABKAkSFQoNdW5zY2hlZHVsYWJsZRgKIAEoCCIqChlLdWJlcm5ldGVzTmFtZXNwYWNlRGV0YWlsEg0KBXBoYXNlGAEgASgJItcBChNLdWJlcm5ldGVzSm9iRGV0YWlsEg4KBmFjdGl2ZRgBIAEoBRIRCglzdWNjZWVkZWQYAiABKAUSDgoGZmFpbGVkGAMgASgFEhMKC2NvbXBsZXRpb25zGAQgASgFEhMKC3BhcmFsbGVsaXNtGAUgASgFEi4KCnN0YXJ0X3RpbWUYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjMKD2NvbXBsZXRpb25fdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiswEKF0t1YmVybmV0ZXNDcm9uSm9iRGV0YWlsEhAKCHNjaGVkdWxlGAEgASgJEhEKCXRpbWVfem9uZRgCIAEoCRIPCgdzdXNwZW5kGAMgASgIEhoKEmNvbmN1cnJlbmN5X3BvbGljeRgEIAEoCRI2ChJsYXN0X3NjaGVkdWxlX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBmFjdGl2ZRgGIAEoBSKpBQoSS3ViZXJuZXRlc1Jlc291cmNlEjYKB3N1bW1hcnkYASABKAsyJS5uZW9saW5lLnYxLkt1YmVybmV0ZXNSZXNvdXJjZVN1bW1hcnkSRAoLYW5ub3RhdGlvbnMYAiADKAsyLy5uZW9saW5lLnYxLkt1YmVybmV0ZXNSZXNvdXJjZS5Bbm5vdGF0aW9uc0VudHJ5EjYKCHdvcmtsb2FkGAMgASgLMiQubmVvbGluZS52MS5LdWJlcm5ldGVzV29ya2xvYWREZXRhaWwSLAoDcG9kGAQgASgLMh8ubmVvbGluZS52MS5LdWJlcm5ldGVzUG9kRGV0YWlsEjQKB3NlcnZpY2UYBSABKAsyIy5uZW9saW5lLnYxLkt1YmVybmV0ZXNTZXJ2aWNlRGV0YWlsEjQKB2luZ3Jlc3MYBiABKAsyIy5uZW9saW5lLnYxLkt1YmVybmV0ZXNJbmdyZXNzRGV0YWlsEi4KBG5vZGUYByABKAsyIC5uZW9saW5lLnYxLkt1YmVybmV0ZXNOb2RlRGV0YWlsEj0KDm5hbWVzcGFjZV9pbmZvGAggASgLMiUubmVvbGluZS52MS5LdWJlcm5ldGVzTmFtZXNwYWNlRGV0YWlsEiwKA2pvYhgJIAEoCzIfLm5lb2xpbmUudjEuS3ViZXJuZXRlc0pvYkRldGFpbBI1Cghjcm9uX2pvYhgKIAEoCzIjLm5lb2xpbmUudjEuS3ViZXJuZXRlc0Nyb25Kb2JEZXRhaWwSOwoMcmVsYXRlZF9wb2RzGAsgAygLMiUubmVvbGluZS52MS5LdWJlcm5ldGVzUmVzb3VyY2VTdW1tYXJ5GjIKEEFubm90YXRpb25zRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJyChRMaXN0UmVzb3VyY2VzUmVxdWVzdBISCgpjbHVzdGVyX2lkGAEgASgJEgwKBGtpbmQYAiABKAkSEQoJbmFtZXNwYWNlGAMgASgJEhEKCXBhZ2Vfc2l6ZRgEIAEoDRISCgpwYWdlX3Rva2VuGAUgASgJImoKFUxpc3RSZXNvdXJjZXNSZXNwb25zZRI4CglyZXNvdXJjZXMYASADKAsyJS5uZW9saW5lLnYxLkt1YmVybmV0ZXNSZXNvdXJjZVN1bW1hcnkSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIlcKEkdldFJlc291cmNlUmVxdWVzdBISCgpjbHVzdGVyX2lkGAEgASgJEgwKBGtpbmQYAiABKAkSEQoJbmFtZXNwYWNlGAMgASgJEgwKBG5hbWUYBCABKAkiRwoTR2V0UmVzb3VyY2VSZXNwb25zZRIwCghyZXNvdXJjZRgBIAEoCzIeLm5lb2xpbmUudjEuS3ViZXJuZXRlc1Jlc291cmNlIsgCCg9LdWJlcm5ldGVzRXZlbnQSEQoJbmFtZXNwYWNlGAEgASgJEgwKBHR5cGUYAiABKAkSDgoGcmVhc29uGAMgASgJEg8KB21lc3NhZ2UYBCABKAkSDQoFY291bnQYBSABKAUSMwoPZmlyc3RfdGltZXN0YW1wGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIyCg5sYXN0X3RpbWVzdGFtcBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFQoNaW52b2x2ZWRfa2luZBgIIAEoCRIaChJpbnZvbHZlZF9uYW1lc3BhY2UYCSABKAkSFQoNaW52b2x2ZWRfbmFtZRgKIAEoCRIUCgxpbnZvbHZlZF91aWQYCyABKAkSGwoTcmVwb3J0aW5nX2NvbXBvbmVudBgMIAEoCSKSAQoZTGlzdFJlc291cmNlRXZlbnRzUmVxdWVzdBISCgpjbHVzdGVyX2lkGAEgASgJEgwKBGtpbmQYAiABKAkSDAoEbmFtZRgDIAEoCRIRCgluYW1lc3BhY2UYBCABKAkSCwoDdWlkGAUgASgJEhEKCXBhZ2Vfc2l6ZRgGIAEoDRISCgpwYWdlX3Rva2VuGAcgASgJImIKGkxpc3RSZXNvdXJjZUV2ZW50c1Jlc3BvbnNlEisKBmV2ZW50cxgBIAMoCzIbLm5lb2xpbmUudjEuS3ViZXJuZXRlc0V2ZW50EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSKcAQoRR2V0UG9kTG9nc1JlcXVlc3QSEgoKY2x1c3Rlcl9pZBgBIAEoCRIRCgluYW1lc3BhY2UYAiABKAkSEAoIcG9kX25hbWUYAyABKAkSEQoJY29udGFpbmVyGAQgASgJEhAKCHByZXZpb3VzGAUgASgIEhIKCnRhaWxfbGluZXMYBiABKA0SFQoNc2luY2Vfc2Vjb25kcxgHIAEoAyKWAQoSR2V0UG9kTG9nc1Jlc3BvbnNlEhAKCHBvZF9uYW1lGAEgASgJEhEKCWNvbnRhaW5lchgCIAEoCRIQCghwcmV2aW91cxgDIAEoCBIPCgdjb250ZW50GAQgASgJEhEKCXRydW5jYXRlZBgFIAEoCBIRCglieXRlX3NpemUYBiABKAMSEgoKbGluZV9jb3VudBgHIAEoBTLIAwoRS3ViZXJuZXRlc1NlcnZpY2USUwoMTGlzdENsdXN0ZXJzEh8ubmVvbGluZS52MS5MaXN0Q2x1c3RlcnNSZXF1ZXN0GiAubmVvbGluZS52MS5MaXN0Q2x1c3RlcnNSZXNwb25zZSIAElYKDUxpc3RSZXNvdXJjZXMSIC5uZW9saW5lLnYxLkxpc3RSZXNvdXJjZXNSZXF1ZXN0GiEubmVvbGluZS52MS5MaXN0UmVzb3VyY2VzUmVzcG9uc2UiABJQCgtHZXRSZXNvdXJjZRIeLm5lb2xpbmUudjEuR2V0UmVzb3VyY2VSZXF1ZXN0Gh8ubmVvbGluZS52MS5HZXRSZXNvdXJjZVJlc3BvbnNlIgASZQoSTGlzdFJlc291cmNlRXZlbnRzEiUubmVvbGluZS52MS5MaXN0UmVzb3VyY2VFdmVudHNSZXF1ZXN0GiYubmVvbGluZS52MS5MaXN0UmVzb3VyY2VFdmVudHNSZXNwb25zZSIAEk0KCkdldFBvZExvZ3MSHS5uZW9saW5lLnYxLkdldFBvZExvZ3NSZXF1ZXN0Gh4ubmVvbGluZS52MS5HZXRQb2RMb2dzUmVzcG9uc2UiAEI7WjlnaXRodWIuY29tL29ydmljZS9uZW8tbGluZS9wa2cvcHJvdG8vbmVvbGluZS92MTtuZW9saW5ldjFiBnByb3RvMw", [file_google_protobuf_timestamp]);
+  fileDesc("ChtuZW9saW5lL3YxL2t1YmVybmV0ZXMucHJvdG8SCm5lb2xpbmUudjEiQgoRS3ViZXJuZXRlc0NsdXN0ZXISCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRITCgtzZXJ2ZXJfaG9zdBgDIAEoCSIVChNMaXN0Q2x1c3RlcnNSZXF1ZXN0IkcKFExpc3RDbHVzdGVyc1Jlc3BvbnNlEi8KCGNsdXN0ZXJzGAEgAygLMh0ubmVvbGluZS52MS5LdWJlcm5ldGVzQ2x1c3RlciLaAgoZS3ViZXJuZXRlc1Jlc291cmNlU3VtbWFyeRIMCgRraW5kGAEgASgJEgwKBG5hbWUYAiABKAkSEQoJbmFtZXNwYWNlGAMgASgJEgsKA3VpZBgEIAEoCRIYChByZXNvdXJjZV92ZXJzaW9uGAUgASgJEhIKCmdlbmVyYXRpb24YBiABKAMSLgoKY3JlYXRlZF9hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASQQoGbGFiZWxzGAggAygLMjEubmVvbGluZS52MS5LdWJlcm5ldGVzUmVzb3VyY2VTdW1tYXJ5LkxhYmVsc0VudHJ5Eg4KBnN0YXR1cxgJIAEoCRIOCgZpbWFnZXMYCiADKAkSEQoJbm9kZV9uYW1lGAsgASgJGi0KC0xhYmVsc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEidwoTS3ViZXJuZXRlc0NvbnRhaW5lchIMCgRuYW1lGAEgASgJEg0KBWltYWdlGAIgASgJEg0KBXJlYWR5GAMgASgIEhUKDXJlc3RhcnRfY291bnQYBCABKAUSDQoFc3RhdGUYBSABKAkSDgoGcmVhc29uGAYgASgJIlcKFkt1YmVybmV0ZXNQb2RDb25kaXRpb24SDAoEdHlwZRgBIAEoCRIOCgZzdGF0dXMYAiABKAkSDgoGcmVhc29uGAMgASgJEg8KB21lc3NhZ2UYBCABKAki8wEKGEt1YmVybmV0ZXNXb3JrbG9hZERldGFpbBIzCgpjb250YWluZXJzGAEgAygLMh8ubmVvbGluZS52MS5LdWJlcm5ldGVzQ29udGFpbmVyEhgKEGRlc2lyZWRfcmVwbGljYXMYAiABKAUSFgoOcmVhZHlfcmVwbGljYXMYAyABKAUSGgoSYXZhaWxhYmxlX3JlcGxpY2FzGAQgASgFEhgKEHVwZGF0ZWRfcmVwbGljYXMYBSABKAUSEAoIc3RyYXRlZ3kYBiABKAkSEAoIc2VsZWN0b3IYByABKAkSFgoOcm9sbG91dF9zdGF0dXMYCCABKAki0QIKE0t1YmVybmV0ZXNQb2REZXRhaWwSDQoFcGhhc2UYASABKAkSEQoJbm9kZV9uYW1lGAIgASgJEg4KBnBvZF9pcBgDIAEoCRIPCgdob3N0X2lwGAQgASgJEjMKCmNvbnRhaW5lcnMYBSADKAsyHy5uZW9saW5lLnYxLkt1YmVybmV0ZXNDb250YWluZXISOAoPaW5pdF9jb250YWluZXJzGAYgAygLMh8ubmVvbGluZS52MS5LdWJlcm5ldGVzQ29udGFpbmVyEjYKCmNvbmRpdGlvbnMYByADKAsyIi5uZW9saW5lLnYxLkt1YmVybmV0ZXNQb2RDb25kaXRpb24SEQoJcW9zX2NsYXNzGAggASgJEhUKDXJlc3RhcnRfY291bnQYCSABKAUSEgoKb3duZXJfa2luZBgKIAEoCRISCgpvd25lcl9uYW1lGAsgASgJIm0KFUt1YmVybmV0ZXNTZXJ2aWNlUG9ydBIMCgRuYW1lGAEgASgJEhAKCHByb3RvY29sGAIgASgJEgwKBHBvcnQYAyABKAUSEwoLdGFyZ2V0X3BvcnQYBCABKAUSEQoJbm9kZV9wb3J0GAUgASgFIpgCChdLdWJlcm5ldGVzU2VydmljZURldGFpbBIMCgR0eXBlGAEgASgJEhIKCmNsdXN0ZXJfaXAYAiABKAkSFAoMZXh0ZXJuYWxfaXBzGAMgAygJEjAKBXBvcnRzGAQgAygLMiEubmVvbGluZS52MS5LdWJlcm5ldGVzU2VydmljZVBvcnQSQwoIc2VsZWN0b3IYBSADKAsyMS5uZW9saW5lLnYxLkt1YmVybmV0ZXNTZXJ2aWNlRGV0YWlsLlNlbGVjdG9yRW50cnkSHQoVbG9hZF9iYWxhbmNlcl9pbmdyZXNzGAYgAygJGi8KDVNlbGVjdG9yRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJhChhLdWJlcm5ldGVzSW5ncmVzc0JhY2tlbmQSFAoMc2VydmljZV9uYW1lGAEgASgJEhQKDHNlcnZpY2VfcG9ydBgCIAEoBRIZChFzZXJ2aWNlX3BvcnRfbmFtZRgDIAEoCSJvChVLdWJlcm5ldGVzSW5ncmVzc1BhdGgSDAoEcGF0aBgBIAEoCRIRCglwYXRoX3R5cGUYAiABKAkSNQoHYmFja2VuZBgDIAEoCzIkLm5lb2xpbmUudjEuS3ViZXJuZXRlc0luZ3Jlc3NCYWNrZW5kIlcKFUt1YmVybmV0ZXNJbmdyZXNzUnVsZRIMCgRob3N0GAEgASgJEjAKBXBhdGhzGAIgAygLMiEubmVvbGluZS52MS5LdWJlcm5ldGVzSW5ncmVzc1BhdGgiOgoUS3ViZXJuZXRlc0luZ3Jlc3NUTFMSDQoFaG9zdHMYASADKAkSEwoLc2VjcmV0X25hbWUYAiABKAkitQEKF0t1YmVybmV0ZXNJbmdyZXNzRGV0YWlsEhoKEmluZ3Jlc3NfY2xhc3NfbmFtZRgBIAEoCRIwCgVydWxlcxgCIAMoCzIhLm5lb2xpbmUudjEuS3ViZXJuZXRlc0luZ3Jlc3NSdWxlEi0KA3RscxgDIAMoCzIgLm5lb2xpbmUudjEuS3ViZXJuZXRlc0luZ3Jlc3NUTFMSHQoVbG9hZF9iYWxhbmNlcl9pbmdyZXNzGAQgAygJIlgKF0t1YmVybmV0ZXNOb2RlQ29uZGl0aW9uEgwKBHR5cGUYASABKAkSDgoGc3RhdHVzGAIgASgJEg4KBnJlYXNvbhgDIAEoCRIPCgdtZXNzYWdlGAQgASgJIjYKFUt1YmVybmV0ZXNOb2RlQWRkcmVzcxIMCgR0eXBlGAEgASgJEg8KB2FkZHJlc3MYAiABKAkitwIKFEt1YmVybmV0ZXNOb2RlRGV0YWlsEg0KBXJlYWR5GAEgASgIEhcKD2t1YmVsZXRfdmVyc2lvbhgCIAEoCRIQCghvc19pbWFnZRgDIAEoCRIZChFjb250YWluZXJfcnVudGltZRgEIAEoCRI3Cgpjb25kaXRpb25zGAUgAygLMiMubmVvbGluZS52MS5LdWJlcm5ldGVzTm9kZUNvbmRpdGlvbhI0CglhZGRyZXNzZXMYBiADKAsyIS5uZW9saW5lLnYxLkt1YmVybmV0ZXNOb2RlQWRkcmVzcxIUCgxjYXBhY2l0eV9jcHUYByABKAkSFwoPY2FwYWNpdHlfbWVtb3J5GAggASgJEhUKDWNhcGFjaXR5X3BvZHMYCSABKAkSFQoNdW5zY2hlZHVsYWJsZRgKIAEoCCIqChlLdWJlcm5ldGVzTmFtZXNwYWNlRGV0YWlsEg0KBXBoYXNlGAEgASgJItcBChNLdWJlcm5ldGVzSm9iRGV0YWlsEg4KBmFjdGl2ZRgBIAEoBRIRCglzdWNjZWVkZWQYAiABKAUSDgoGZmFpbGVkGAMgASgFEhMKC2NvbXBsZXRpb25zGAQgASgFEhMKC3BhcmFsbGVsaXNtGAUgASgFEi4KCnN0YXJ0X3RpbWUYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjMKD2NvbXBsZXRpb25fdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiswEKF0t1YmVybmV0ZXNDcm9uSm9iRGV0YWlsEhAKCHNjaGVkdWxlGAEgASgJEhEKCXRpbWVfem9uZRgCIAEoCRIPCgdzdXNwZW5kGAMgASgIEhoKEmNvbmN1cnJlbmN5X3BvbGljeRgEIAEoCRI2ChJsYXN0X3NjaGVkdWxlX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBmFjdGl2ZRgGIAEoBSKpBQoSS3ViZXJuZXRlc1Jlc291cmNlEjYKB3N1bW1hcnkYASABKAsyJS5uZW9saW5lLnYxLkt1YmVybmV0ZXNSZXNvdXJjZVN1bW1hcnkSRAoLYW5ub3RhdGlvbnMYAiADKAsyLy5uZW9saW5lLnYxLkt1YmVybmV0ZXNSZXNvdXJjZS5Bbm5vdGF0aW9uc0VudHJ5EjYKCHdvcmtsb2FkGAMgASgLMiQubmVvbGluZS52MS5LdWJlcm5ldGVzV29ya2xvYWREZXRhaWwSLAoDcG9kGAQgASgLMh8ubmVvbGluZS52MS5LdWJlcm5ldGVzUG9kRGV0YWlsEjQKB3NlcnZpY2UYBSABKAsyIy5uZW9saW5lLnYxLkt1YmVybmV0ZXNTZXJ2aWNlRGV0YWlsEjQKB2luZ3Jlc3MYBiABKAsyIy5uZW9saW5lLnYxLkt1YmVybmV0ZXNJbmdyZXNzRGV0YWlsEi4KBG5vZGUYByABKAsyIC5uZW9saW5lLnYxLkt1YmVybmV0ZXNOb2RlRGV0YWlsEj0KDm5hbWVzcGFjZV9pbmZvGAggASgLMiUubmVvbGluZS52MS5LdWJlcm5ldGVzTmFtZXNwYWNlRGV0YWlsEiwKA2pvYhgJIAEoCzIfLm5lb2xpbmUudjEuS3ViZXJuZXRlc0pvYkRldGFpbBI1Cghjcm9uX2pvYhgKIAEoCzIjLm5lb2xpbmUudjEuS3ViZXJuZXRlc0Nyb25Kb2JEZXRhaWwSOwoMcmVsYXRlZF9wb2RzGAsgAygLMiUubmVvbGluZS52MS5LdWJlcm5ldGVzUmVzb3VyY2VTdW1tYXJ5GjIKEEFubm90YXRpb25zRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJyChRMaXN0UmVzb3VyY2VzUmVxdWVzdBISCgpjbHVzdGVyX2lkGAEgASgJEgwKBGtpbmQYAiABKAkSEQoJbmFtZXNwYWNlGAMgASgJEhEKCXBhZ2Vfc2l6ZRgEIAEoDRISCgpwYWdlX3Rva2VuGAUgASgJImoKFUxpc3RSZXNvdXJjZXNSZXNwb25zZRI4CglyZXNvdXJjZXMYASADKAsyJS5uZW9saW5lLnYxLkt1YmVybmV0ZXNSZXNvdXJjZVN1bW1hcnkSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIlcKEkdldFJlc291cmNlUmVxdWVzdBISCgpjbHVzdGVyX2lkGAEgASgJEgwKBGtpbmQYAiABKAkSEQoJbmFtZXNwYWNlGAMgASgJEgwKBG5hbWUYBCABKAkiRwoTR2V0UmVzb3VyY2VSZXNwb25zZRIwCghyZXNvdXJjZRgBIAEoCzIeLm5lb2xpbmUudjEuS3ViZXJuZXRlc1Jlc291cmNlIsgCCg9LdWJlcm5ldGVzRXZlbnQSEQoJbmFtZXNwYWNlGAEgASgJEgwKBHR5cGUYAiABKAkSDgoGcmVhc29uGAMgASgJEg8KB21lc3NhZ2UYBCABKAkSDQoFY291bnQYBSABKAUSMwoPZmlyc3RfdGltZXN0YW1wGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIyCg5sYXN0X3RpbWVzdGFtcBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFQoNaW52b2x2ZWRfa2luZBgIIAEoCRIaChJpbnZvbHZlZF9uYW1lc3BhY2UYCSABKAkSFQoNaW52b2x2ZWRfbmFtZRgKIAEoCRIUCgxpbnZvbHZlZF91aWQYCyABKAkSGwoTcmVwb3J0aW5nX2NvbXBvbmVudBgMIAEoCSKSAQoZTGlzdFJlc291cmNlRXZlbnRzUmVxdWVzdBISCgpjbHVzdGVyX2lkGAEgASgJEgwKBGtpbmQYAiABKAkSDAoEbmFtZRgDIAEoCRIRCgluYW1lc3BhY2UYBCABKAkSCwoDdWlkGAUgASgJEhEKCXBhZ2Vfc2l6ZRgGIAEoDRISCgpwYWdlX3Rva2VuGAcgASgJImIKGkxpc3RSZXNvdXJjZUV2ZW50c1Jlc3BvbnNlEisKBmV2ZW50cxgBIAMoCzIbLm5lb2xpbmUudjEuS3ViZXJuZXRlc0V2ZW50EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSKcAQoRR2V0UG9kTG9nc1JlcXVlc3QSEgoKY2x1c3Rlcl9pZBgBIAEoCRIRCgluYW1lc3BhY2UYAiABKAkSEAoIcG9kX25hbWUYAyABKAkSEQoJY29udGFpbmVyGAQgASgJEhAKCHByZXZpb3VzGAUgASgIEhIKCnRhaWxfbGluZXMYBiABKA0SFQoNc2luY2Vfc2Vjb25kcxgHIAEoAyKWAQoSR2V0UG9kTG9nc1Jlc3BvbnNlEhAKCHBvZF9uYW1lGAEgASgJEhEKCWNvbnRhaW5lchgCIAEoCRIQCghwcmV2aW91cxgDIAEoCBIPCgdjb250ZW50GAQgASgJEhEKCXRydW5jYXRlZBgFIAEoCBIRCglieXRlX3NpemUYBiABKAMSEgoKbGluZV9jb3VudBgHIAEoBSKDAgoWS3ViZXJuZXRlc1dyaXRlT3V0Y29tZRIQCghhY2NlcHRlZBgBIAEoCBIYChByZXNvdXJjZV92ZXJzaW9uGAIgASgJEhIKCmdlbmVyYXRpb24YAyABKAMSGwoTb2JzZXJ2ZWRfZ2VuZXJhdGlvbhgEIAEoAxIuCgZvYmplY3QYBSABKAsyHi5uZW9saW5lLnYxLkt1YmVybmV0ZXNSZXNvdXJjZRI0Cgdyb2xsb3V0GAYgASgLMiMubmVvbGluZS52MS5LdWJlcm5ldGVzUm9sbG91dFN0YXR1cxIYChB0cmFmZmljX3ZlcmlmaWVkGAcgASgIEgwKBG5vdGUYCCABKAkiwgEKF0t1YmVybmV0ZXNSb2xsb3V0U3RhdHVzEhgKEGRlc2lyZWRfcmVwbGljYXMYASABKAUSGAoQdXBkYXRlZF9yZXBsaWNhcxgCIAEoBRIWCg5yZWFkeV9yZXBsaWNhcxgDIAEoBRIaChJhdmFpbGFibGVfcmVwbGljYXMYBCABKAUSDgoGc3RhdHVzGAUgASgJEhIKCmdlbmVyYXRpb24YBiABKAMSGwoTb2JzZXJ2ZWRfZ2VuZXJhdGlvbhgHIAEoAyJFChVLdWJlcm5ldGVzRmllbGRDaGFuZ2USDQoFZmllbGQYASABKAkSDgoGYmVmb3JlGAIgASgJEg0KBWFmdGVyGAMgASgJImsKGkt1YmVybmV0ZXNXcml0ZVJlcXVlc3RCYXNlEhIKCmNsdXN0ZXJfaWQYASABKAkSEQoJbmFtZXNwYWNlGAIgASgJEgwKBG5hbWUYAyABKAkSGAoQcmVzb3VyY2VfdmVyc2lvbhgEIAEoCSKJAQoaVXBkYXRlV29ya2xvYWRJbWFnZVJlcXVlc3QSNgoGdGFyZ2V0GAEgASgLMiYubmVvbGluZS52MS5LdWJlcm5ldGVzV3JpdGVSZXF1ZXN0QmFzZRIMCgRraW5kGAIgASgJEhYKDmNvbnRhaW5lcl9uYW1lGAMgASgJEg0KBWltYWdlGAQgASgJIoYBChtVcGRhdGVXb3JrbG9hZEltYWdlUmVzcG9uc2USMwoHb3V0Y29tZRgBIAEoCzIiLm5lb2xpbmUudjEuS3ViZXJuZXRlc1dyaXRlT3V0Y29tZRIyCgdjaGFuZ2VzGAIgAygLMiEubmVvbGluZS52MS5LdWJlcm5ldGVzRmllbGRDaGFuZ2UibgoUU2NhbGVXb3JrbG9hZFJlcXVlc3QSNgoGdGFyZ2V0GAEgASgLMiYubmVvbGluZS52MS5LdWJlcm5ldGVzV3JpdGVSZXF1ZXN0QmFzZRIMCgRraW5kGAIgASgJEhAKCHJlcGxpY2FzGAMgASgFIoABChVTY2FsZVdvcmtsb2FkUmVzcG9uc2USMwoHb3V0Y29tZRgBIAEoCzIiLm5lb2xpbmUudjEuS3ViZXJuZXRlc1dyaXRlT3V0Y29tZRIyCgdjaGFuZ2VzGAIgAygLMiEubmVvbGluZS52MS5LdWJlcm5ldGVzRmllbGRDaGFuZ2UiXgoWUmVzdGFydFdvcmtsb2FkUmVxdWVzdBI2CgZ0YXJnZXQYASABKAsyJi5uZW9saW5lLnYxLkt1YmVybmV0ZXNXcml0ZVJlcXVlc3RCYXNlEgwKBGtpbmQYAiABKAkiggEKF1Jlc3RhcnRXb3JrbG9hZFJlc3BvbnNlEjMKB291dGNvbWUYASABKAsyIi5uZW9saW5lLnYxLkt1YmVybmV0ZXNXcml0ZU91dGNvbWUSMgoHY2hhbmdlcxgCIAMoCzIhLm5lb2xpbmUudjEuS3ViZXJuZXRlc0ZpZWxkQ2hhbmdlInkKFkt1YmVybmV0ZXNJbmdyZXNzUm91dGUSMAoFcnVsZXMYASADKAsyIS5uZW9saW5lLnYxLkt1YmVybmV0ZXNJbmdyZXNzUnVsZRItCgN0bHMYAiADKAsyIC5uZW9saW5lLnYxLkt1YmVybmV0ZXNJbmdyZXNzVExTIoEBChRVcGRhdGVJbmdyZXNzUmVxdWVzdBI2CgZ0YXJnZXQYASABKAsyJi5uZW9saW5lLnYxLkt1YmVybmV0ZXNXcml0ZVJlcXVlc3RCYXNlEjEKBXJvdXRlGAIgASgLMiIubmVvbGluZS52MS5LdWJlcm5ldGVzSW5ncmVzc1JvdXRlIoABChVVcGRhdGVJbmdyZXNzUmVzcG9uc2USMwoHb3V0Y29tZRgBIAEoCzIiLm5lb2xpbmUudjEuS3ViZXJuZXRlc1dyaXRlT3V0Y29tZRIyCgdjaGFuZ2VzGAIgAygLMiEubmVvbGluZS52MS5LdWJlcm5ldGVzRmllbGRDaGFuZ2UywAYKEUt1YmVybmV0ZXNTZXJ2aWNlElMKDExpc3RDbHVzdGVycxIfLm5lb2xpbmUudjEuTGlzdENsdXN0ZXJzUmVxdWVzdBogLm5lb2xpbmUudjEuTGlzdENsdXN0ZXJzUmVzcG9uc2UiABJWCg1MaXN0UmVzb3VyY2VzEiAubmVvbGluZS52MS5MaXN0UmVzb3VyY2VzUmVxdWVzdBohLm5lb2xpbmUudjEuTGlzdFJlc291cmNlc1Jlc3BvbnNlIgASUAoLR2V0UmVzb3VyY2USHi5uZW9saW5lLnYxLkdldFJlc291cmNlUmVxdWVzdBofLm5lb2xpbmUudjEuR2V0UmVzb3VyY2VSZXNwb25zZSIAEmUKEkxpc3RSZXNvdXJjZUV2ZW50cxIlLm5lb2xpbmUudjEuTGlzdFJlc291cmNlRXZlbnRzUmVxdWVzdBomLm5lb2xpbmUudjEuTGlzdFJlc291cmNlRXZlbnRzUmVzcG9uc2UiABJNCgpHZXRQb2RMb2dzEh0ubmVvbGluZS52MS5HZXRQb2RMb2dzUmVxdWVzdBoeLm5lb2xpbmUudjEuR2V0UG9kTG9nc1Jlc3BvbnNlIgASaAoTVXBkYXRlV29ya2xvYWRJbWFnZRImLm5lb2xpbmUudjEuVXBkYXRlV29ya2xvYWRJbWFnZVJlcXVlc3QaJy5uZW9saW5lLnYxLlVwZGF0ZVdvcmtsb2FkSW1hZ2VSZXNwb25zZSIAElYKDVNjYWxlV29ya2xvYWQSIC5uZW9saW5lLnYxLlNjYWxlV29ya2xvYWRSZXF1ZXN0GiEubmVvbGluZS52MS5TY2FsZVdvcmtsb2FkUmVzcG9uc2UiABJcCg9SZXN0YXJ0V29ya2xvYWQSIi5uZW9saW5lLnYxLlJlc3RhcnRXb3JrbG9hZFJlcXVlc3QaIy5uZW9saW5lLnYxLlJlc3RhcnRXb3JrbG9hZFJlc3BvbnNlIgASVgoNVXBkYXRlSW5ncmVzcxIgLm5lb2xpbmUudjEuVXBkYXRlSW5ncmVzc1JlcXVlc3QaIS5uZW9saW5lLnYxLlVwZGF0ZUluZ3Jlc3NSZXNwb25zZSIAQjtaOWdpdGh1Yi5jb20vb3J2aWNlL25lby1saW5lL3BrZy9wcm90by9uZW9saW5lL3YxO25lb2xpbmV2MWIGcHJvdG8z", [file_google_protobuf_timestamp]);
 
 /**
  * KubernetesCluster is the redacted summary of one cluster the deployment
@@ -1278,6 +1278,442 @@ export const GetPodLogsResponseSchema: GenMessage<GetPodLogsResponse> = /*@__PUR
   messageDesc(file_neoline_v1_kubernetes, 30);
 
 /**
+ * KubernetesWriteOutcome separates what the API server accepted from what the
+ * object looks like right now. They are different questions: a Deployment update
+ * is accepted immediately, but its pods may take minutes to roll, and an Ingress
+ * edit is stored without any traffic having switched yet. A response that merged
+ * the two would let a caller believe a rollout finished.
+ *
+ * @generated from message neoline.v1.KubernetesWriteOutcome
+ */
+export type KubernetesWriteOutcome = Message<"neoline.v1.KubernetesWriteOutcome"> & {
+  /**
+   * accepted reports that the API server accepted the write.
+   *
+   * @generated from field: bool accepted = 1;
+   */
+  accepted: boolean;
+
+  /**
+   * resource_version is the object's version after the write, i.e. the value a
+   * follow-up write must echo back.
+   *
+   * @generated from field: string resource_version = 2;
+   */
+  resourceVersion: string;
+
+  /**
+   * generation is the object's spec generation after the write.
+   *
+   * @generated from field: int64 generation = 3;
+   */
+  generation: bigint;
+
+  /**
+   * observed_generation is the generation the controller has last acted on. When
+   * it trails generation the rollout has not been observed yet.
+   *
+   * @generated from field: int64 observed_generation = 4;
+   */
+  observedGeneration: bigint;
+
+  /**
+   * object is the resource read back immediately after the write. Its fields are
+   * the current stored state, not a prediction.
+   *
+   * @generated from field: neoline.v1.KubernetesResource object = 5;
+   */
+  object?: KubernetesResource | undefined;
+
+  /**
+   * rollout is the workload rollout progress at read-back time. It is absent for
+   * an Ingress.
+   *
+   * @generated from field: neoline.v1.KubernetesRolloutStatus rollout = 6;
+   */
+  rollout?: KubernetesRolloutStatus | undefined;
+
+  /**
+   * traffic_verified is always false. It exists so the contract is explicit: this
+   * API never claims request traffic has switched, because only the operator can
+   * verify that.
+   *
+   * @generated from field: bool traffic_verified = 7;
+   */
+  trafficVerified: boolean;
+
+  /**
+   * note explains the accepted-versus-observed distinction in one sentence, so a
+   * caller rendering the response cannot omit it by accident.
+   *
+   * @generated from field: string note = 8;
+   */
+  note: string;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesWriteOutcome.
+ * Use `create(KubernetesWriteOutcomeSchema)` to create a new message.
+ */
+export const KubernetesWriteOutcomeSchema: GenMessage<KubernetesWriteOutcome> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 31);
+
+/**
+ * KubernetesRolloutStatus is the replica and generation progress of a workload at
+ * read-back time.
+ *
+ * @generated from message neoline.v1.KubernetesRolloutStatus
+ */
+export type KubernetesRolloutStatus = Message<"neoline.v1.KubernetesRolloutStatus"> & {
+  /**
+   * @generated from field: int32 desired_replicas = 1;
+   */
+  desiredReplicas: number;
+
+  /**
+   * @generated from field: int32 updated_replicas = 2;
+   */
+  updatedReplicas: number;
+
+  /**
+   * @generated from field: int32 ready_replicas = 3;
+   */
+  readyReplicas: number;
+
+  /**
+   * @generated from field: int32 available_replicas = 4;
+   */
+  availableReplicas: number;
+
+  /**
+   * status is "complete", "in_progress", "failed" or "unknown".
+   *
+   * @generated from field: string status = 5;
+   */
+  status: string;
+
+  /**
+   * generation / observed_generation expose whether the controller has seen the
+   * change yet.
+   *
+   * @generated from field: int64 generation = 6;
+   */
+  generation: bigint;
+
+  /**
+   * @generated from field: int64 observed_generation = 7;
+   */
+  observedGeneration: bigint;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesRolloutStatus.
+ * Use `create(KubernetesRolloutStatusSchema)` to create a new message.
+ */
+export const KubernetesRolloutStatusSchema: GenMessage<KubernetesRolloutStatus> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 32);
+
+/**
+ * KubernetesFieldChange is one field's before and after value. Both are rendered
+ * as strings because they come from different types, and both are sanitized: no
+ * credential, annotation body or Secret reference content appears here.
+ *
+ * @generated from message neoline.v1.KubernetesFieldChange
+ */
+export type KubernetesFieldChange = Message<"neoline.v1.KubernetesFieldChange"> & {
+  /**
+   * @generated from field: string field = 1;
+   */
+  field: string;
+
+  /**
+   * @generated from field: string before = 2;
+   */
+  before: string;
+
+  /**
+   * @generated from field: string after = 3;
+   */
+  after: string;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesFieldChange.
+ * Use `create(KubernetesFieldChangeSchema)` to create a new message.
+ */
+export const KubernetesFieldChangeSchema: GenMessage<KubernetesFieldChange> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 33);
+
+/**
+ * KubernetesWriteRequestBase carries the target and concurrency fields every
+ * write shares.
+ *
+ * @generated from message neoline.v1.KubernetesWriteRequestBase
+ */
+export type KubernetesWriteRequestBase = Message<"neoline.v1.KubernetesWriteRequestBase"> & {
+  /**
+   * @generated from field: string cluster_id = 1;
+   */
+  clusterId: string;
+
+  /**
+   * @generated from field: string namespace = 2;
+   */
+  namespace: string;
+
+  /**
+   * @generated from field: string name = 3;
+   */
+  name: string;
+
+  /**
+   * resource_version is REQUIRED. It is the version the caller read and based its
+   * decision on. A write whose version no longer matches is refused rather than
+   * applied, so a concurrent change is never silently overwritten.
+   *
+   * @generated from field: string resource_version = 4;
+   */
+  resourceVersion: string;
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesWriteRequestBase.
+ * Use `create(KubernetesWriteRequestBaseSchema)` to create a new message.
+ */
+export const KubernetesWriteRequestBaseSchema: GenMessage<KubernetesWriteRequestBase> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 34);
+
+/**
+ * @generated from message neoline.v1.UpdateWorkloadImageRequest
+ */
+export type UpdateWorkloadImageRequest = Message<"neoline.v1.UpdateWorkloadImageRequest"> & {
+  /**
+   * @generated from field: neoline.v1.KubernetesWriteRequestBase target = 1;
+   */
+  target?: KubernetesWriteRequestBase | undefined;
+
+  /**
+   * kind must be Deployment, StatefulSet or DaemonSet.
+   *
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string container_name = 3;
+   */
+  containerName: string;
+
+  /**
+   * @generated from field: string image = 4;
+   */
+  image: string;
+};
+
+/**
+ * Describes the message neoline.v1.UpdateWorkloadImageRequest.
+ * Use `create(UpdateWorkloadImageRequestSchema)` to create a new message.
+ */
+export const UpdateWorkloadImageRequestSchema: GenMessage<UpdateWorkloadImageRequest> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 35);
+
+/**
+ * @generated from message neoline.v1.UpdateWorkloadImageResponse
+ */
+export type UpdateWorkloadImageResponse = Message<"neoline.v1.UpdateWorkloadImageResponse"> & {
+  /**
+   * @generated from field: neoline.v1.KubernetesWriteOutcome outcome = 1;
+   */
+  outcome?: KubernetesWriteOutcome | undefined;
+
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesFieldChange changes = 2;
+   */
+  changes: KubernetesFieldChange[];
+};
+
+/**
+ * Describes the message neoline.v1.UpdateWorkloadImageResponse.
+ * Use `create(UpdateWorkloadImageResponseSchema)` to create a new message.
+ */
+export const UpdateWorkloadImageResponseSchema: GenMessage<UpdateWorkloadImageResponse> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 36);
+
+/**
+ * @generated from message neoline.v1.ScaleWorkloadRequest
+ */
+export type ScaleWorkloadRequest = Message<"neoline.v1.ScaleWorkloadRequest"> & {
+  /**
+   * @generated from field: neoline.v1.KubernetesWriteRequestBase target = 1;
+   */
+  target?: KubernetesWriteRequestBase | undefined;
+
+  /**
+   * kind must be Deployment or StatefulSet. DaemonSet replicas are managed by the
+   * node count and scaling it is rejected.
+   *
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+
+  /**
+   * replicas must be >= 0 and <= 1000.
+   *
+   * @generated from field: int32 replicas = 3;
+   */
+  replicas: number;
+};
+
+/**
+ * Describes the message neoline.v1.ScaleWorkloadRequest.
+ * Use `create(ScaleWorkloadRequestSchema)` to create a new message.
+ */
+export const ScaleWorkloadRequestSchema: GenMessage<ScaleWorkloadRequest> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 37);
+
+/**
+ * @generated from message neoline.v1.ScaleWorkloadResponse
+ */
+export type ScaleWorkloadResponse = Message<"neoline.v1.ScaleWorkloadResponse"> & {
+  /**
+   * @generated from field: neoline.v1.KubernetesWriteOutcome outcome = 1;
+   */
+  outcome?: KubernetesWriteOutcome | undefined;
+
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesFieldChange changes = 2;
+   */
+  changes: KubernetesFieldChange[];
+};
+
+/**
+ * Describes the message neoline.v1.ScaleWorkloadResponse.
+ * Use `create(ScaleWorkloadResponseSchema)` to create a new message.
+ */
+export const ScaleWorkloadResponseSchema: GenMessage<ScaleWorkloadResponse> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 38);
+
+/**
+ * @generated from message neoline.v1.RestartWorkloadRequest
+ */
+export type RestartWorkloadRequest = Message<"neoline.v1.RestartWorkloadRequest"> & {
+  /**
+   * @generated from field: neoline.v1.KubernetesWriteRequestBase target = 1;
+   */
+  target?: KubernetesWriteRequestBase | undefined;
+
+  /**
+   * kind must be Deployment, StatefulSet or DaemonSet.
+   *
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+};
+
+/**
+ * Describes the message neoline.v1.RestartWorkloadRequest.
+ * Use `create(RestartWorkloadRequestSchema)` to create a new message.
+ */
+export const RestartWorkloadRequestSchema: GenMessage<RestartWorkloadRequest> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 39);
+
+/**
+ * @generated from message neoline.v1.RestartWorkloadResponse
+ */
+export type RestartWorkloadResponse = Message<"neoline.v1.RestartWorkloadResponse"> & {
+  /**
+   * @generated from field: neoline.v1.KubernetesWriteOutcome outcome = 1;
+   */
+  outcome?: KubernetesWriteOutcome | undefined;
+
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesFieldChange changes = 2;
+   */
+  changes: KubernetesFieldChange[];
+};
+
+/**
+ * Describes the message neoline.v1.RestartWorkloadResponse.
+ * Use `create(RestartWorkloadResponseSchema)` to create a new message.
+ */
+export const RestartWorkloadResponseSchema: GenMessage<RestartWorkloadResponse> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 40);
+
+/**
+ * KubernetesIngressRoute replaces the Ingress's whole rule set. It is a full
+ * replacement rather than a patch so a caller states exactly the routing it wants
+ * and cannot half-apply a change.
+ *
+ * @generated from message neoline.v1.KubernetesIngressRoute
+ */
+export type KubernetesIngressRoute = Message<"neoline.v1.KubernetesIngressRoute"> & {
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesIngressRule rules = 1;
+   */
+  rules: KubernetesIngressRule[];
+
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesIngressTLS tls = 2;
+   */
+  tls: KubernetesIngressTLS[];
+};
+
+/**
+ * Describes the message neoline.v1.KubernetesIngressRoute.
+ * Use `create(KubernetesIngressRouteSchema)` to create a new message.
+ */
+export const KubernetesIngressRouteSchema: GenMessage<KubernetesIngressRoute> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 41);
+
+/**
+ * @generated from message neoline.v1.UpdateIngressRequest
+ */
+export type UpdateIngressRequest = Message<"neoline.v1.UpdateIngressRequest"> & {
+  /**
+   * @generated from field: neoline.v1.KubernetesWriteRequestBase target = 1;
+   */
+  target?: KubernetesWriteRequestBase | undefined;
+
+  /**
+   * route replaces spec.rules and spec.tls. Fields outside those two are
+   * preserved, including annotations, labels, ingressClassName and the default
+   * backend.
+   *
+   * @generated from field: neoline.v1.KubernetesIngressRoute route = 2;
+   */
+  route?: KubernetesIngressRoute | undefined;
+};
+
+/**
+ * Describes the message neoline.v1.UpdateIngressRequest.
+ * Use `create(UpdateIngressRequestSchema)` to create a new message.
+ */
+export const UpdateIngressRequestSchema: GenMessage<UpdateIngressRequest> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 42);
+
+/**
+ * @generated from message neoline.v1.UpdateIngressResponse
+ */
+export type UpdateIngressResponse = Message<"neoline.v1.UpdateIngressResponse"> & {
+  /**
+   * @generated from field: neoline.v1.KubernetesWriteOutcome outcome = 1;
+   */
+  outcome?: KubernetesWriteOutcome | undefined;
+
+  /**
+   * @generated from field: repeated neoline.v1.KubernetesFieldChange changes = 2;
+   */
+  changes: KubernetesFieldChange[];
+};
+
+/**
+ * Describes the message neoline.v1.UpdateIngressResponse.
+ * Use `create(UpdateIngressResponseSchema)` to create a new message.
+ */
+export const UpdateIngressResponseSchema: GenMessage<UpdateIngressResponse> = /*@__PURE__*/
+  messageDesc(file_neoline_v1_kubernetes, 43);
+
+/**
  * KubernetesService is the console entrypoint for Kubernetes cluster access.
  * Every method requires a signed-in session with a Kubernetes role, and every
  * call is recorded in the shared audit log with its source and target cluster.
@@ -1324,6 +1760,38 @@ export const KubernetesService: GenService<{
     methodKind: "unary";
     input: typeof GetPodLogsRequestSchema;
     output: typeof GetPodLogsResponseSchema;
+  },
+  /**
+   * @generated from rpc neoline.v1.KubernetesService.UpdateWorkloadImage
+   */
+  updateWorkloadImage: {
+    methodKind: "unary";
+    input: typeof UpdateWorkloadImageRequestSchema;
+    output: typeof UpdateWorkloadImageResponseSchema;
+  },
+  /**
+   * @generated from rpc neoline.v1.KubernetesService.ScaleWorkload
+   */
+  scaleWorkload: {
+    methodKind: "unary";
+    input: typeof ScaleWorkloadRequestSchema;
+    output: typeof ScaleWorkloadResponseSchema;
+  },
+  /**
+   * @generated from rpc neoline.v1.KubernetesService.RestartWorkload
+   */
+  restartWorkload: {
+    methodKind: "unary";
+    input: typeof RestartWorkloadRequestSchema;
+    output: typeof RestartWorkloadResponseSchema;
+  },
+  /**
+   * @generated from rpc neoline.v1.KubernetesService.UpdateIngress
+   */
+  updateIngress: {
+    methodKind: "unary";
+    input: typeof UpdateIngressRequestSchema;
+    output: typeof UpdateIngressResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_neoline_v1_kubernetes, 0);

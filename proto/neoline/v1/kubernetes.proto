@@ -323,6 +323,133 @@ message GetPodLogsResponse {
   int32 line_count = 7;
 }
 
+
+// KubernetesWriteOutcome separates what the API server accepted from what the
+// object looks like right now. They are different questions: a Deployment update
+// is accepted immediately, but its pods may take minutes to roll, and an Ingress
+// edit is stored without any traffic having switched yet. A response that merged
+// the two would let a caller believe a rollout finished.
+message KubernetesWriteOutcome {
+  // accepted reports that the API server accepted the write.
+  bool accepted = 1;
+  // resource_version is the object's version after the write, i.e. the value a
+  // follow-up write must echo back.
+  string resource_version = 2;
+  // generation is the object's spec generation after the write.
+  int64 generation = 3;
+  // observed_generation is the generation the controller has last acted on. When
+  // it trails generation the rollout has not been observed yet.
+  int64 observed_generation = 4;
+  // object is the resource read back immediately after the write. Its fields are
+  // the current stored state, not a prediction.
+  KubernetesResource object = 5;
+  // rollout is the workload rollout progress at read-back time. It is absent for
+  // an Ingress.
+  KubernetesRolloutStatus rollout = 6;
+  // traffic_verified is always false. It exists so the contract is explicit: this
+  // API never claims request traffic has switched, because only the operator can
+  // verify that.
+  bool traffic_verified = 7;
+  // note explains the accepted-versus-observed distinction in one sentence, so a
+  // caller rendering the response cannot omit it by accident.
+  string note = 8;
+}
+
+// KubernetesRolloutStatus is the replica and generation progress of a workload at
+// read-back time.
+message KubernetesRolloutStatus {
+  int32 desired_replicas = 1;
+  int32 updated_replicas = 2;
+  int32 ready_replicas = 3;
+  int32 available_replicas = 4;
+  // status is "complete", "in_progress", "failed" or "unknown".
+  string status = 5;
+  // generation / observed_generation expose whether the controller has seen the
+  // change yet.
+  int64 generation = 6;
+  int64 observed_generation = 7;
+}
+
+// KubernetesFieldChange is one field's before and after value. Both are rendered
+// as strings because they come from different types, and both are sanitized: no
+// credential, annotation body or Secret reference content appears here.
+message KubernetesFieldChange {
+  string field = 1;
+  string before = 2;
+  string after = 3;
+}
+
+// KubernetesWriteRequestBase carries the target and concurrency fields every
+// write shares.
+message KubernetesWriteRequestBase {
+  string cluster_id = 1;
+  string namespace = 2;
+  string name = 3;
+  // resource_version is REQUIRED. It is the version the caller read and based its
+  // decision on. A write whose version no longer matches is refused rather than
+  // applied, so a concurrent change is never silently overwritten.
+  string resource_version = 4;
+}
+
+message UpdateWorkloadImageRequest {
+  KubernetesWriteRequestBase target = 1;
+  // kind must be Deployment, StatefulSet or DaemonSet.
+  string kind = 2;
+  string container_name = 3;
+  string image = 4;
+}
+
+message UpdateWorkloadImageResponse {
+  KubernetesWriteOutcome outcome = 1;
+  repeated KubernetesFieldChange changes = 2;
+}
+
+message ScaleWorkloadRequest {
+  KubernetesWriteRequestBase target = 1;
+  // kind must be Deployment or StatefulSet. DaemonSet replicas are managed by the
+  // node count and scaling it is rejected.
+  string kind = 2;
+  // replicas must be >= 0 and <= 1000.
+  int32 replicas = 3;
+}
+
+message ScaleWorkloadResponse {
+  KubernetesWriteOutcome outcome = 1;
+  repeated KubernetesFieldChange changes = 2;
+}
+
+message RestartWorkloadRequest {
+  KubernetesWriteRequestBase target = 1;
+  // kind must be Deployment, StatefulSet or DaemonSet.
+  string kind = 2;
+}
+
+message RestartWorkloadResponse {
+  KubernetesWriteOutcome outcome = 1;
+  repeated KubernetesFieldChange changes = 2;
+}
+
+// KubernetesIngressRoute replaces the Ingress's whole rule set. It is a full
+// replacement rather than a patch so a caller states exactly the routing it wants
+// and cannot half-apply a change.
+message KubernetesIngressRoute {
+  repeated KubernetesIngressRule rules = 1;
+  repeated KubernetesIngressTLS tls = 2;
+}
+
+message UpdateIngressRequest {
+  KubernetesWriteRequestBase target = 1;
+  // route replaces spec.rules and spec.tls. Fields outside those two are
+  // preserved, including annotations, labels, ingressClassName and the default
+  // backend.
+  KubernetesIngressRoute route = 2;
+}
+
+message UpdateIngressResponse {
+  KubernetesWriteOutcome outcome = 1;
+  repeated KubernetesFieldChange changes = 2;
+}
+
 // KubernetesService is the console entrypoint for Kubernetes cluster access.
 // Every method requires a signed-in session with a Kubernetes role, and every
 // call is recorded in the shared audit log with its source and target cluster.
@@ -332,4 +459,8 @@ service KubernetesService {
   rpc GetResource(GetResourceRequest) returns (GetResourceResponse) {}
   rpc ListResourceEvents(ListResourceEventsRequest) returns (ListResourceEventsResponse) {}
   rpc GetPodLogs(GetPodLogsRequest) returns (GetPodLogsResponse) {}
+  rpc UpdateWorkloadImage(UpdateWorkloadImageRequest) returns (UpdateWorkloadImageResponse) {}
+  rpc ScaleWorkload(ScaleWorkloadRequest) returns (ScaleWorkloadResponse) {}
+  rpc RestartWorkload(RestartWorkloadRequest) returns (RestartWorkloadResponse) {}
+  rpc UpdateIngress(UpdateIngressRequest) returns (UpdateIngressResponse) {}
 }

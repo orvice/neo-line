@@ -28,6 +28,7 @@ func (t *tools) registerKubernetesTools(srv *mcp.Server) {
 		return
 	}
 	t.registerKubernetesReadTools(srv)
+	t.registerKubernetesWriteTools(srv)
 	addServiceAuditedTool(srv, &mcp.Tool{
 		Name: listClustersToolName,
 		Description: "List the Kubernetes clusters this MCP token may access, with a display name and API server host. " +
@@ -123,6 +124,18 @@ func mapK8sError(err error) error {
 	case errors.Is(err, k8s.ErrPodLogsUnavailable):
 		// The message explains precisely why (no previous run, container not
 		// started) and carries no credential, so it is returned as-is.
+		return err
+	case errors.Is(err, k8s.ErrResourceVersionConflict):
+		// The message names the object's current version so a caller can re-read
+		// and retry deliberately. Nothing is retried automatically.
+		return err
+	case errors.Is(err, k8s.ErrWriteKindUnsupported),
+		errors.Is(err, k8s.ErrResourceVersionRequired),
+		errors.Is(err, k8s.ErrContainerNotInWorkload),
+		errors.Is(err, k8s.ErrReplicasInvalid),
+		errors.Is(err, k8s.ErrScaleDaemonSet),
+		errors.Is(err, k8s.ErrIngressRouteInvalid),
+		errors.Is(err, k8s.ErrWriteFieldUnchanged):
 		return err
 	default:
 		return err

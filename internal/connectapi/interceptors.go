@@ -99,6 +99,11 @@ func kubernetesPermission(procedure string) (k8s.Permission, bool) {
 	switch method {
 	case "ListClusters", "ListResources", "GetResource", "ListResourceEvents", "GetPodLogs":
 		return k8s.PermissionRead, true
+	case "UpdateWorkloadImage", "ScaleWorkload", "RestartWorkload", "UpdateIngress":
+		// The write operations. They are listed explicitly rather than falling
+		// through to the default so the read/write split is auditable at a glance;
+		// the default still requires write, so a future method is safe by default.
+		return k8s.PermissionWrite, true
 	default:
 		return k8s.PermissionWrite, true
 	}

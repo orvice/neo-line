@@ -74,8 +74,20 @@ func toK8sConnectError(err error) error {
 		errors.Is(err, k8s.ErrNamespaceNotApplicable),
 		errors.Is(err, k8s.ErrPermissionInvalid),
 		errors.Is(err, k8s.ErrKindUnsupported),
-		errors.Is(err, k8s.ErrContainerNotFound):
+		errors.Is(err, k8s.ErrContainerNotFound),
+		errors.Is(err, k8s.ErrWriteKindUnsupported),
+		errors.Is(err, k8s.ErrResourceVersionRequired),
+		errors.Is(err, k8s.ErrContainerNotInWorkload),
+		errors.Is(err, k8s.ErrReplicasInvalid),
+		errors.Is(err, k8s.ErrScaleDaemonSet),
+		errors.Is(err, k8s.ErrIngressRouteInvalid),
+		errors.Is(err, k8s.ErrWriteFieldUnchanged):
 		return connect.NewError(connect.CodeInvalidArgument, err)
+	case errors.Is(err, k8s.ErrResourceVersionConflict):
+		// Aborted is the canonical code for "a concurrency precondition failed".
+		// The message names the object's current version so a caller can re-read
+		// and retry deliberately; nothing is retried automatically.
+		return connect.NewError(connect.CodeAborted, err)
 	case errors.Is(err, k8s.ErrResourceNotFound):
 		return connect.NewError(connect.CodeNotFound, err)
 	case errors.Is(err, k8s.ErrPodLogsUnavailable):

@@ -1208,6 +1208,10 @@ AuthService.Logout          # 需鉴权，吊销当前 token
 - 按 involved object 匹配的关联 Kubernetes Events；集群级资源（如 Node）跨命名空间查询。
 - Pod 指定容器的当前与上一次运行日志：`tail_lines` 默认 200 / 上限 2000，内容上限 1 MiB 且在读取时生效，截断时返回 `truncated` 标记；容器不存在或没有上一次运行时给出明确错误。
 - 详情响应中的注解经允许列表过滤，配置材料类 key 一律丢弃；Ingress 的 TLS 只暴露 Secret 引用名，不读取 Secret 内容。
+- 临时修改：Deployment/StatefulSet/DaemonSet 改容器镜像与滚动重启，Deployment/StatefulSet 扩缩容（DaemonSet 明确拒绝），现有 Ingress 替换 `rules` 与 `tls` 引用并保留 `ingressClassName`、注解、标签等无关字段。
+- 所有写操作必填 `resource_version`；版本过期或 K8s 返回 `409` 时返回明确冲突（附当前版本），不自动重试、不静默覆盖。
+- 写响应显式区分 **API 受理**（`accepted` + 新版本 + `generation`）与 **立即回读的当前状态**（Workload rollout/副本进度、Ingress 实际保存路由），`traffic_verified` 恒为 false 并附说明。
+- 写审计记录操作者、来源、集群、namespace、资源、操作与 `before`/`after` 规范化值，足以按原值手动恢复；成功、冲突、参数错误与越权均记录。
 
 详细配置、权限矩阵、入口契约与回滚方式见 [Kubernetes 多集群管理 — 基础能力](./kubernetes-multi-cluster.md)。
 
