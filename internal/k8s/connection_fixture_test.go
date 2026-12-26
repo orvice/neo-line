@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Support helpers for the console-managed cluster tests.

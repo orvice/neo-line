@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/go-acme/lego/v4/challenge"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 type fakeIssueACME struct {

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/orvice/neo-line/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation"
 )
 
 var (

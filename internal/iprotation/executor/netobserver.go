@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orvice/neo-line/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation"
 )
 
 // NetObserver is the production Observer. It uses the system resolver for DDNS

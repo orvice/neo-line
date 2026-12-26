@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // TestPermissionLadder pins the ordering: write implies read, none implies

@@ -1,6 +1,6 @@
 # 证书管理 — DNS 账户
 
-本文档说明 neo-line 首版 ACME 证书管理中的 **DNSProviderAccount**（Cloudflare DNS 账户）配置与行为。
+本文档说明 FishOps 首版 ACME 证书管理中的 **DNSProviderAccount**（Cloudflare DNS 账户）配置与行为。
 
 ## 概述
 
@@ -25,7 +25,7 @@ DNSProviderAccount 存储可复用的 Cloudflare API Token，供后续 ManagedCe
 
 ## CNAME 与通配符解析
 
-neo-line 默认设置 `LEGO_DISABLE_CNAME_SUPPORT=true`，在原始 `_acme-challenge.<domain>` 名称创建精确 TXT 记录，不跟随查询结果中的 CNAME。这样可以正确处理以下常见业务解析：
+FishOps 默认设置 `LEGO_DISABLE_CNAME_SUPPORT=true`，在原始 `_acme-challenge.<domain>` 名称创建精确 TXT 记录，不跟随查询结果中的 CNAME。这样可以正确处理以下常见业务解析：
 
 ```dns
 *.example.com. 300 IN CNAME app.example.net.
@@ -33,7 +33,7 @@ neo-line 默认设置 `LEGO_DISABLE_CNAME_SUPPORT=true`，在原始 `_acme-chall
 
 在尚无精确 challenge 记录时，DNS 通配符也会为 `_acme-challenge.host.example.com` 合成 CNAME。若错误地把它当成 ACME 委派，provider 会尝试修改 `example.net` 的 Zone。精确 TXT 创建后会覆盖该名称上的通配符匹配，ACME 校验仍可正常读取 TXT。
 
-如果部署明确使用 `_acme-challenge...` 的**显式 CNAME 委派**，可在启动 neo-line 前设置：
+如果部署明确使用 `_acme-challenge...` 的**显式 CNAME 委派**，可在启动 FishOps 前设置：
 
 ```bash
 LEGO_DISABLE_CNAME_SUPPORT=false

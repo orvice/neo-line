@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/k8s"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/k8s"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // The MCP read tool tests. They run against the same dual-cluster fixture shape as

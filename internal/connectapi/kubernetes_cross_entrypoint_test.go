@@ -14,12 +14,12 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/gin-gonic/gin"
-	"github.com/orvice/neo-line/internal/k8s"
-	"github.com/orvice/neo-line/internal/mcpserver"
-	"github.com/orvice/neo-line/internal/store"
-	"github.com/orvice/neo-line/internal/store/storetest"
-	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
-	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
+	"github.com/orvice/FishOps/internal/k8s"
+	"github.com/orvice/FishOps/internal/mcpserver"
+	"github.com/orvice/FishOps/internal/store"
+	"github.com/orvice/FishOps/internal/store/storetest"
+	pb "github.com/orvice/FishOps/pkg/proto/neoline/v1"
+	"github.com/orvice/FishOps/pkg/proto/neoline/v1/neolinev1connect"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 

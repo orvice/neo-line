@@ -2178,7 +2178,7 @@ const file_neoline_v1_managed_certificate_proto_rawDesc = "" +
 	"\x13SubmitRevokeVersion\x12&.neoline.v1.SubmitRevokeVersionRequest\x1a'.neoline.v1.SubmitRevokeVersionResponse\"\x00\x12k\n" +
 	"\x14GetCertificateBundle\x12'.neoline.v1.GetCertificateBundleRequest\x1a(.neoline.v1.GetCertificateBundleResponse\"\x00\x12t\n" +
 	"\x17ActivatePreviousVersion\x12*.neoline.v1.ActivatePreviousVersionRequest\x1a+.neoline.v1.ActivatePreviousVersionResponse\"\x00\x12w\n" +
-	"\x18DeleteManagedCertificate\x12+.neoline.v1.DeleteManagedCertificateRequest\x1a,.neoline.v1.DeleteManagedCertificateResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x18DeleteManagedCertificate\x12+.neoline.v1.DeleteManagedCertificateRequest\x1a,.neoline.v1.DeleteManagedCertificateResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_managed_certificate_proto_rawDescOnce sync.Once

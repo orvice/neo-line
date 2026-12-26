@@ -9,7 +9,7 @@ import { enumDesc, fileDesc } from "@bufbuild/protobuf/codegenv2";
  * Describes the file neoline/v1/visibility.proto.
  */
 export const file_neoline_v1_visibility: GenFile = /*@__PURE__*/
-  fileDesc("ChtuZW9saW5lL3YxL3Zpc2liaWxpdHkucHJvdG8SCm5lb2xpbmUudjEqXgoKVmlzaWJpbGl0eRIaChZWSVNJQklMSVRZX1VOU1BFQ0lGSUVEEAASFQoRVklTSUJJTElUWV9QVUJMSUMQARIdChlWSVNJQklMSVRZX0xPR0lOX1JFUVVJUkVEEAJCO1o5Z2l0aHViLmNvbS9vcnZpY2UvbmVvLWxpbmUvcGtnL3Byb3RvL25lb2xpbmUvdjE7bmVvbGluZXYxYgZwcm90bzM");
+  fileDesc("ChtuZW9saW5lL3YxL3Zpc2liaWxpdHkucHJvdG8SCm5lb2xpbmUudjEqXgoKVmlzaWJpbGl0eRIaChZWSVNJQklMSVRZX1VOU1BFQ0lGSUVEEAASFQoRVklTSUJJTElUWV9QVUJMSUMQARIdChlWSVNJQklMSVRZX0xPR0lOX1JFUVVJUkVEEAJCOlo4Z2l0aHViLmNvbS9vcnZpY2UvRmlzaE9wcy9wa2cvcHJvdG8vbmVvbGluZS92MTtuZW9saW5ldjFiBnByb3RvMw");
 
 /**
  * Visibility controls who can see a server or monitor on the status page.

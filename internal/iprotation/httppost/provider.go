@@ -18,7 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/orvice/neo-line/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation"
 )
 
 const (

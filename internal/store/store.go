@@ -25,6 +25,17 @@ const (
 
 	DefaultTLSWarningDays  uint32 = 21
 	DefaultTLSCriticalDays uint32 = 7
+
+	// Defaults applied when the runtime configuration omits the value.
+	DefaultMongoClientKey   = "primary"
+	DefaultSessionClientKey = "session"
+
+	// DefaultDatabaseName is the MongoDB database this service has always used.
+	// It keeps the pre-rename spelling on purpose: renaming it would point an
+	// upgraded deployment at an empty database and orphan every server,
+	// monitor, certificate and audit record. The product rename does not
+	// change persisted storage.
+	DefaultDatabaseName = "neo_line"
 )
 
 // Server is a monitored host. MongoDB is the source of truth for these fields.
@@ -228,13 +239,13 @@ type MongoStore struct {
 
 func New(ctx context.Context, clientKey, database, sessionClientKey string) (*MongoStore, error) {
 	if clientKey == "" {
-		clientKey = "primary"
+		clientKey = DefaultMongoClientKey
 	}
 	if database == "" {
-		database = "neo_line"
+		database = DefaultDatabaseName
 	}
 	if sessionClientKey == "" {
-		sessionClientKey = "session"
+		sessionClientKey = DefaultSessionClientKey
 	}
 	client := bfmongo.GetClient(clientKey)
 	if client == nil {

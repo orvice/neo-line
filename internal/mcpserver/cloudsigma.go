@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/orvice/neo-line/internal/cloudsigma"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/cloudsigma"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // This file registers the three read-only CloudSigma tools. They are the MCP
@@ -80,7 +80,7 @@ func registerCloudSigmaTools(srv *mcp.Server, st store.Store, registry *cloudsig
 // there is no place for an instance uuid, a region, a credential reference, or a
 // URL, so a caller cannot attempt to widen the read through the tool schema.
 type cloudSigmaServerInput struct {
-	ServerID string `json:"server_id" jsonschema:"the NeoLine server id whose CloudSigma binding should be read"`
+	ServerID string `json:"server_id" jsonschema:"the FishOps server id whose CloudSigma binding should be read"`
 }
 
 // cloudSigmaServerOutput wraps the sanitized server summary.

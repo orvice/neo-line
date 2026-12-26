@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/orvice/neo-line/internal/k8s"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/k8s"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // The MCP write tool tests. Each tool is one call that validates, submits, reads

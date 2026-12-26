@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/statusview"
-	"github.com/orvice/neo-line/internal/store"
-	"github.com/orvice/neo-line/internal/store/storetest"
+	"github.com/orvice/FishOps/internal/statusview"
+	"github.com/orvice/FishOps/internal/store"
+	"github.com/orvice/FishOps/internal/store/storetest"
 )
 
 func fixture() *storetest.Memory {

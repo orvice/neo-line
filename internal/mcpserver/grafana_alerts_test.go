@@ -11,8 +11,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/orvice/neo-line/internal/grafanawebhook"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/grafanawebhook"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 const alertMCPToken = "alert-test-token-abcdef"

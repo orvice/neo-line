@@ -295,7 +295,7 @@ const file_neoline_v1_ssh_proto_rawDesc = "" +
 	"\n" +
 	"SshService\x12O\n" +
 	"\x04Exec\x12!.neoline.v1.SshServiceExecRequest\x1a\".neoline.v1.SshServiceExecResponse\"\x00\x12m\n" +
-	"\x0eTestConnection\x12+.neoline.v1.SshServiceTestConnectionRequest\x1a,.neoline.v1.SshServiceTestConnectionResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x0eTestConnection\x12+.neoline.v1.SshServiceTestConnectionRequest\x1a,.neoline.v1.SshServiceTestConnectionResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_ssh_proto_rawDescOnce sync.Once

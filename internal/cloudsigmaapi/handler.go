@@ -28,8 +28,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/orvice/neo-line/internal/cloudsigma"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/cloudsigma"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // BasePath is the mount point of the read-only admin surface.

@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/orvice/neo-line/internal/grafanawebhook"
+	"github.com/orvice/FishOps/internal/grafanawebhook"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )

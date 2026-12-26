@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/cloudsigma/cloudsigmatest"
+	"github.com/orvice/FishOps/internal/cloudsigma/cloudsigmatest"
 )
 
 // TestErrorMessagesAreSanitized walks every classified failure and asserts the

@@ -3,7 +3,7 @@ package notify
 import (
 	"sync"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // RecordingSender captures every delivery for tests without HTTP.

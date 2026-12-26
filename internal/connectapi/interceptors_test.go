@@ -3,7 +3,7 @@ package connectapi
 import (
 	"testing"
 
-	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
+	"github.com/orvice/FishOps/pkg/proto/neoline/v1/neolinev1connect"
 )
 
 func TestDataServiceRequiresAdmin(t *testing.T) {

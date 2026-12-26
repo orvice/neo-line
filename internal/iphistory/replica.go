@@ -11,7 +11,7 @@ import (
 func newReplicaID() string {
 	host, _ := os.Hostname()
 	if host == "" {
-		host = "neo-line"
+		host = "fishops"
 	}
 	var buf [8]byte
 	_, _ = rand.Read(buf[:])

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/cloudsigma/cloudsigmatest"
+	"github.com/orvice/FishOps/internal/cloudsigma/cloudsigmatest"
 )
 
 // testEnv is a client wired to a fresh mock with the default fixture installed.

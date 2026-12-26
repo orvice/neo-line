@@ -86,7 +86,7 @@ export function SettingsPage() {
                 id="site_name"
                 value={siteName}
                 onChange={(e) => setSiteName(e.target.value)}
-                placeholder="neo-line"
+                placeholder="FishOps"
               />
               <p className="text-muted-foreground text-xs">
                 显示在顶部导航与浏览器标签页标题。

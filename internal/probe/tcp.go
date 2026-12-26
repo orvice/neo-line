@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // probeTCP checks whether the target host:port accepts a TCP connection.

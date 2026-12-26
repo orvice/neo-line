@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Preset directory URLs for built-in CAs.

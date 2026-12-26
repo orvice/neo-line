@@ -1,5 +1,5 @@
 // Package bootstrap wires certificate-management runtime components for the
-// neo-line server entrypoint.
+// FishOps server entrypoint.
 package bootstrap
 
 import (
@@ -8,9 +8,9 @@ import (
 	"log/slog"
 
 	corelog "butterfly.orx.me/core/log"
-	"github.com/orvice/neo-line/internal/certmanager"
-	"github.com/orvice/neo-line/internal/certnotify"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/certmanager"
+	"github.com/orvice/FishOps/internal/certnotify"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // EnsureCertificateIndexes creates MongoDB indexes for ACME certificate

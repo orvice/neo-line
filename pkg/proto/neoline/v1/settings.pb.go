@@ -271,7 +271,7 @@ const file_neoline_v1_settings_proto_rawDesc = "" +
 	"\bsettings\x18\x01 \x01(\v2\x14.neoline.v1.SettingsR\bsettings2\xbe\x01\n" +
 	"\x0fSettingsService\x12P\n" +
 	"\vGetSettings\x12\x1e.neoline.v1.GetSettingsRequest\x1a\x1f.neoline.v1.GetSettingsResponse\"\x00\x12Y\n" +
-	"\x0eUpdateSettings\x12!.neoline.v1.UpdateSettingsRequest\x1a\".neoline.v1.UpdateSettingsResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x0eUpdateSettings\x12!.neoline.v1.UpdateSettingsRequest\x1a\".neoline.v1.UpdateSettingsResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_settings_proto_rawDescOnce sync.Once

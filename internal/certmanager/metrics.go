@@ -3,7 +3,7 @@ package certmanager
 import (
 	"context"
 
-	"github.com/orvice/neo-line/internal/metric"
+	"github.com/orvice/FishOps/internal/metric"
 )
 
 func (m *Manager) refreshValidityMetrics(ctx context.Context) {

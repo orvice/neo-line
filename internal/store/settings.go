@@ -13,7 +13,7 @@ const settingsDocID = "site"
 
 // Default site presentation, used when no settings document exists yet.
 const (
-	DefaultSiteName        = "neo-line"
+	DefaultSiteName        = "FishOps"
 	DefaultStatusPageTitle = "服务状态"
 )
 

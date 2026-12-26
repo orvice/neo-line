@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/orvice/neo-line/internal/grafanawebhook"
-	"github.com/orvice/neo-line/internal/iprotation"
-	"github.com/orvice/neo-line/internal/iprotation/policy"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/grafanawebhook"
+	"github.com/orvice/FishOps/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation/policy"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Config tunes the engine. All fields are optional.

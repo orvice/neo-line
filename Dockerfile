@@ -10,17 +10,17 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/neo-line ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/fishops ./cmd/server
 
 FROM gcr.io/distroless/static-debian12:nonroot
 
 WORKDIR /app
 
-COPY --from=build /out/neo-line /app/neo-line
+COPY --from=build /out/fishops /app/fishops
 
 ENV GIN_MODE=release
 
 EXPOSE 8080
 
 USER nonroot:nonroot
-ENTRYPOINT ["/app/neo-line"]
+ENTRYPOINT ["/app/fishops"]

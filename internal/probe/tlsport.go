@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // probeTLSPort opens a TCP connection, performs a TLS handshake without sending
@@ -110,7 +110,7 @@ func certificateDownReason(cert *x509.Certificate) string {
 	return "certificate validation failed"
 }
 
-// certificateInfo extracts the metadata neo-line records for a peer certificate.
+// certificateInfo extracts the metadata FishOps records for a peer certificate.
 func certificateInfo(cert *x509.Certificate) *store.CertificateInfo {
 	daysRemaining := int32(time.Until(cert.NotAfter).Hours() / 24)
 	return &store.CertificateInfo{

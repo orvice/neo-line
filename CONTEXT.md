@@ -1,6 +1,6 @@
-# neo-line 领域术语
+# FishOps 领域术语
 
-本文档记录 neo-line 核心领域词汇，供代码、文档与 API 命名保持一致。
+本文档记录 FishOps 核心领域词汇，供代码、文档与 API 命名保持一致。
 
 ## CertificateInfo
 
@@ -254,7 +254,7 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 
 ## KubernetesCluster
 
-**KubernetesCluster** 是一个可在 NeoLine 中访问的 Kubernetes 集群连接。它由 `admin` 在 Web 控制台（`/kubernetes/clusters`）管理，持久化在 MongoDB 的 `kubernetes_clusters` 集合中，包含唯一 `id`（不可变 slug）、展示名 `name`、启用开关 `enabled` 与**互斥**的认证方式之一：`kubeconfig`（+ 可选 `kubeconfig_context`）、`api_server_token`，或 `api_server_client_cert`（mTLS）。
+**KubernetesCluster** 是一个可在 FishOps 中访问的 Kubernetes 集群连接。它由 `admin` 在 Web 控制台（`/kubernetes/clusters`）管理，持久化在 MongoDB 的 `kubernetes_clusters` 集合中，包含唯一 `id`（不可变 slug）、展示名 `name`、启用开关 `enabled` 与**互斥**的认证方式之一：`kubeconfig`（+ 可选 `kubeconfig_context`）、`api_server_token`，或 `api_server_client_cert`（mTLS）。
 
 要点：
 

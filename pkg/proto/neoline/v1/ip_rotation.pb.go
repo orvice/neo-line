@@ -2804,7 +2804,7 @@ const file_neoline_v1_ip_rotation_proto_rawDesc = "" +
 	"\x10SubmitIPRotation\x12#.neoline.v1.SubmitIPRotationRequest\x1a$.neoline.v1.SubmitIPRotationResponse\"\x00\x12q\n" +
 	"\x16GetIPRotationOperation\x12).neoline.v1.GetIPRotationOperationRequest\x1a*.neoline.v1.GetIPRotationOperationResponse\"\x00\x12w\n" +
 	"\x18ListIPRotationOperations\x12+.neoline.v1.ListIPRotationOperationsRequest\x1a,.neoline.v1.ListIPRotationOperationsResponse\"\x00\x12}\n" +
-	"\x1aResolveIPRotationOperation\x12-.neoline.v1.ResolveIPRotationOperationRequest\x1a..neoline.v1.ResolveIPRotationOperationResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x1aResolveIPRotationOperation\x12-.neoline.v1.ResolveIPRotationOperationRequest\x1a..neoline.v1.ResolveIPRotationOperationResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_ip_rotation_proto_rawDescOnce sync.Once

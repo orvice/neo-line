@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 const (
@@ -42,7 +42,7 @@ func renderPayload(p Payload) (notifyJSON []byte, humanText string, err error) {
 
 func formatHumanText(p Payload) string {
 	var b strings.Builder
-	b.WriteString("[neo-line 证书] ")
+	b.WriteString("[FishOps 证书] ")
 	switch p.EventType {
 	case EventOperationFailed:
 		b.WriteString("签发/续期失败")

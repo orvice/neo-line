@@ -843,7 +843,7 @@ const file_neoline_v1_monitor_group_proto_rawDesc = "" +
 	"\x0fGetMonitorGroup\x12\".neoline.v1.GetMonitorGroupRequest\x1a#.neoline.v1.GetMonitorGroupResponse\"\x00\x12e\n" +
 	"\x12UpdateMonitorGroup\x12%.neoline.v1.UpdateMonitorGroupRequest\x1a&.neoline.v1.UpdateMonitorGroupResponse\"\x00\x12e\n" +
 	"\x12DeleteMonitorGroup\x12%.neoline.v1.DeleteMonitorGroupRequest\x1a&.neoline.v1.DeleteMonitorGroupResponse\"\x00\x12h\n" +
-	"\x13ListMonitorsByGroup\x12&.neoline.v1.ListMonitorsByGroupRequest\x1a'.neoline.v1.ListMonitorsByGroupResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x13ListMonitorsByGroup\x12&.neoline.v1.ListMonitorsByGroupRequest\x1a'.neoline.v1.ListMonitorsByGroupResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_monitor_group_proto_rawDescOnce sync.Once

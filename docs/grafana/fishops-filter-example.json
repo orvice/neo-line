@@ -1,6 +1,6 @@
 {
-  "title": "NeoLine Monitoring - Server tag / MonitorGroup 筛选示例",
-  "uid": "neoline-filter-example",
+  "title": "FishOps Monitoring - Server tag / MonitorGroup 筛选示例",
+  "uid": "fishops-filter-example",
   "description": "neoline_server_tag_info 与 neoline_monitor_group_member_info 的筛选示例；应用到现有 neoline-monitoring 时复制 templating 与两个表格的 expr。详见 docs/features.md「Server tag 与 MonitorGroup 筛选」。",
   "schemaVersion": 39,
   "version": 1,

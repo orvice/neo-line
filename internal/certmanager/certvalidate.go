@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // ParsedBundle holds validated certificate material from an ACME issuance.

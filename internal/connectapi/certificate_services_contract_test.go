@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/orvice/neo-line/internal/certmanager"
-	"github.com/orvice/neo-line/internal/store"
-	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
+	"github.com/orvice/FishOps/internal/certmanager"
+	"github.com/orvice/FishOps/internal/store"
+	"github.com/orvice/FishOps/pkg/proto/neoline/v1/neolinev1connect"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 

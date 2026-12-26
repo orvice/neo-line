@@ -34,11 +34,17 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The canonical image is ghcr.io/<owner>/fishops. The second entry is the
+      # pre-rename ghcr.io/<owner>/neo-line name, published as a transition
+      # alias so existing consumers keep pulling a current image. Drop that
+      # entry (and its frontend counterpart) once every consumer has moved.
       - name: Backend metadata
         id: backend-meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ github.repository }}
+          images: |
+            ${{ env.REGISTRY }}/${{ github.repository }}
+            ${{ env.REGISTRY }}/${{ github.repository_owner }}/neo-line
           tags: |
             type=ref,event=branch
             type=ref,event=tag
@@ -73,11 +79,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Canonical ghcr.io/<owner>/fishops-front, plus the pre-rename
+      # ghcr.io/<owner>/neo-line-front transition alias. See the backend job.
       - name: Frontend metadata
         id: frontend-meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ github.event.repository.name }}-front
+          images: |
+            ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ github.event.repository.name }}-front
+            ${{ env.REGISTRY }}/${{ github.repository_owner }}/neo-line-front
           tags: |
             type=ref,event=branch
             type=ref,event=tag

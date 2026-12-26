@@ -148,6 +148,10 @@ import type {
   IPRotationPreflightIssue,
 } from "./types"
 
+// TOKEN_KEY keeps its pre-rename value on purpose. It is a browser-side
+// contract: changing it would silently log out every signed-in operator (their
+// existing token would be orphaned under the old key), and it is not part of the
+// product name users see.
 const TOKEN_KEY = "neo-line.token"
 
 export function getToken(): string | null {

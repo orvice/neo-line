@@ -15,24 +15,24 @@ import (
 	bfredis "butterfly.orx.me/core/store/redis"
 	bfs3 "butterfly.orx.me/core/store/s3"
 	"github.com/gin-gonic/gin"
-	"github.com/orvice/neo-line/internal/alert"
-	"github.com/orvice/neo-line/internal/archive"
-	"github.com/orvice/neo-line/internal/bootstrap"
-	"github.com/orvice/neo-line/internal/certmanager"
-	"github.com/orvice/neo-line/internal/cloudsigma"
-	"github.com/orvice/neo-line/internal/cloudsigmaapi"
-	"github.com/orvice/neo-line/internal/connectapi"
-	"github.com/orvice/neo-line/internal/grafanawebhook"
-	"github.com/orvice/neo-line/internal/iprotation"
-	"github.com/orvice/neo-line/internal/iprotation/executor"
-	"github.com/orvice/neo-line/internal/iprotation/httppost"
-	"github.com/orvice/neo-line/internal/iprotation/policy/automation"
-	"github.com/orvice/neo-line/internal/k8s"
-	"github.com/orvice/neo-line/internal/mcpserver"
-	"github.com/orvice/neo-line/internal/scheduler"
-	nlssh "github.com/orvice/neo-line/internal/ssh"
-	"github.com/orvice/neo-line/internal/sshjob"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/alert"
+	"github.com/orvice/FishOps/internal/archive"
+	"github.com/orvice/FishOps/internal/bootstrap"
+	"github.com/orvice/FishOps/internal/certmanager"
+	"github.com/orvice/FishOps/internal/cloudsigma"
+	"github.com/orvice/FishOps/internal/cloudsigmaapi"
+	"github.com/orvice/FishOps/internal/connectapi"
+	"github.com/orvice/FishOps/internal/grafanawebhook"
+	"github.com/orvice/FishOps/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation/executor"
+	"github.com/orvice/FishOps/internal/iprotation/httppost"
+	"github.com/orvice/FishOps/internal/iprotation/policy/automation"
+	"github.com/orvice/FishOps/internal/k8s"
+	"github.com/orvice/FishOps/internal/mcpserver"
+	"github.com/orvice/FishOps/internal/scheduler"
+	nlssh "github.com/orvice/FishOps/internal/ssh"
+	"github.com/orvice/FishOps/internal/sshjob"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 type runtimeConfig struct {
@@ -178,7 +178,7 @@ type sshConfig struct {
 type mongoConfig struct {
 	// ClientKey selects the Butterfly Mongo client configured at store.mongo.<key>.
 	ClientKey string `yaml:"client_key"`
-	// Database is the MongoDB database used by neo-line collections.
+	// Database is the MongoDB database used by FishOps collections.
 	Database string `yaml:"database"`
 }
 
@@ -260,6 +260,11 @@ func main() {
 	ipRotationDone := make(chan struct{})
 
 	config := &app.Config{
+		// Service is Butterfly's config key and the telemetry service_name. It
+		// keeps the pre-rename value on purpose: a Consul-backed deployment
+		// looks its config document up under this key, and existing Prometheus
+		// target_info series, dashboards and traces are keyed on it. The
+		// product name FishOps is not this identifier.
 		Service: "neo-line",
 		Config:  appCfg,
 		Router: func(r *gin.Engine) {
@@ -761,6 +766,11 @@ func newCloudSigmaRegistry(cfg cloudSigmaConfig) (*cloudsigma.Registry, error) {
 // ADMIN_PASSWORD is required to (re)set the admin credentials; ADMIN_EMAIL is
 // optional and defaults to admin@neo-line.local. When ADMIN_PASSWORD is unset
 // the admin account is left untouched.
+//
+// The default email keeps the pre-rename domain on purpose: an existing
+// deployment already has its admin user stored under that address, so changing
+// the default would create a second admin account on the next start instead of
+// rotating the existing one.
 func bootstrapAdmin(ctx context.Context, st store.Store) error {
 	password := os.Getenv("ADMIN_PASSWORD")
 	if password == "" {

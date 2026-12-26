@@ -21,11 +21,11 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/gin-gonic/gin"
-	"github.com/orvice/neo-line/internal/k8s"
-	"github.com/orvice/neo-line/internal/store"
-	"github.com/orvice/neo-line/internal/store/storetest"
-	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
-	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
+	"github.com/orvice/FishOps/internal/k8s"
+	"github.com/orvice/FishOps/internal/store"
+	"github.com/orvice/FishOps/internal/store/storetest"
+	pb "github.com/orvice/FishOps/pkg/proto/neoline/v1"
+	"github.com/orvice/FishOps/pkg/proto/neoline/v1/neolinev1connect"
 )
 
 // The KubernetesClusterService acceptance tests.
@@ -1195,7 +1195,7 @@ func clusterClientPair(t *testing.T) (certPEM, keyPEM string) {
 	}
 	template := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "neo-line-cluster-test"},
+		Subject:               pkix.Name{CommonName: "fishops-cluster-test"},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(time.Hour),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,

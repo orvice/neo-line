@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/orvice/neo-line/internal/archive"
-	"github.com/orvice/neo-line/internal/metric"
-	"github.com/orvice/neo-line/internal/probe"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/archive"
+	"github.com/orvice/FishOps/internal/metric"
+	"github.com/orvice/FishOps/internal/probe"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Alerter consumes monitor status transitions and dispatches notifications.

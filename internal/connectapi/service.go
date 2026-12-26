@@ -1,4 +1,4 @@
-// Package connectapi serves the neo-line API over Connect (gRPC, gRPC-Web, and
+// Package connectapi serves the FishOps API over Connect (gRPC, gRPC-Web, and
 // the Connect protocol) backed by the same store layer the dashboard uses. It
 // is mounted on the existing Gin engine under the /api/grpc path prefix.
 package connectapi
@@ -9,15 +9,15 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/gin-gonic/gin"
-	"github.com/orvice/neo-line/internal/certmanager"
-	"github.com/orvice/neo-line/internal/grafanawebhook"
-	"github.com/orvice/neo-line/internal/iphistory"
-	"github.com/orvice/neo-line/internal/iprotation/executor"
-	"github.com/orvice/neo-line/internal/iprotation/policy/automation"
-	"github.com/orvice/neo-line/internal/k8s"
-	nlssh "github.com/orvice/neo-line/internal/ssh"
-	"github.com/orvice/neo-line/internal/store"
-	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
+	"github.com/orvice/FishOps/internal/certmanager"
+	"github.com/orvice/FishOps/internal/grafanawebhook"
+	"github.com/orvice/FishOps/internal/iphistory"
+	"github.com/orvice/FishOps/internal/iprotation/executor"
+	"github.com/orvice/FishOps/internal/iprotation/policy/automation"
+	"github.com/orvice/FishOps/internal/k8s"
+	nlssh "github.com/orvice/FishOps/internal/ssh"
+	"github.com/orvice/FishOps/internal/store"
+	"github.com/orvice/FishOps/pkg/proto/neoline/v1/neolinev1connect"
 )
 
 // BasePath is the URL prefix the Connect handlers are mounted under. Browser

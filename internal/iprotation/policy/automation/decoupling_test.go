@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/grafanawebhook"
-	"github.com/orvice/neo-line/internal/iprotation/policy"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/grafanawebhook"
+	"github.com/orvice/FishOps/internal/iprotation/policy"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // The wakeup sink is the only coupling the webhook receiver may have with

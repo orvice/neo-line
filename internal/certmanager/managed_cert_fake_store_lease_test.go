@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 func (f *managedCertFakeStore) HasRunningCertificateOperation(_ context.Context, managedCertificateID string) (bool, error) {

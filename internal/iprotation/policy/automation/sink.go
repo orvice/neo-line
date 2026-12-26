@@ -3,7 +3,7 @@ package automation
 import (
 	"context"
 
-	"github.com/orvice/neo-line/internal/grafanawebhook"
+	"github.com/orvice/FishOps/internal/grafanawebhook"
 )
 
 // Waker is the narrow "request a pass soon" surface the consumer exposes.

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/iprotation"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/iprotation"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // fakeStore is an in-memory Store that reproduces the compare-and-set semantics

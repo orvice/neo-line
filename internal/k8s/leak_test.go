@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // TestNoCredentialReachesErrorsLogsOrAudit is the credential-boundary sweep. It

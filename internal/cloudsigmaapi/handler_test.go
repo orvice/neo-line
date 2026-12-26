@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/orvice/neo-line/internal/cloudsigma"
-	"github.com/orvice/neo-line/internal/cloudsigma/cloudsigmatest"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/cloudsigma"
+	"github.com/orvice/FishOps/internal/cloudsigma/cloudsigmatest"
+	"github.com/orvice/FishOps/internal/store"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 

@@ -24,10 +24,10 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/gin-gonic/gin"
-	"github.com/orvice/neo-line/internal/k8s"
-	"github.com/orvice/neo-line/internal/store"
-	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
-	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
+	"github.com/orvice/FishOps/internal/k8s"
+	"github.com/orvice/FishOps/internal/store"
+	pb "github.com/orvice/FishOps/pkg/proto/neoline/v1"
+	"github.com/orvice/FishOps/pkg/proto/neoline/v1/neolinev1connect"
 )
 
 // consoleK8sStore answers sessions, token management and audit capture. It is a

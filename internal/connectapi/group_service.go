@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
-	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
+	pb "github.com/orvice/FishOps/pkg/proto/neoline/v1"
 )
 
 func (s *Service) ListMonitorGroups(ctx context.Context, req *connect.Request[pb.ListMonitorGroupsRequest]) (*connect.Response[pb.ListMonitorGroupsResponse], error) {

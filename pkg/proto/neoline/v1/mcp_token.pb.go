@@ -545,7 +545,7 @@ const file_neoline_v1_mcp_token_proto_rawDesc = "" +
 	"\rListMcpTokens\x12 .neoline.v1.ListMcpTokensRequest\x1a!.neoline.v1.ListMcpTokensResponse\"\x00\x12Y\n" +
 	"\x0eCreateMcpToken\x12!.neoline.v1.CreateMcpTokenRequest\x1a\".neoline.v1.CreateMcpTokenResponse\"\x00\x12Y\n" +
 	"\x0eDeleteMcpToken\x12!.neoline.v1.DeleteMcpTokenRequest\x1a\".neoline.v1.DeleteMcpTokenResponse\"\x00\x12t\n" +
-	"\x17UpdateMcpTokenK8sAccess\x12*.neoline.v1.UpdateMcpTokenK8sAccessRequest\x1a+.neoline.v1.UpdateMcpTokenK8sAccessResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x17UpdateMcpTokenK8sAccess\x12*.neoline.v1.UpdateMcpTokenK8sAccessRequest\x1a+.neoline.v1.UpdateMcpTokenK8sAccessResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_mcp_token_proto_rawDescOnce sync.Once

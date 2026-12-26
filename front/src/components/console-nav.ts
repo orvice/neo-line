@@ -105,6 +105,9 @@ export function resolveCurrentModule(pathname: string): string {
   return CONSOLE_FALLBACK_MODULE
 }
 
+// SIDEBAR_COLLAPSED_STORAGE_KEY keeps its pre-rename value so an operator's
+// sidebar preference survives the rename. It is a browser-side preference, not
+// user-visible naming.
 export const SIDEBAR_COLLAPSED_STORAGE_KEY = "neo-line-sidebar-collapsed"
 
 // Only the boolean collapsed flag is persisted; storage can be unavailable

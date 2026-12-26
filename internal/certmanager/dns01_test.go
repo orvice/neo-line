@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	legodns01 "github.com/go-acme/lego/v4/challenge/dns01"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 func TestCloudflareDNSFactoryDisablesCNAMEFollowingByDefault(t *testing.T) {

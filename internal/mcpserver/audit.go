@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 func addAuditedTool[In, Out any](srv *mcp.Server, tool *mcp.Tool, st store.Store, handler mcp.ToolHandlerFor[In, Out]) {

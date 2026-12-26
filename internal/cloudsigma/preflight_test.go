@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/cloudsigma/cloudsigmatest"
+	"github.com/orvice/FishOps/internal/cloudsigma/cloudsigmatest"
 )
 
 // scenarioEnv is a preflight evaluator wired to a fresh mock, plus the pieces a

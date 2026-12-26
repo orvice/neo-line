@@ -8,8 +8,8 @@ import (
 	"time"
 
 	corelog "butterfly.orx.me/core/log"
-	"github.com/orvice/neo-line/internal/certnotify"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/certnotify"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Store is the narrow persistence contract certmanager uses for DNS provider

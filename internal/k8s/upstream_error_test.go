@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -28,7 +28,7 @@ import (
 // The marker below stands in for a host path or a credential that a raw error would
 // carry. Every assertion is "this marker must not appear".
 
-const leakMarker = "/etc/neo-line/kubeconfig/MARKER-secret-path"
+const leakMarker = "/etc/fishops/kubeconfig/MARKER-secret-path"
 
 // TestClassifyUpstreamErrorCollapsesRuntimeFailures proves each error class maps to
 // the right sentinel and carries no original text.

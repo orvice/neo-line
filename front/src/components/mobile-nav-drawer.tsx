@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
-import { Activity, LogOut, Menu, X } from "lucide-react"
+import { LogOut, Menu, X } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 
+import { BrandMark } from "@/components/brand-mark"
 import { ConsoleNavList } from "@/components/console-sidebar"
 import { Button } from "@/components/ui/button"
 import { useAuth } from "@/lib/auth"
@@ -70,10 +71,7 @@ export function MobileNavDrawer() {
         >
           <div className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
             <DialogPrimitive.Title className="flex min-w-0 flex-1 items-center gap-2 text-base font-semibold">
-              <Activity
-                className="size-5 shrink-0 text-brand"
-                aria-hidden="true"
-              />
+              <BrandMark decorative />
               <span className="truncate whitespace-nowrap">
                 {settings.site_name}
               </span>

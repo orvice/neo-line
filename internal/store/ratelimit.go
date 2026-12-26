@@ -7,6 +7,10 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// certDistributionRateLimitPrefix keeps the pre-rename spelling: changing it
+// would reset every live rate-limit counter, and during a rolling upgrade the
+// old and new replicas would each enforce their own quota instead of one shared
+// window.
 const certDistributionRateLimitPrefix = "neo-line:cert-dist:"
 
 // RateLimitAllow increments a Redis counter for key and reports whether the

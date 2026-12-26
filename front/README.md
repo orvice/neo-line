@@ -1,6 +1,6 @@
-# neo-line 前端
+# FishOps 前端
 
-neo-line 监控服务的管理面板，基于 React + Vite + Tailwind v4 + shadcn/ui 构建，消费后端 `/api/grpc` Connect gRPC-Web API。
+FishOps 监控服务的管理面板，基于 React + Vite + Tailwind v4 + shadcn/ui 构建，消费后端 `/api/grpc` Connect gRPC-Web API。
 
 ## 开发
 

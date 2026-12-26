@@ -530,7 +530,7 @@ const file_neoline_v1_data_proto_rawDesc = "" +
 	"\x12IMPORT_MODE_UPSERT\x10\x022\xb7\x01\n" +
 	"\vDataService\x12S\n" +
 	"\fExportConfig\x12\x1f.neoline.v1.ExportConfigRequest\x1a .neoline.v1.ExportConfigResponse\"\x00\x12S\n" +
-	"\fImportConfig\x12\x1f.neoline.v1.ImportConfigRequest\x1a .neoline.v1.ImportConfigResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\fImportConfig\x12\x1f.neoline.v1.ImportConfigRequest\x1a .neoline.v1.ImportConfigResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_data_proto_rawDescOnce sync.Once

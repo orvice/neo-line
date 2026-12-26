@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation"
 )
 
 // prepareIPRotationOperation is the only gate between a caller and a persisted

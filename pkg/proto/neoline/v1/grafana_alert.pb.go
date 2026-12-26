@@ -1301,7 +1301,7 @@ const file_neoline_v1_grafana_alert_proto_rawDesc = "" +
 	"\x0fListAlertEvents\x12\".neoline.v1.ListAlertEventsRequest\x1a#.neoline.v1.ListAlertEventsResponse\"\x00\x12V\n" +
 	"\rGetAlertEvent\x12 .neoline.v1.GetAlertEventRequest\x1a!.neoline.v1.GetAlertEventResponse\"\x00\x12_\n" +
 	"\x10ListActiveAlerts\x12#.neoline.v1.ListActiveAlertsRequest\x1a$.neoline.v1.ListActiveAlertsResponse\"\x00\x12_\n" +
-	"\x10ListServerAlerts\x12#.neoline.v1.ListServerAlertsRequest\x1a$.neoline.v1.ListServerAlertsResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x10ListServerAlerts\x12#.neoline.v1.ListServerAlertsRequest\x1a$.neoline.v1.ListServerAlertsResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_grafana_alert_proto_rawDescOnce sync.Once

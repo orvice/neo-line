@@ -1,6 +1,6 @@
 # Grafana 告警 Webhook 接收与只读查询
 
-本文档说明 neo-line 接收 Grafana 告警生命周期事件、去重落库并提供只读查询的完整契约与运维方式（Plane `ZOO-13` / `KON-299`）。
+本文档说明 FishOps 接收 Grafana 告警生命周期事件、去重落库并提供只读查询的完整契约与运维方式（Plane `ZOO-13` / `KON-299`）。
 
 该能力的边界是**只接收、只存储、只查询**：接收端绝不触发换 IP、绝不调用任何 Provider、绝不连接生产 Grafana，也不执行任何服务器操作。下游策略（`ZOO-16`）通过本文档冻结的事件契约与只读查询接口消费数据。
 
@@ -475,7 +475,7 @@ grafana_webhook:
 | `max_alerts_per_batch` | `100` | `<=0` 用默认；另有一条硬上限 256 条（超出直接拒绝解析） |
 | 防重放键 TTL | 时间窗 × 2（默认 600 秒） | 应不小于时间窗，否则窗口尾部的重放会漏过 |
 
-配置 Grafana 侧时：告警规则 → Contact point 选 Webhook → URL 填 `https://<neo-line-host>/api/webhooks/grafana`，Authorization Header 填 `Bearer <bearer_token>`；启用 HMAC 时还需自行加签 `X-Webhook-Timestamp` 与 `X-Webhook-Signature`（通常由前置代理完成）。
+配置 Grafana 侧时：告警规则 → Contact point 选 Webhook → URL 填 `https://<fishops-host>/api/webhooks/grafana`，Authorization Header 填 `Bearer <bearer_token>`；启用 HMAC 时还需自行加签 `X-Webhook-Timestamp` 与 `X-Webhook-Signature`（通常由前置代理完成）。
 
 **启用 HMAC 时必须同时显式配置 `bearer_token`。** 两道防线始终同时生效：认证先校验 Bearer，再校验签名。若只配 `hmac_secret` 而留空 `bearer_token`，服务会回退到一个**派生** Bearer 值（`sha256("neo-line/grafana-webhook/bearer\x00" + hmac_secret)` 的 hex），上游几乎不可能猜到，结果是全量 `401`。因此请把 `bearer_token` 当作启用 HMAC 的必填项，不要依赖派生值。
 

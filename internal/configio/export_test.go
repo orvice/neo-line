@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 func TestExportOmitsComputedFieldsAndKeepsSecrets(t *testing.T) {

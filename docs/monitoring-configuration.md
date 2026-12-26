@@ -1,6 +1,6 @@
 # 监控配置
 
-本文档描述 neo-line 规划中的监控配置模型。
+本文档描述 FishOps 规划中的监控配置模型。
 
 目标是允许用户为一台 server 绑定一个或多个 monitor。每个 monitor 描述一个具体的网络检查，例如 TCP 端口探测、URL 探测或 TLS Port 探测。
 
@@ -8,7 +8,7 @@
 
 ## 配置来源
 
-MongoDB 是 neo-line 监控业务配置的唯一权威来源。
+MongoDB 是 FishOps 监控业务配置的唯一权威来源。
 
 当前服务启动配置通过 Butterfly 统一加载。MongoDB 连接放在 `store.mongo` 下，登录 token 会话使用 `store.redis` 下的 Redis client：
 
@@ -32,21 +32,21 @@ redis:
 ```
 
 - `store.mongo.<key>.uri`：Butterfly MongoDB store 配置，框架会按 key 初始化 client。
-- `mongo.client_key`：neo-line 使用的 Butterfly Mongo client key，默认 `primary`。
+- `mongo.client_key`：FishOps 使用的 Butterfly Mongo client key，默认 `primary`。
 - `mongo.database`：MongoDB 数据库名，默认 `neo_line`。
 - `store.redis.<key>`：Butterfly Redis store 配置，框架会按 key 初始化 client。
-- `redis.session_client_key`：neo-line 用于存储 Bearer token 的 Redis client key，默认 `session`。
+- `redis.session_client_key`：FishOps 用于存储 Bearer token 的 Redis client key，默认 `session`。
 
 ### 全局 SSH 配置（可选）
 
-SSH 远程执行能力的全局配置放在运行时配置的 `ssh` 下。这是一个 bootstrap/运维级配置，与监控业务配置不同：私钥是绑定到运行 neo-line 的主机文件系统的本地资源，因此**不存入 MongoDB**，只在此处指定路径。
+SSH 远程执行能力的全局配置放在运行时配置的 `ssh` 下。这是一个 bootstrap/运维级配置，与监控业务配置不同：私钥是绑定到运行 FishOps 的主机文件系统的本地资源，因此**不存入 MongoDB**，只在此处指定路径。
 
 ```yaml
 ssh:
-  key_path: "/etc/neo-line/id_ed25519"
+  key_path: "/etc/fishops/id_ed25519"
   user: "root"
   port: 22
-  known_hosts_path: "/etc/neo-line/known_hosts"
+  known_hosts_path: "/etc/fishops/known_hosts"
   # insecure_skip_host_key: true  # 显式跳过主机密钥校验，仅限受信任内网/本地开发
 ```
 
@@ -249,7 +249,7 @@ kind: url
 url: https://api.example.com/health
 method: GET
 headers:
-  User-Agent: neo-line-monitor
+  User-Agent: fishops-monitor
 expected_status_codes: "200-299,301,302"
 timeout_seconds: 5
 tls_verify: true
@@ -372,8 +372,8 @@ SNI，全称 Server Name Indication，会在 TLS 握手阶段发送给服务端�
 
 行为规则：
 
-- 如果设置了 `sni_name`，neo-line 应使用该值作为 TLS server name。
-- 如果未设置 `sni_name`，且目标 host 是域名，neo-line 应默认使用 host 作为 TLS server name。
+- 如果设置了 `sni_name`，FishOps 应使用该值作为 TLS server name。
+- 如果未设置 `sni_name`，且目标 host 是域名，FishOps 应默认使用 host 作为 TLS server name。
 - 如果未设置 `sni_name`，且目标 host 是 IP 地址，TLS hostname 校验可能失败，除非证书包含该 IP 或关闭 TLS 校验。
 
 典型 MongoDB document 字段：
@@ -484,9 +484,9 @@ name: prod-oncall
 description: 生产值班通道
 channels:
   - type: webhook
-    target: https://hooks.example.com/neo-line
+    target: https://hooks.example.com/FishOps
     extra:
-      X-Source: neo-line
+      X-Source: FishOps
   - type: telegram
     target: "-1001234567890" # Chat ID
     extra:
@@ -568,7 +568,7 @@ monitors:
     url: https://api.example.com/health
     method: GET
     headers:
-      User-Agent: neo-line-monitor
+      User-Agent: fishops-monitor
     tls_verify: true
     expected_status_codes: "200-299"
     interval_seconds: 60
@@ -593,13 +593,13 @@ monitors:
 
 ## 配置导入导出文件格式
 
-`DataService.ExportConfig` 生成、`DataService.ImportConfig` 读取的是单个 JSON 文件，顶层 `version` 固定为 `1`。下面是字段结构示例（不是本地配置文件，neo-line 不会从磁盘读取它）：
+`DataService.ExportConfig` 生成、`DataService.ImportConfig` 读取的是单个 JSON 文件，顶层 `version` 固定为 `1`。下面是字段结构示例（不是本地配置文件，FishOps 不会从磁盘读取它）：
 
 ```json
 {
   "version": 1,
   "exported_at": "2026-10-18T00:00:00Z",
-  "settings": { "site_name": "neo-line", "status_page_title": "服务状态" },
+  "settings": { "site_name": "FishOps", "status_page_title": "服务状态" },
   "notify_groups": [
     {
       "id": "ntf_ops",

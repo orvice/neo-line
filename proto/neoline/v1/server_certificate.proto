@@ -5,7 +5,7 @@ package neoline.v1;
 import "google/protobuf/timestamp.proto";
 import "neoline/v1/managed_certificate.proto";
 
-option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+option go_package = "github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1";
 
 // ServerCertificate describes one ManagedCertificate authorized for the calling Server.
 message ServerCertificate {

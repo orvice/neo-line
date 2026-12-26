@@ -1,10 +1,10 @@
 import { useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
-import { Activity } from "lucide-react"
 import { toast } from "sonner"
 
 import { useAuth } from "@/lib/auth"
 import { ApiError } from "@/lib/api"
+import { BrandMark } from "@/components/brand-mark"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -47,8 +47,8 @@ export function LoginPage() {
       <Card className="w-full max-w-sm">
         <CardHeader className="items-center text-center">
           <div className="mb-2 flex items-center gap-2 text-lg font-semibold">
-            <Activity className="size-5 text-emerald-600 dark:text-emerald-400" />
-            neo-line
+            <BrandMark decorative />
+            FishOps
           </div>
           <CardTitle>登录管理后台</CardTitle>
           <CardDescription>使用管理员邮箱和密码登录</CardDescription>

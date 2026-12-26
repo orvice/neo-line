@@ -1,5 +1,5 @@
 // Package cloudsigma implements a strictly read-only CloudSigma Clark (crk)
-// client for the NeoLine PH1 IP-rotation preflight.
+// client for the FishOps PH1 IP-rotation preflight.
 //
 // # Safety boundaries
 //

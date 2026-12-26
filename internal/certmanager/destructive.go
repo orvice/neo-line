@@ -3,7 +3,7 @@ package certmanager
 import (
 	"context"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // DeleteManagedCertificate removes local certificate state when unassigned and idle.

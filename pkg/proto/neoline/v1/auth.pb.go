@@ -373,7 +373,7 @@ const file_neoline_v1_auth_proto_rawDesc = "" +
 	"\vAuthService\x12>\n" +
 	"\x05Login\x12\x18.neoline.v1.LoginRequest\x1a\x19.neoline.v1.LoginResponse\"\x00\x12A\n" +
 	"\x06Logout\x12\x19.neoline.v1.LogoutRequest\x1a\x1a.neoline.v1.LogoutResponse\"\x00\x12Y\n" +
-	"\x0eGetCurrentUser\x12!.neoline.v1.GetCurrentUserRequest\x1a\".neoline.v1.GetCurrentUserResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x0eGetCurrentUser\x12!.neoline.v1.GetCurrentUserRequest\x1a\".neoline.v1.GetCurrentUserResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_auth_proto_rawDescOnce sync.Once

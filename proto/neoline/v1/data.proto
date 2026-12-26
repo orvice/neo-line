@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package neoline.v1;
 
-option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+option go_package = "github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1";
 
 // ImportMode controls how ImportConfig treats resources that already exist.
 enum ImportMode {

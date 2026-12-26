@@ -4,7 +4,7 @@ package neoline.v1;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+option go_package = "github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1";
 
 // KubernetesClusterConfig is the admin view of one console-managed cluster
 // connection.

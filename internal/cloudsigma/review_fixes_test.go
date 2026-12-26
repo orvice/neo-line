@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/cloudsigma/cloudsigmatest"
+	"github.com/orvice/FishOps/internal/cloudsigma/cloudsigmatest"
 )
 
 // This file holds the regression tests for the five blocking findings of the

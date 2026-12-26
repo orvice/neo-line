@@ -5,7 +5,7 @@
 
 ## 目标
 
-为 neo-line 提供监控配置的导出与导入能力,用于备份、环境迁移和批量编辑。MongoDB 仍是配置的唯一权威来源,导入导出只是读写 MongoDB 的一种方式,不引入任何本地文件作为配置源。
+为 FishOps 提供监控配置的导出与导入能力,用于备份、环境迁移和批量编辑。MongoDB 仍是配置的唯一权威来源,导入导出只是读写 MongoDB 的一种方式,不引入任何本地文件作为配置源。
 
 ## 范围
 
@@ -32,7 +32,7 @@
 {
   "version": 1,
   "exported_at": "2026-10-18T00:00:00Z",
-  "settings": { "site_name": "neo-line", "status_page_title": "服务状态" },
+  "settings": { "site_name": "FishOps", "status_page_title": "服务状态" },
   "notify_groups": [
     { "id": "ntf_...", "name": "ops", "description": "", "channels": [ { "type": "telegram", "target": "123", "extra": { "bot_token": "..." } } ] }
   ],

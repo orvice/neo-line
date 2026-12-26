@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/orvice/neo-line/internal/k8s"
+	"github.com/orvice/FishOps/internal/k8s"
 )
 
 // The Kubernetes MCP surface. Every tool here resolves its caller through the

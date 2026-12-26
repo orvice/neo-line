@@ -38,7 +38,7 @@
 | ACME CA | 签发/续期/吊销 | operation 重试/终态失败 + 通知 |
 | Cloudflare API | DNS-01 | Token 验证失败不保存；签发失败脱敏错误 |
 
-**HTTPS：** 面向 Server 与 Admin 的外部入口必须使用 HTTPS。neo-line 可运行在 TLS 终止反向代理之后（应用内 HTTP 可接受）。
+**HTTPS：** 面向 Server 与 Admin 的外部入口必须使用 HTTPS。FishOps 可运行在 TLS 终止反向代理之后（应用内 HTTP 可接受）。
 
 **Staging：** Let's Encrypt staging 等 Issuer 标记 `staging_untrusted`；bundle 可下载但不受公共信任。
 

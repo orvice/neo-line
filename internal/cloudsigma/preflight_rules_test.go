@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/cloudsigma/cloudsigmatest"
+	"github.com/orvice/FishOps/internal/cloudsigma/cloudsigmatest"
 )
 
 // TestRecoverabilitySummaryMatchesTheStorageEvidence proves the operator-facing

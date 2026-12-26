@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/orvice/neo-line/internal/iprotation/policy"
+	"github.com/orvice/FishOps/internal/iprotation/policy"
 )
 
 // IPRotationPolicyStore is the automation policy surface the Connect Admin API

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	nlssh "github.com/orvice/neo-line/internal/ssh"
+	nlssh "github.com/orvice/FishOps/internal/ssh"
 )
 
 // Config holds the operational guard rails. Zero fields fall back to

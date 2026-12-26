@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Store is the persistence contract for neo-line. MongoStore is the default
+// Store is the persistence contract for FishOps. MongoStore is the default
 // implementation; alternative backends only need to satisfy this interface.
 type Store interface {
 	Close(ctx context.Context) error

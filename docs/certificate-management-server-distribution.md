@@ -74,7 +74,7 @@ resp, err := client.GetCertificateBundle(ctx, req)
 List：
 
 ```bash
-curl -sS -X POST "https://neo-line.example/api/grpc/neoline.v1.ServerCertificateService/ListCertificates" \
+curl -sS -X POST "https://fishops.example/api/grpc/neoline.v1.ServerCertificateService/ListCertificates" \
   -H "Authorization: Bearer nlct_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" \
   -H "Content-Type: application/json" \
   -d '{}'
@@ -83,7 +83,7 @@ curl -sS -X POST "https://neo-line.example/api/grpc/neoline.v1.ServerCertificate
 Get bundle（Connect JSON 对 `bytes` 使用 **标准 Base64**）：
 
 ```bash
-curl -sS -X POST "https://neo-line.example/api/grpc/neoline.v1.ServerCertificateService/GetCertificateBundle" \
+curl -sS -X POST "https://fishops.example/api/grpc/neoline.v1.ServerCertificateService/GetCertificateBundle" \
   -H "Authorization: Bearer nlct_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" \
   -H "Content-Type: application/json" \
   -d '{"managed_certificate_id":"mcert_abc123"}'

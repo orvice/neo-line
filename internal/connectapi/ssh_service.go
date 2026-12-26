@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	nlssh "github.com/orvice/neo-line/internal/ssh"
-	"github.com/orvice/neo-line/internal/store"
-	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
+	nlssh "github.com/orvice/FishOps/internal/ssh"
+	"github.com/orvice/FishOps/internal/store"
+	pb "github.com/orvice/FishOps/pkg/proto/neoline/v1"
 )
 
 func (s *Service) Exec(ctx context.Context, req *connect.Request[pb.SshServiceExecRequest]) (*connect.Response[pb.SshServiceExecResponse], error) {
@@ -39,7 +39,7 @@ func (s *Service) TestConnection(ctx context.Context, req *connect.Request[pb.Ss
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.ssh.Exec(ctx, target, "echo neo-line-ssh-ok", 15*time.Second)
+	res, err := s.ssh.Exec(ctx, target, "echo fishops-ssh-ok", 15*time.Second)
 	if err != nil {
 		return nil, sshExecError(err)
 	}

@@ -16,7 +16,7 @@
 - **停用**只关闭 reconciler 自动 Renew；Admin 仍可 Issue desired 或 Renew active。
 - **吊销**针对指定 CertificateVersion（active 或 previous），接受请求后 **立即** 阻止分发，不等待 CA；CA 失败保持阻止并指数退避重试。
 - **回滚**只交换本地 active/previous；已吊销 previous 禁止激活；过期未吊销 previous 可在显著警告后激活。
-- **删除**只清理 neo-line 本地状态；**不会**向 CA 提交吊销；`audit_logs` 保留；CertificateAccessToken 因绑定 Server 而不被误删。
+- **删除**只清理 FishOps 本地状态；**不会**向 CA 提交吊销；`audit_logs` 保留；CertificateAccessToken 因绑定 Server 而不被误删。
 
 ## 吊销（RevokeVersion）
 

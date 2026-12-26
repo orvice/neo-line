@@ -103,13 +103,16 @@ type CredentialResolver interface {
 // EnvCredentialResolver resolves references against a fixed set of named
 // environment variables. A reference maps to two variables:
 //
-//	NEOLINE_CLOUDSIGMA_<REF>_EMAIL
-//	NEOLINE_CLOUDSIGMA_<REF>_PASSWORD
+//	FISHOPS_CLOUDSIGMA_<REF>_EMAIL
+//	FISHOPS_CLOUDSIGMA_<REF>_PASSWORD
 //
 // where <REF> is the reference upper-cased with '-' replaced by '_'. The mapping
 // is closed: a reference that is not in the configured set is refused, so a
 // caller cannot reach an arbitrary environment variable. Values are read at
 // resolve time and never cached.
+//
+// LegacyEnvCredentialResolverPrefix is still read as a fallback so an existing
+// deployment keeps working across the rename without touching its secrets.
 type EnvCredentialResolver struct {
 	// LookupEnv reads an environment variable. When nil, os.LookupEnv is used.
 	// Tests set it to keep the process environment untouched.
@@ -119,9 +122,14 @@ type EnvCredentialResolver struct {
 	refs map[string]struct{}
 }
 
-// EnvCredentialResolverPrefix is the fixed prefix for the environment variables
-// that back EnvCredentialResolver.
-const EnvCredentialResolverPrefix = "NEOLINE_CLOUDSIGMA_"
+// EnvCredentialResolverPrefix is the prefix for the environment variables that
+// back EnvCredentialResolver.
+const EnvCredentialResolverPrefix = "FISHOPS_CLOUDSIGMA_"
+
+// LegacyEnvCredentialResolverPrefix is the pre-rename prefix. It is consulted
+// only when the FISHOPS_-prefixed variable is absent, so a deployment can move
+// at its own pace and both spellings cannot silently disagree.
+const LegacyEnvCredentialResolverPrefix = "NEOLINE_CLOUDSIGMA_"
 
 // NewEnvCredentialResolver registers refs as the only resolvable references. An
 // invalid reference fails the whole construction so a misconfigured binding is
@@ -173,14 +181,12 @@ func (r *EnvCredentialResolver) ResolveCredential(ctx context.Context, ref strin
 		lookup = os.LookupEnv
 	}
 	suffix := envRefSuffix(ref)
-	emailVar := EnvCredentialResolverPrefix + suffix + "_EMAIL"
-	passwordVar := EnvCredentialResolverPrefix + suffix + "_PASSWORD"
-	email, ok := lookup(emailVar)
+	emailVar, email, ok := lookupFirst(lookup, EnvCredentialResolverPrefix+suffix+"_EMAIL", LegacyEnvCredentialResolverPrefix+suffix+"_EMAIL")
 	if !ok || strings.TrimSpace(email) == "" {
 		return Credential{}, newError(KindInvalidConfig, op, 0,
 			fmt.Sprintf("credential_ref %q is registered but %s is not set", ref, emailVar))
 	}
-	password, ok := lookup(passwordVar)
+	passwordVar, password, ok := lookupFirst(lookup, EnvCredentialResolverPrefix+suffix+"_PASSWORD", LegacyEnvCredentialResolverPrefix+suffix+"_PASSWORD")
 	if !ok || password == "" {
 		return Credential{}, newError(KindInvalidConfig, op, 0,
 			fmt.Sprintf("credential_ref %q is registered but %s is not set", ref, passwordVar))
@@ -195,6 +201,19 @@ func (r *EnvCredentialResolver) ResolveCredential(ctx context.Context, ref strin
 // envRefSuffix converts a reference into the upper-case environment suffix.
 func envRefSuffix(ref string) string {
 	return strings.ToUpper(strings.ReplaceAll(ref, "-", "_"))
+}
+
+// lookupFirst returns the first variable in names that is present and non-empty,
+// along with the name it matched. The new spelling wins, so a deployment that
+// sets both is unambiguous; the legacy spelling is the fallback that keeps an
+// un-migrated environment working.
+func lookupFirst(lookup func(string) (string, bool), names ...string) (string, string, bool) {
+	for _, name := range names {
+		if v, ok := lookup(name); ok && v != "" {
+			return name, v, true
+		}
+	}
+	return names[0], "", false
 }
 
 // StaticCredentialResolver resolves a single reference from memory. It exists for

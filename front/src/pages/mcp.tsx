@@ -189,7 +189,7 @@ export function McpPage() {
 
   const claudeConfig = `{
   "mcpServers": {
-    "neo-line": {
+    "FishOps": {
       "type": "http",
       "url": "${endpoint}",
       "headers": {
@@ -218,7 +218,7 @@ export function McpPage() {
           <Badge variant="secondary">Streamable HTTP</Badge>
         </div>
         <p className="text-muted-foreground mt-1 text-sm">
-          neo-line 内置 Model Context Protocol server，允许 AI 客户端以工具调用方式读写
+          FishOps 内置 Model Context Protocol server，允许 AI 客户端以工具调用方式读写
           状态概览、server、monitor、monitor group、notify group，并可在启用 SSH 时执行远程命令。
         </p>
       </div>

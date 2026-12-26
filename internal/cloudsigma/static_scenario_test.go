@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/cloudsigma/cloudsigmatest"
+	"github.com/orvice/FishOps/internal/cloudsigma/cloudsigmatest"
 )
 
 // newStaticTestEnv builds a client bound to a fixture whose public NIC uses a

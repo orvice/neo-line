@@ -31,7 +31,7 @@ func TestNewLoadsDefaultsAndKnownHosts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
-	pemBlock, err := ssh.MarshalPrivateKey(privateKey, "test@neo-line")
+	pemBlock, err := ssh.MarshalPrivateKey(privateKey, "test@fishops")
 	if err != nil {
 		t.Fatalf("marshal key: %v", err)
 	}
@@ -90,7 +90,7 @@ func writeTestKey(t *testing.T, keyPath string) {
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
-	pemBlock, err := ssh.MarshalPrivateKey(privateKey, "test@neo-line")
+	pemBlock, err := ssh.MarshalPrivateKey(privateKey, "test@fishops")
 	if err != nil {
 		t.Fatalf("marshal key: %v", err)
 	}

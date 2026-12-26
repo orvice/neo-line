@@ -7,10 +7,10 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/orvice/neo-line/internal/iprotation"
-	"github.com/orvice/neo-line/internal/iprotation/policy"
-	"github.com/orvice/neo-line/internal/notify"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation/policy"
+	"github.com/orvice/FishOps/internal/notify"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // NotifyGroupResolver resolves the policy's NotifyGroup ids to delivery channels.
@@ -136,11 +136,11 @@ func humanText(p NotificationPayload) string {
 	var b strings.Builder
 	switch p.Outcome {
 	case string(policy.OutcomeApprovalPending):
-		fmt.Fprintf(&b, "[neo-line] 换 IP 审批待处理：server %s\n", p.ServerID)
+		fmt.Fprintf(&b, "[FishOps] 换 IP 审批待处理：server %s\n", p.ServerID)
 	case string(policy.OutcomeNotified):
-		fmt.Fprintf(&b, "[neo-line] 告警已命中自动化策略（仅通知）：server %s\n", p.ServerID)
+		fmt.Fprintf(&b, "[FishOps] 告警已命中自动化策略（仅通知）：server %s\n", p.ServerID)
 	default:
-		fmt.Fprintf(&b, "[neo-line] 自动化策略决策：server %s（%s）\n", p.ServerID, p.Outcome)
+		fmt.Fprintf(&b, "[FishOps] 自动化策略决策：server %s（%s）\n", p.ServerID, p.Outcome)
 	}
 	if p.Summary != "" {
 		fmt.Fprintf(&b, "摘要：%s\n", p.Summary)

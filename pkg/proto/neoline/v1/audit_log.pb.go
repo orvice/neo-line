@@ -435,7 +435,7 @@ const file_neoline_v1_audit_log_proto_rawDesc = "" +
 	"\x04logs\x18\x01 \x03(\v2\x14.neoline.v1.AuditLogR\x04logs\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken2i\n" +
 	"\x0fAuditLogService\x12V\n" +
-	"\rListAuditLogs\x12 .neoline.v1.ListAuditLogsRequest\x1a!.neoline.v1.ListAuditLogsResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\rListAuditLogs\x12 .neoline.v1.ListAuditLogsRequest\x1a!.neoline.v1.ListAuditLogsResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_audit_log_proto_rawDescOnce sync.Once

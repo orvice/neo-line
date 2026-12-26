@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation"
 )
 
 // All endpoints below are local httptest simulators and all addresses are from

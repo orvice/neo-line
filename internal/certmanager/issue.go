@@ -11,7 +11,7 @@ import (
 
 	"github.com/go-acme/lego/v4/challenge"
 	"github.com/google/uuid"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // ErrBundleNotAvailable is returned when no active certificate bundle exists.

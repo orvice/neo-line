@@ -6,30 +6,29 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/orvice/neo-line/internal/iprotation"
-	"github.com/orvice/neo-line/internal/iprotation/executor"
-	"github.com/orvice/neo-line/internal/iprotation/httppost"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation/executor"
+	"github.com/orvice/FishOps/internal/iprotation/httppost"
+	"github.com/orvice/FishOps/internal/store"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// newRotationStore connects to NEOLINE_TEST_MONGO_URI and returns an isolated
+// newRotationStore connects to FISHOPS_TEST_MONGO_URI and returns an isolated
 // store plus a cleanup. Tests skip without a database, so `go test ./...` needs
 // none; the T6 acceptance run sets it and proves the integration tests actually
 // execute rather than being skipped.
 func newRotationStore(t *testing.T) *store.MongoStore {
 	t.Helper()
-	uri := os.Getenv("NEOLINE_TEST_MONGO_URI")
+	uri := testMongoURI()
 	if uri == "" {
-		t.Skip("NEOLINE_TEST_MONGO_URI not set")
+		t.Skip("FISHOPS_TEST_MONGO_URI not set")
 	}
 	ctx := context.Background()
 	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetServerSelectionTimeout(5 * time.Second))
