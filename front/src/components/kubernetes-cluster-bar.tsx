@@ -114,15 +114,20 @@ export function KubernetesClusterBar({
           </div>
         ) : null}
 
-        <div className="text-muted-foreground flex flex-col gap-0.5 pb-2 text-xs">
+        {/* The cluster host and the namespace hint sit to the right of the
+            selectors on a wide card and drop onto their own line when the card
+            is narrow. sm:ml-auto is what does the right-aligning: below sm the
+            block keeps its natural left edge, and wrap-anywhere lets a long
+            host break inside the word instead of pushing the card wide. */}
+        <div className="text-muted-foreground flex min-w-0 flex-col gap-0.5 pb-2 text-xs sm:ml-auto sm:text-right">
           {clusters
             .filter((cluster) => cluster.id === clusterId)
             .map((cluster) => (
-              <span key={cluster.id} className="font-mono">
+              <span key={cluster.id} className="font-mono wrap-anywhere">
                 {cluster.server_host}
               </span>
             ))}
-          <span>
+          <span className="wrap-anywhere">
             {namespaced
               ? "命名空间级资源必须显式指定 namespace"
               : "集群级资源不使用 namespace"}
