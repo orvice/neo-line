@@ -113,6 +113,11 @@ func seedMCPAlertEvents(t *testing.T, mem *grafanawebhook.MemoryStore) {
 
 // mcpAlertFixtureEvents mirrors the Connect fixture so both surfaces are proven
 // against the same history: two TW1 episodes (one resolved) plus one unmapped.
+//
+// ReceivedAt is set explicitly, one minute apart in delivery order, for the same
+// reason as the Connect fixture: a zero ReceivedAt is stamped with the store's
+// own clock, which made the received-window assertion depend on the wall clock
+// rather than on the fixture's fixed instant.
 func mcpAlertFixtureEvents() []grafanawebhook.NormalizedAlertEvent {
 	base := alertFixtureTime
 	firing := mcpAlertEvent("fp-tw1-down", alertServerTW1, grafanawebhook.StateFiring, grafanawebhook.SignalMetricAlert, base)
@@ -121,7 +126,11 @@ func mcpAlertFixtureEvents() []grafanawebhook.NormalizedAlertEvent {
 	resolved := mcpAlertEvent("fp-tw1-down", alertServerTW1, grafanawebhook.StateResolved, grafanawebhook.SignalMetricAlert, base)
 	endsAt := base.Add(90 * time.Minute)
 	resolved.EndsAt = &endsAt
-	return []grafanawebhook.NormalizedAlertEvent{firing, nodata, unmapped, resolved}
+	events := []grafanawebhook.NormalizedAlertEvent{firing, nodata, unmapped, resolved}
+	for i := range events {
+		events[i].ReceivedAt = base.Add(time.Duration(i) * time.Minute)
+	}
+	return events
 }
 
 func mcpAlertEvent(fingerprint, serverID string, state grafanawebhook.LifecycleState, kind grafanawebhook.SignalKind, startsAt time.Time) grafanawebhook.NormalizedAlertEvent {
