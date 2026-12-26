@@ -654,7 +654,22 @@ function ServerCard({
   )
 }
 
-function RestrictedBadge() {
+// RestrictedBadge marks an item that only signed-in users can see. The full
+// label is too wide for a compact monitor row: it would take the whole name
+// column and truncate the name to a single character, so compact rows ask for
+// the icon-only form and keep the label as its accessible name.
+function RestrictedBadge({ iconOnly = false }: { iconOnly?: boolean }) {
+  if (iconOnly) {
+    return (
+      <span
+        className="inline-flex shrink-0 items-center rounded border border-amber-500/40 bg-amber-500/10 p-0.5 text-amber-700 dark:text-amber-300"
+        title={`该项目对游客不可见（${visibilityLabels.login_required}）`}
+      >
+        <LockKeyhole className="size-3 shrink-0" />
+        <span className="sr-only">{visibilityLabels.login_required}</span>
+      </span>
+    )
+  }
   return (
     <span
       className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
@@ -686,7 +701,10 @@ function CompactMonitorRow({
     <Link
       to={`/servers/${monitor.server_id}/monitors/${monitor.id}`}
       className={cn(
-        "group grid grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-md border bg-background px-2.5 py-2 transition hover:border-primary/70 sm:grid-cols-[auto_auto_minmax(0,1fr)_6rem_4rem]",
+        // Four columns below md: dot, icon, name, uptime. The heartbeat strip
+        // only joins at md, because from sm the cards sit in a two-column grid
+        // and a fifth fixed column would squeeze the name to nothing.
+        "group grid grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-md border bg-background px-2.5 py-2 transition hover:border-primary/70 md:grid-cols-[auto_auto_minmax(0,1fr)_5rem_4rem] md:gap-x-3",
         status === "Healthy" ? "border-border/70" : tone.border,
         status !== "Healthy" && tone.softBg
       )}
@@ -695,18 +713,18 @@ function CompactMonitorRow({
       <Icon className={cn("size-4 shrink-0", tone.text)} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-medium text-foreground">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
             {monitor.name}
           </span>
           {showRestricted && monitor.visibility === "login_required" && (
-            <RestrictedBadge />
+            <RestrictedBadge iconOnly />
           )}
         </div>
         <div className="truncate font-mono text-xs text-muted-foreground">
           {kindLabel}
         </div>
       </div>
-      <div className="hidden w-24 shrink-0 sm:block">
+      <div className="hidden w-20 shrink-0 md:block">
         <CompactHeartbeats beats={monitor.uptime?.heartbeats ?? []} />
       </div>
       <div className="w-16 shrink-0 text-right">
