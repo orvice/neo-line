@@ -41,6 +41,10 @@ type Service struct {
 	// configured the handlers answer a precise "not configured" instead of
 	// reporting an empty cluster list.
 	kubernetes *k8s.Service
+	// kubernetesClusters backs the admin KubernetesClusterService. It is optional
+	// in the same way: without it every management procedure fails closed rather
+	// than reporting an empty cluster list.
+	kubernetesClusters *k8s.ClusterManager
 	// ipRotationPolicySvc backs the IPRotationPolicyService. It is nil when the
 	// automation surface is switched off (ip_rotation_policy.disabled or no
 	// executor), in which case every procedure answers failed_precondition rather
@@ -63,6 +67,18 @@ func WithGrafanaAlertQuery(query grafanawebhook.EventQuery) Option {
 // feature with no clusters.
 func WithKubernetes(svc *k8s.Service) Option {
 	return func(s *Service) { s.kubernetes = svc }
+}
+
+// WithKubernetesClusterManager attaches the cluster-connection manager, enabling
+// the admin KubernetesClusterService handlers.
+//
+// It is a separate option from WithKubernetes because the two surfaces have
+// different audiences: KubernetesService serves k8s_viewer and k8s_operator, while
+// this one is admin-only and decides which clusters exist at all. A deployment
+// that wires one but not the other answers precisely on both rather than
+// accidentally widening access.
+func WithKubernetesClusterManager(manager *k8s.ClusterManager) Option {
+	return func(s *Service) { s.kubernetesClusters = manager }
 }
 
 // IPRotationPolicyDeps is the automation policy surface's wiring.
@@ -171,6 +187,10 @@ func Register(r *gin.Engine, st store.Store, certMgr *certmanager.Manager, ssh *
 	// audit interceptors already apply, and the Kubernetes role check lives in
 	// the domain service.
 	mux.Handle(neolinev1connect.NewKubernetesServiceHandler(svc, handlerOpts))
+	// Kubernetes cluster connection management. Admin-only: the auth interceptor's
+	// requiresAdmin arm rejects every non-admin role, and the domain manager
+	// repeats the check so a second entrypoint cannot forget it.
+	mux.Handle(neolinev1connect.NewKubernetesClusterServiceHandler(svc, handlerOpts))
 
 	certDistSvc := &ServerCertService{parent: svc}
 	certDistOpts := connect.WithInterceptors(

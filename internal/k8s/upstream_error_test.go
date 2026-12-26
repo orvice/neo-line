@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orvice/neo-line/internal/store"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -153,8 +154,9 @@ func TestAuditErrorSummaryNeverCarriesRawText(t *testing.T) {
 	if got != "kubernetes operation failed" {
 		t.Errorf("raw summary = %q, want the fixed fallback", got)
 	}
-	// An unrecognised sentinel-shaped error is treated the same way.
-	if got := auditErrorSummary(ErrKubeconfigUnavailable); got != "kubernetes operation failed" {
+	// An unrecognised sentinel — one this package does not map — is treated the
+	// same way, so a new sentinel cannot start leaking text merely by existing.
+	if got := auditErrorSummary(store.ErrKubernetesClusterIDTaken); got != "kubernetes operation failed" {
 		t.Errorf("unmapped sentinel summary = %q", got)
 	}
 }

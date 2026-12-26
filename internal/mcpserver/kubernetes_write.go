@@ -25,9 +25,10 @@ const (
 )
 
 // registerKubernetesWriteTools adds the write tools. Like the read tools, they are
-// absent when no cluster is configured.
+// present whenever the domain service is wired, including before the first cluster
+// is created from the console.
 func (t *tools) registerKubernetesWriteTools(srv *mcp.Server) {
-	if t.kubernetes == nil || !t.kubernetes.Configured() {
+	if t.kubernetes == nil {
 		return
 	}
 

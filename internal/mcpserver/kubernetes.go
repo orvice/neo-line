@@ -13,18 +13,23 @@ import (
 // entrypoints share authorization, target validation and audit rather than
 // growing parallel rules that could drift.
 //
-// The tool is registered only when a cluster is configured. A deployment without
-// Kubernetes must not advertise a tool that can only fail: an absent capability
-// is honest, whereas an always-denying tool looks like a permission problem.
+// The tools are registered whenever the domain service is wired, including on a
+// deployment that has not added a cluster yet. Clusters are created from the Web
+// console at runtime, so "no cluster at startup" is the normal first-run state
+// rather than a reason to hide the capability: hiding the tools would make a
+// cluster an administrator just added invisible to every MCP client until the
+// service restarted. With no cluster, k8s_list_clusters answers an empty list and
+// every resource tool answers a controlled denial — a state the caller can act on
+// — while an unwired service (nil) still registers nothing at all.
 
 // listClustersToolName is the tool name, kept as a constant so the audit
 // resource-type mapping and the registration cannot drift apart.
 const listClustersToolName = "k8s_list_clusters"
 
-// registerKubernetesTools adds the Kubernetes tools. It is a no-op when the
-// domain service is nil or no cluster is configured.
+// registerKubernetesTools adds the Kubernetes tools. It is a no-op only when the
+// domain service is nil, i.e. when the feature was never wired.
 func (t *tools) registerKubernetesTools(srv *mcp.Server) {
-	if t.kubernetes == nil || !t.kubernetes.Configured() {
+	if t.kubernetes == nil {
 		return
 	}
 	t.registerKubernetesReadTools(srv)

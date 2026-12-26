@@ -244,32 +244,107 @@ func TestMCPK8sWriteTokenCanReadClusters(t *testing.T) {
 	}
 }
 
-// TestMCPK8sToolAbsentWhenUnconfigured proves a deployment with no cluster
-// registers no Kubernetes tool, so an absent capability is not mistaken for a
-// permission failure.
-func TestMCPK8sToolAbsentWhenUnconfigured(t *testing.T) {
+// TestMCPK8sToolsMountWithoutClusters proves the post-migration default: a wired
+// Kubernetes service registers all nine k8s_* tools even when no cluster exists
+// yet, and k8s_list_clusters answers an empty list rather than an error.
+//
+// Before the migration the tools were registered only when a static cluster
+// existed. Now the first cluster is created from the Web console while the
+// process runs, so hiding the tools until a restart would make a cluster an
+// administrator just added invisible to every MCP client.
+func TestMCPK8sToolsMountWithoutClusters(t *testing.T) {
 	t.Setenv("MCP_AUTH_TOKEN", "")
 	t.Setenv("MCP_ALLOW_ANONYMOUS", "")
 	st := newK8sTestStore()
 	st.addToken("mcp_any", store.McpToken{ID: "tok", Name: "any", K8sPermission: "write", AllowedClusters: []string{k8s.EveryCluster}})
 
-	env := newK8sEnvWithoutClusters(t, st)
+	env := newK8sEnvWithService(t, st, k8s.NewService(k8s.NewRegistry()))
 	session := env.client(t, "mcp_any")
-	if _, err := callTool(t, session, listClustersToolName, map[string]any{}); err == nil {
-		t.Fatal("the Kubernetes tool must not be registered without a configured cluster")
+
+	// Every existing resource tool is mounted, and nothing else is: a
+	// cluster-connection or credential-management tool must never appear on the
+	// MCP surface, and this exact-set assertion is what keeps one from slipping in.
+	listed, err := session.ListTools(t.Context(), &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	mounted := make(map[string]bool, len(listed.Tools))
+	for _, tool := range listed.Tools {
+		if strings.HasPrefix(tool.Name, "k8s_") {
+			mounted[tool.Name] = true
+		}
+	}
+	want := []string{
+		listClustersToolName,
+		listResourcesToolName, getResourceToolName, listEventsToolName, getPodLogsToolName,
+		updateWorkloadImageToolName, scaleWorkloadToolName, restartWorkloadToolName, updateIngressToolName,
+	}
+	if len(mounted) != len(want) {
+		t.Errorf("mounted %d k8s_ tools, want exactly %d: %v", len(mounted), len(want), mounted)
+	}
+	for _, name := range want {
+		if !mounted[name] {
+			t.Errorf("%s must be registered even with no cluster configured", name)
+		}
+	}
+
+	// An authorized token gets an empty list, not an error: "you have not added a
+	// cluster yet" is information the caller can act on.
+	out, err := callTool(t, session, listClustersToolName, map[string]any{})
+	if err != nil {
+		t.Fatalf("list clusters without a cluster: %v", err)
+	}
+	if ids := clusterIDs(t, out); len(ids) != 0 {
+		t.Errorf("clusters = %v, want an empty list", ids)
+	}
+
+	// A resource tool on a cluster that does not exist fails closed with the same
+	// permission sentence as any other denial, so an empty deployment is not an
+	// existence oracle either.
+	if _, err := callTool(t, session, listResourcesToolName, map[string]any{
+		"cluster_id": "air", "kind": "Pod", "namespace": "prod",
+	}); err == nil {
+		t.Fatal("a resource call naming a cluster that does not exist must be denied")
 	}
 }
 
-// newK8sEnvWithoutClusters mounts the MCP endpoint with no Kubernetes service at
-// all, which is what a deployment that never configured a cluster looks like.
-func newK8sEnvWithoutClusters(t *testing.T, st *k8sTestStore) *k8sEnv {
+// TestMCPK8sToolsAbsentWhenServiceUnwired proves a deployment that never wired the
+// domain service registers no Kubernetes tool at all: an absent capability must
+// not look like a permission problem.
+func TestMCPK8sToolsAbsentWhenServiceUnwired(t *testing.T) {
+	t.Setenv("MCP_AUTH_TOKEN", "")
+	t.Setenv("MCP_ALLOW_ANONYMOUS", "")
+	st := newK8sTestStore()
+	st.addToken("mcp_any", store.McpToken{ID: "tok", Name: "any", K8sPermission: "write", AllowedClusters: []string{k8s.EveryCluster}})
+
+	env := newK8sEnvWithService(t, st, nil)
+	session := env.client(t, "mcp_any")
+	for _, tool := range []string{
+		listClustersToolName,
+		listResourcesToolName, getResourceToolName, listEventsToolName, getPodLogsToolName,
+		updateWorkloadImageToolName, scaleWorkloadToolName, restartWorkloadToolName, updateIngressToolName,
+	} {
+		if _, err := callTool(t, session, tool, map[string]any{}); err == nil {
+			t.Errorf("%s must not be registered when the Kubernetes service is unwired", tool)
+		}
+	}
+}
+
+// newK8sEnvWithService mounts the MCP endpoint over st with the given Kubernetes
+// service. A nil service is a deployment that never wired the feature; an empty
+// registry is a deployment that wired it but has not added a cluster yet.
+func newK8sEnvWithService(t *testing.T, st *k8sTestStore, svc *k8s.Service) *k8sEnv {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	Register(r, st, nil, nil, nil, nil)
+	var opts []ServerOption
+	if svc != nil {
+		opts = append(opts, WithKubernetes(svc))
+	}
+	Register(r, st, nil, nil, nil, nil, opts...)
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
-	return &k8sEnv{store: st, url: ts.URL + "/api/mcp"}
+	return &k8sEnv{store: st, url: ts.URL + "/api/mcp", svc: svc}
 }
 
 // TestMCPK8sResponseCarriesNoCredential proves the tool response has no
@@ -424,12 +499,12 @@ func TestMapK8sErrorHidesDetails(t *testing.T) {
 	}
 	// An unmapped error becomes a fixed sentence. This is the B3 rule: the default
 	// branch must never echo the original error, which could carry a request URL or
-	// a kubeconfig path.
-	if got := mapK8sError(k8s.ErrKubeconfigUnavailable).Error(); got != "kubernetes request failed" {
+	// a submitted credential.
+	if got := mapK8sError(k8s.ErrKubeconfigUnsafe).Error(); got != "kubernetes request failed" {
 		t.Errorf("unmapped = %q, want the fixed fallback sentence", got)
 	}
 	// Even an error that embeds a path is reduced to that sentence.
-	leaky := fmt.Errorf("open /etc/neo-line/kubeconfig/air: %w", k8s.ErrKubeconfigUnavailable)
+	leaky := fmt.Errorf("open /etc/neo-line/kubeconfig/air: %w", k8s.ErrKubeconfigUnsafe)
 	if got := mapK8sError(leaky).Error(); strings.Contains(got, "/etc/neo-line") {
 		t.Errorf("the default branch leaked a path: %q", got)
 	}

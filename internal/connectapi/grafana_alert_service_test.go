@@ -77,6 +77,14 @@ func seedAlertEvents(t *testing.T, store *grafanawebhook.MemoryStore) {
 
 // alertFixtureEvents returns events in delivery order. The final resolved
 // transition closes the first TW1 episode, leaving one TW1 episode active.
+//
+// ReceivedAt is set explicitly, one minute apart in delivery order. The store
+// stamps a zero ReceivedAt with its own clock, which made the received-window
+// assertions below depend on the wall clock: the fixture is anchored at
+// alertFixtureTime, so a window around it covered nothing once real time moved
+// past it. Deriving ReceivedAt from the fixture keeps the window assertions
+// meaningful — they still filter on a real received_at range — while removing
+// the dependency on when the suite happens to run.
 func alertFixtureEvents() []grafanawebhook.NormalizedAlertEvent {
 	base := alertFixtureTime
 	firing := alertEvent("fp-tw1-down", alertServerTW1, grafanawebhook.StateFiring, grafanawebhook.SignalMetricAlert, base)
@@ -86,7 +94,14 @@ func alertFixtureEvents() []grafanawebhook.NormalizedAlertEvent {
 	resolved := alertEvent("fp-tw1-down", alertServerTW1, grafanawebhook.StateResolved, grafanawebhook.SignalMetricAlert, base)
 	endsAt := base.Add(90 * time.Minute)
 	resolved.EndsAt = &endsAt
-	return []grafanawebhook.NormalizedAlertEvent{firing, nodata, unmapped, resolved}
+	events := []grafanawebhook.NormalizedAlertEvent{firing, nodata, unmapped, resolved}
+	// Delivery order is the slice order, so the received stamp advances with the
+	// index rather than following StartsAt (the resolved transition shares its
+	// episode's start but arrives last).
+	for i := range events {
+		events[i].ReceivedAt = base.Add(time.Duration(i) * time.Minute)
+	}
+	return events
 }
 
 // alertEvent builds a fully-formed, already-sanitized event. The identifiers are

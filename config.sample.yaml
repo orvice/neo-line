@@ -175,50 +175,19 @@ log:
 #   poll_interval_seconds: 5       # 后台扫描到期 tracker 的间隔，默认 5 秒
 #   lease_duration_seconds: 90     # 单副本观测租约时长，默认 90 秒
 
-# Kubernetes 多集群管理（可选）。clusters 为空时不启用，
-# KubernetesService 返回 failed_precondition，MCP 不注册 k8s_* 工具。
+# Kubernetes 多集群管理：连接配置已迁移到 Web 控制台 + MongoDB，
+# 本文件不再接受 kubernetes 静态配置段（旧的 kubernetes.clusters、
+# kubeconfig_path、kubeconfig_env、ca_cert_path、ca_cert_env 与
+# bearer_token_env 均已移除，写在这里不会生效）。
 #
-# 凭据只来自部署环境：每个集群必须声明且只能声明下列三种来源之一。
-# 严禁把凭据、kubeconfig 内容或 kubeconfig_path 写入 MongoDB、
-# Protobuf 响应、错误、日志或审计记录；服务启动后这些值不会出现在
-# 任何客户端可见的字段中。
+# 集群连接由 admin 在 /kubernetes/clusters 管理，保存后立即热生效，
+# 无需重启服务；凭据只写不回显，读接口仅返回脱敏元数据。支持的三种
+# 互斥认证方式为 kubeconfig（上传文件或粘贴文本）、API Server +
+# Bearer Token、API Server + Client Cert（mTLS）。
 #
-# 三种互斥来源：
-#   1) kubeconfig_path + 可选 kubeconfig_context
-#      部署为每个集群挂载独立的 kubeconfig 文件；context 为空时使用文件
-#      的 current-context。指定的 context 不存在、文件缺失或内容非法时
-#      该集群 fail-closed，绝不回退到宿主机 ~/.kube/config 或其他集群。
-#   2) kubeconfig_env
-#      环境变量名，其值是该集群的完整 kubeconfig 文档。
-#   3) api_server + ca_cert_path / ca_cert_data / ca_cert_env + bearer_token_env
-#      按字段拼装 REST 配置。ca_cert_data 与 ca_cert_env 的值是
-#      base64 编码的 PEM；api_server 不允许包含 userinfo。
+# 安全边界：API 与 UI 都不接受服务端本地文件路径或环境变量名，含
+# exec、auth-provider、tokenFile 或本地证书路径的 kubeconfig 一律拒绝。
+# 详见 docs/kubernetes-multi-cluster.md 与 docs/adr/0010-*.md。
 #
-# 同时声明多种来源视为配置错误，服务启动即失败（不会猜测优先级）。
-# 同一 id 重复、缺少 id、未声明任何来源同样启动失败。
-# 单个集群凭据缺失只让该集群不可用，不影响其他集群与服务启动。
-#
-# 控制台权限：admin 与 k8s_operator 拥有全部集群读写，k8s_viewer 只读，
-# 其他角色无 Kubernetes 权限。MCP 权限由 mcp_tokens 的 k8s_permission
-# （none/read/write）与 allowed_clusters 决定；历史 Token 与静态
-# MCP_AUTH_TOKEN 默认 none（fail-closed），需显式授权。
-#
-# 示例（仅占位符，请勿写入真实凭据）：
-# kubernetes:
-#   clusters:
-#     - id: "air"
-#       name: "Air"
-#       enabled: true                                  # 省略即启用；false 时凭据不加载
-#       kubeconfig_path: "/etc/neo-line/kubeconfig/air"  # 该集群专属文件
-#       kubeconfig_context: "air-admin"                # 可选
-#     - id: "tiger"
-#       name: "Tiger"
-#       kubeconfig_path: "/etc/neo-line/kubeconfig/tiger"
-#     - id: "edge"
-#       name: "Edge"
-#       kubeconfig_env: "NEOLINE_KUBERNETES_EDGE_KUBECONFIG"
-#     - id: "parts"
-#       name: "Parts"
-#       api_server: "https://parts.example.test:6443"
-#       ca_cert_env: "NEOLINE_KUBERNETES_PARTS_CA"     # base64 编码的 PEM
-#       bearer_token_env: "NEOLINE_KUBERNETES_PARTS_TOKEN"
+# 未配置任何集群时服务正常启动：控制台集群列表为空并引导「添加集群」，
+# MCP 的 k8s_* 工具默认挂载，添加首个集群后即时可用。

@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +29,8 @@ type Memory struct {
 	sessions map[string]store.Session
 	cache    map[string][]byte
 	users    map[string]memoryUser
+	// k8sClusters holds console-managed cluster connections by id.
+	k8sClusters map[string]store.KubernetesCluster
 
 	sessionSeq int
 
@@ -43,10 +46,11 @@ type Memory struct {
 // NewMemory returns an empty store.
 func NewMemory() *Memory {
 	return &Memory{
-		servers:  map[string]store.Server{},
-		monitors: map[string]store.Monitor{},
-		sessions: map[string]store.Session{},
-		cache:    map[string][]byte{},
+		servers:     map[string]store.Server{},
+		monitors:    map[string]store.Monitor{},
+		sessions:    map[string]store.Session{},
+		cache:       map[string][]byte{},
+		k8sClusters: map[string]store.KubernetesCluster{},
 	}
 }
 
@@ -323,4 +327,109 @@ func (m *Memory) CreateSession(_ context.Context, user store.User) (store.Sessio
 	s := store.Session{Token: token, UserID: user.ID, Email: user.Email, Role: user.Role, ExpiresAt: time.Now().Add(time.Hour)}
 	m.sessions[token] = s
 	return s, nil
+}
+
+// KubernetesClusters exposes the in-memory cluster-connection store. Memory also
+// implements the narrow interface directly, so both store.KubernetesClusterStoreOf
+// paths work: a direct type assertion and the accessor the production wrapper uses.
+func (m *Memory) KubernetesClusters() store.KubernetesClusterStore { return m }
+
+var _ store.KubernetesClusterStore = (*Memory)(nil)
+
+func (m *Memory) ListKubernetesClusters(_ context.Context, _ int64, _ string) ([]store.KubernetesCluster, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]store.KubernetesCluster, 0, len(m.k8sClusters))
+	for _, cluster := range m.k8sClusters {
+		out = append(out, cluster)
+	}
+	// Newest first, then id, so the order is stable without relying on map
+	// iteration.
+	sortKubernetesClusters(out)
+	return out, "", nil
+}
+
+func (m *Memory) GetKubernetesCluster(_ context.Context, id string) (store.KubernetesCluster, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cluster, ok := m.k8sClusters[id]
+	if !ok {
+		return store.KubernetesCluster{}, mongo.ErrNoDocuments
+	}
+	return cluster, nil
+}
+
+func (m *Memory) CreateKubernetesCluster(_ context.Context, cluster store.KubernetesCluster) (store.KubernetesCluster, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cluster.ID = strings.TrimSpace(cluster.ID)
+	cluster.Name = strings.TrimSpace(cluster.Name)
+	if cluster.ID == "" {
+		return store.KubernetesCluster{}, store.ErrKubernetesClusterIDRequired
+	}
+	if cluster.Name == "" {
+		return store.KubernetesCluster{}, store.ErrKubernetesClusterNameRequired
+	}
+	if _, exists := m.k8sClusters[cluster.ID]; exists {
+		return store.KubernetesCluster{}, store.ErrKubernetesClusterIDTaken
+	}
+	now := time.Now().UTC()
+	cluster.CreatedAt = now
+	cluster.UpdatedAt = now
+	m.k8sClusters[cluster.ID] = cluster
+	return cluster, nil
+}
+
+func (m *Memory) UpdateKubernetesCluster(_ context.Context, id string, cluster store.KubernetesCluster) (store.KubernetesCluster, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	existing, ok := m.k8sClusters[id]
+	if !ok {
+		return store.KubernetesCluster{}, mongo.ErrNoDocuments
+	}
+	cluster.ID = id
+	cluster.CreatedAt = existing.CreatedAt
+	cluster.UpdatedAt = time.Now().UTC()
+	m.k8sClusters[id] = cluster
+	return cluster, nil
+}
+
+func (m *Memory) DeleteKubernetesCluster(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.k8sClusters[id]; !ok {
+		return mongo.ErrNoDocuments
+	}
+	delete(m.k8sClusters, id)
+	return nil
+}
+
+func (m *Memory) TouchKubernetesClusterVerifiedAt(_ context.Context, id string, verifiedAt time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cluster, ok := m.k8sClusters[id]
+	if !ok {
+		return mongo.ErrNoDocuments
+	}
+	at := verifiedAt.UTC()
+	cluster.LastVerifiedAt = &at
+	cluster.UpdatedAt = time.Now().UTC()
+	m.k8sClusters[id] = cluster
+	return nil
+}
+
+// sortKubernetesClusters orders clusters newest first, then by id. It is an
+// insertion sort because the collection is tiny and the stability keeps test
+// assertions readable.
+func sortKubernetesClusters(clusters []store.KubernetesCluster) {
+	for i := 1; i < len(clusters); i++ {
+		for j := i; j > 0; j-- {
+			left, right := clusters[j-1], clusters[j]
+			if left.CreatedAt.After(right.CreatedAt) ||
+				(left.CreatedAt.Equal(right.CreatedAt) && left.ID <= right.ID) {
+				break
+			}
+			clusters[j-1], clusters[j] = clusters[j], clusters[j-1]
+		}
+	}
 }

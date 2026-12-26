@@ -2,7 +2,7 @@
 // every link and redirect agrees on the shape of a location: a cluster, a kind, a
 // name and a namespace query parameter. Keeping it in one place is what makes a
 // pasted URL reopen the same view.
-import type { KubernetesKind } from "./types"
+import type { KubernetesAuthType, KubernetesKind } from "./types"
 
 // The ten kinds the API reads, as a closed set in the order an operator browses
 // them. The strings are exactly what the API accepts, so a kind can travel from a
@@ -104,6 +104,11 @@ export function isKubernetesKind(value: string): value is KubernetesKind {
 
 export const kubernetesPaths = {
   root: "/kubernetes",
+  // clusters is the cluster-connection management page. It is a static segment
+  // and MUST be registered before /kubernetes/:clusterId, or the dynamic route
+  // would read "clusters" as a cluster id and send the operator to a dead browser
+  // view. The server refuses "clusters" as a cluster id for the same reason.
+  clusters: "/kubernetes/clusters",
   cluster: (clusterId: string) => `/kubernetes/${encodeURIComponent(clusterId)}`,
   list: (clusterId: string, kind: string, namespace?: string) =>
     `/kubernetes/${encodeURIComponent(clusterId)}/${kind}${namespaceQuery(namespace)}`,
@@ -216,4 +221,85 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`
+}
+
+// ---- cluster connection presentation ----
+
+// authTypeMeta names each connection method. The label is what the list and the
+// form tabs show; the hint explains what the method authenticates with, so an
+// operator picking one is not guessing from a bare name.
+export interface KubernetesAuthTypeMeta {
+  value: KubernetesAuthType
+  label: string
+  shortLabel: string
+  hint: string
+}
+
+export const kubernetesAuthTypes: KubernetesAuthTypeMeta[] = [
+  {
+    value: "kubeconfig",
+    label: "Kubeconfig",
+    shortLabel: "Kubeconfig",
+    hint: "上传或粘贴完整 kubeconfig；仅接受内联凭据，禁止 exec / auth-provider / tokenFile / 本地文件路径。",
+  },
+  {
+    value: "api_server_token",
+    label: "API Server + Bearer Token",
+    shortLabel: "Bearer Token",
+    hint: "直接填写 API Server 地址与 Bearer Token，可选 CA 证书；无需 kubeconfig 文件。",
+  },
+  {
+    value: "api_server_client_cert",
+    label: "API Server + 客户端证书（mTLS）",
+    shortLabel: "mTLS 客户端证书",
+    hint: "直接填写 API Server 地址与客户端证书 / 私钥（PEM），可选 CA 证书。",
+  },
+]
+
+export function kubernetesAuthTypeMeta(
+  authType: string
+): KubernetesAuthTypeMeta | undefined {
+  return kubernetesAuthTypes.find((meta) => meta.value === authType)
+}
+
+export function kubernetesAuthTypeLabel(authType: string): string {
+  return kubernetesAuthTypeMeta(authType)?.shortLabel ?? authType
+}
+
+// kubernetesClusterTone classifies a cluster's availability for the status badge.
+//
+// Disabled is its own state rather than "bad": an operator turned it off on
+// purpose, and colouring it like a failure would make a deliberate action look
+// like an outage.
+export function kubernetesClusterTone(
+  enabled: boolean,
+  available: boolean
+): KubernetesTone {
+  if (!enabled) return "muted"
+  return available ? "ok" : "bad"
+}
+
+export function kubernetesClusterStatusLabel(
+  enabled: boolean,
+  available: boolean
+): string {
+  if (!enabled) return "已停用"
+  return available ? "可用" : "不可用"
+}
+
+// The cluster id is an immutable slug: lowercase alphanumerics with `.`, `_` and
+// `-` inside, 1–63 characters. It is validated here only to give immediate
+// feedback; the server is the authority and refuses the same shape plus the
+// reserved values.
+export const kubernetesClusterIDPattern = /^[a-z0-9][a-z0-9._-]{0,62}$/
+
+export function kubernetesClusterIDError(id: string): string | undefined {
+  const trimmed = id.trim()
+  if (!trimmed) return "集群 ID 必填"
+  if (trimmed === "*") return "集群 ID 不能是通配符 *"
+  if (trimmed === "clusters") return "集群 ID 不能使用保留路由段 clusters"
+  if (!kubernetesClusterIDPattern.test(trimmed)) {
+    return "集群 ID 只能包含小写字母、数字与 . _ -，以字母或数字开头，最长 63 个字符"
+  }
+  return undefined
 }

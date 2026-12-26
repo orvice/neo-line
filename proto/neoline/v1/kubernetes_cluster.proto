@@ -1,0 +1,223 @@
+syntax = "proto3";
+
+package neoline.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+
+// KubernetesClusterConfig is the admin view of one console-managed cluster
+// connection.
+//
+// It deliberately carries no credential and no server-side file path or
+// environment variable name: the console manages connections by submitting
+// credential material, and the only credential-derived value this message
+// exposes is the boolean credential_configured. A field that could echo a
+// kubeconfig, a token, a client key or a local path would undo the whole
+// boundary, so none exists.
+message KubernetesClusterConfig {
+  // id is the immutable slug every Kubernetes request names as its target.
+  string id = 1;
+  string name = 2;
+  // auth_type is one of "kubeconfig", "api_server_token" or
+  // "api_server_client_cert".
+  string auth_type = 3;
+  // enabled gates the connection. A disabled cluster keeps its credentials but
+  // never builds a client.
+  bool enabled = 4;
+  // server_host is the API server reduced to scheme://host.
+  string server_host = 5;
+  // kubeconfig_context is the context selected inside a kubeconfig document. It
+  // is empty for the api_server_* types.
+  string kubeconfig_context = 6;
+  // insecure_skip_tls_verify reports the explicit verification opt-out. It is
+  // never true together with ca_configured.
+  bool insecure_skip_tls_verify = 7;
+  // ca_configured reports whether a CA bundle is stored, without returning it.
+  bool ca_configured = 8;
+  // credential_configured reports whether credential material is stored, without
+  // revealing which or how much.
+  bool credential_configured = 9;
+  // available reports whether a client could be built and the cluster can
+  // currently serve requests. It is false for a disabled or broken cluster.
+  bool available = 10;
+  // status_error is a controlled sentinel explaining why a cluster is not
+  // available. It is empty for an available cluster and never carries an
+  // upstream error.
+  string status_error = 11;
+  // last_verified_at is when a connection probe last succeeded.
+  google.protobuf.Timestamp last_verified_at = 12;
+  google.protobuf.Timestamp created_at = 13;
+  google.protobuf.Timestamp updated_at = 14;
+}
+
+// KubernetesClusterConnection carries the credential material for one of the
+// three mutually exclusive authentication types.
+//
+// Exactly the fields belonging to auth_type are read; any field from another
+// type is refused rather than ignored, because a submission that carries two
+// identities would leave the server guessing which one to present.
+message KubernetesClusterConnection {
+  // kubeconfig is a complete kubeconfig document, uploaded or pasted. Only
+  // inline credentials are accepted: exec, auth-provider, tokenFile and
+  // certificate/key file paths are refused.
+  string kubeconfig = 1;
+  // api_server is the API endpoint for the api_server_* types. It must be an
+  // http/https URL with no userinfo, query or fragment.
+  string api_server = 2;
+  // ca_cert is a CA bundle as PEM text or base64-encoded PEM. Empty uses the
+  // system roots.
+  string ca_cert = 3;
+  // bearer_token is the credential for api_server_token.
+  string bearer_token = 4;
+  // client_cert / client_key are the mTLS pair for api_server_client_cert. They
+  // are validated together with tls.X509KeyPair, so a mismatched pair is refused
+  // before anything is persisted.
+  string client_cert = 5;
+  string client_key = 6;
+  // insecure_skip_tls_verify disables certificate verification. It is mutually
+  // exclusive with ca_cert.
+  //
+  // It is `optional` so the field has presence: an update that omits it means
+  // "keep the stored setting", while an explicit false means "verify again". A
+  // plain proto3 bool cannot express that difference, so a metadata-only update
+  // would either have to echo the stored value (turning a rename into a TLS
+  // rotation that probes the cluster) or send false (silently re-enabling
+  // verification on a cluster configured to skip it).
+  optional bool insecure_skip_tls_verify = 7;
+}
+
+message ListKubernetesClustersRequest {}
+
+message ListKubernetesClustersResponse {
+  // clusters contains every stored cluster, including disabled and currently
+  // unusable ones: this is the management view, so hiding a broken cluster would
+  // hide the one an operator needs to fix. Each entry is redacted.
+  repeated KubernetesClusterConfig clusters = 1;
+}
+
+message GetKubernetesClusterRequest {
+  string cluster_id = 1;
+}
+
+message GetKubernetesClusterResponse {
+  KubernetesClusterConfig cluster = 1;
+}
+
+message CreateKubernetesClusterRequest {
+  // id is the immutable slug chosen by the administrator. It is validated
+  // against the documented pattern, and the wildcard and the console's reserved
+  // route segment are refused.
+  string id = 1;
+  string name = 2;
+  bool enabled = 3;
+  string auth_type = 4;
+  KubernetesClusterConnection connection = 5;
+  // kubeconfig_context selects a context inside connection.kubeconfig. Empty uses
+  // the document's current-context; a named context that does not exist is
+  // refused rather than silently falling back.
+  string kubeconfig_context = 6;
+}
+
+message CreateKubernetesClusterResponse {
+  KubernetesClusterConfig cluster = 1;
+}
+
+message UpdateKubernetesClusterRequest {
+  string cluster_id = 1;
+  // name and enabled are always applied.
+  string name = 2;
+  bool enabled = 3;
+  // auth_type is required. Changing it requires the complete credential set for
+  // the new type; the old type's credential fields are cleared on success.
+  string auth_type = 4;
+  // connection carries the credentials to rotate. Every credential field left
+  // empty means "keep what is stored", so an operator can rename or disable a
+  // cluster whose endpoint is unreachable without re-supplying a credential.
+  //
+  // api_server is the same: an empty value keeps the stored endpoint, a changed
+  // value is an endpoint change that is validated and probed before it replaces a
+  // working connection.
+  KubernetesClusterConnection connection = 5;
+  // kubeconfig_context selects a context inside the stored or supplied
+  // kubeconfig. Empty keeps the stored selection.
+  string kubeconfig_context = 6;
+}
+
+message UpdateKubernetesClusterResponse {
+  KubernetesClusterConfig cluster = 1;
+}
+
+message DeleteKubernetesClusterRequest {
+  string cluster_id = 1;
+}
+
+message DeleteKubernetesClusterResponse {}
+
+// TestKubernetesClusterConnectionRequest covers the three ways an operator tests
+// a connection.
+//
+// Exactly one mode applies:
+//   - a draft: cluster_id empty, connection carries the candidate credentials;
+//   - a saved cluster: cluster_id set, connection empty;
+//   - an edit: cluster_id set and connection carries overrides. A credential
+//     field left empty falls back to the stored value, so a probe can test a
+//     changed name or a new CA without re-supplying the secret.
+message TestKubernetesClusterConnectionRequest {
+  string cluster_id = 1;
+  string auth_type = 2;
+  KubernetesClusterConnection connection = 3;
+  string kubeconfig_context = 4;
+}
+
+message TestKubernetesClusterConnectionResponse {
+  // reachable reports whether the API server answered the discovery request.
+  bool reachable = 1;
+  // server_version is the cluster's Kubernetes version, e.g. "v1.31.0".
+  string server_version = 2;
+  // server_host is the redacted scheme://host that was probed.
+  string server_host = 3;
+  // error_summary is a controlled sentence explaining a failure. It never
+  // carries the client-go error, which embeds hosts, paths and sometimes a
+  // response body.
+  string error_summary = 4;
+  // verified_at is when a successful probe of a saved cluster was recorded. It is
+  // empty for a draft probe, which changes nothing.
+  google.protobuf.Timestamp verified_at = 5;
+}
+
+// ParseKubeconfigContextsRequest asks for the context list of a kubeconfig
+// document before it is saved.
+message ParseKubeconfigContextsRequest {
+  string kubeconfig = 1;
+}
+
+message KubeconfigContextSummary {
+  string name = 1;
+  // server_host is the redacted scheme://host this context points at, so an
+  // operator can tell the contexts apart without inspecting the document.
+  string server_host = 2;
+}
+
+message ParseKubeconfigContextsResponse {
+  repeated KubeconfigContextSummary contexts = 1;
+  // current_context is the document's current-context, possibly empty.
+  string current_context = 2;
+}
+
+// KubernetesClusterService manages the cluster connections the console stores.
+//
+// Every method requires the admin role. The service is deliberately separate
+// from KubernetesService, whose methods k8s_viewer and k8s_operator may call: a
+// role that may read a cluster's resources must not be able to add, rotate or
+// delete a connection, and making the management surface its own service is what
+// lets the auth interceptor enforce that structurally rather than per handler.
+service KubernetesClusterService {
+  rpc ListKubernetesClusters(ListKubernetesClustersRequest) returns (ListKubernetesClustersResponse) {}
+  rpc GetKubernetesCluster(GetKubernetesClusterRequest) returns (GetKubernetesClusterResponse) {}
+  rpc CreateKubernetesCluster(CreateKubernetesClusterRequest) returns (CreateKubernetesClusterResponse) {}
+  rpc UpdateKubernetesCluster(UpdateKubernetesClusterRequest) returns (UpdateKubernetesClusterResponse) {}
+  rpc DeleteKubernetesCluster(DeleteKubernetesClusterRequest) returns (DeleteKubernetesClusterResponse) {}
+  rpc TestKubernetesClusterConnection(TestKubernetesClusterConnectionRequest) returns (TestKubernetesClusterConnectionResponse) {}
+  rpc ParseKubeconfigContexts(ParseKubeconfigContextsRequest) returns (ParseKubeconfigContextsResponse) {}
+}

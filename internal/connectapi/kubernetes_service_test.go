@@ -11,8 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -339,15 +337,17 @@ func TestKubernetesAuditResourceType(t *testing.T) {
 	}
 }
 
-// TestConsoleK8sNotConfiguredReportsPrecondition proves a deployment with no
-// cluster answers failed_precondition rather than an empty list.
+// TestConsoleK8sNotConfiguredReportsPrecondition proves a deployment that never
+// wired the Kubernetes domain service answers failed_precondition rather than an
+// empty list, so a routing or wiring mistake is distinguishable from a deployment
+// with no clusters yet.
 func TestConsoleK8sNotConfiguredReportsPrecondition(t *testing.T) {
 	st := newConsoleK8sStore(map[string]store.Session{
 		"admin": {Token: "admin", UserID: "u", Email: "a@example.com", Role: store.RoleAdmin, ExpiresAt: time.Now().Add(time.Hour)},
 	})
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	// No WithKubernetes: the feature is off.
+	// No WithKubernetes: the domain service was never attached.
 	Register(r, st, nil, nil, nil, nil)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -356,6 +356,41 @@ func TestConsoleK8sNotConfiguredReportsPrecondition(t *testing.T) {
 		ListClusters(context.Background(), withAuth(&pb.ListClustersRequest{}, "admin"))
 	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("unconfigured: %v, want failed_precondition", err)
+	}
+}
+
+// TestConsoleK8sEmptyRegistryListsEmpty proves the post-migration empty state: an
+// installed registry with no clusters answers an empty list, which is what the
+// console's empty state and the "add your first cluster" guidance are built on.
+//
+// Before the migration from config.yaml this case answered failed_precondition,
+// because a deployment with no static clusters meant the feature was off. Now zero
+// clusters is the normal starting state, so the answer had to change.
+func TestConsoleK8sEmptyRegistryListsEmpty(t *testing.T) {
+	st := newConsoleK8sStore(map[string]store.Session{
+		"admin":  {Token: "admin", UserID: "u", Email: "a@example.com", Role: store.RoleAdmin, ExpiresAt: time.Now().Add(time.Hour)},
+		"iploop": {Token: "iploop", UserID: "u-ip", Email: "ip@example.com", Role: store.RoleIPRotationViewer, ExpiresAt: time.Now().Add(time.Hour)},
+	})
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	// An installed but empty registry: the feature is on, nothing is configured.
+	Register(r, st, nil, nil, nil, nil, WithKubernetes(k8s.NewService(k8s.NewRegistry())))
+	srv := httptest.NewServer(r)
+	t.Cleanup(srv.Close)
+
+	res, err := neolinev1connect.NewKubernetesServiceClient(srv.Client(), srv.URL+BasePath).
+		ListClusters(context.Background(), withAuth(&pb.ListClustersRequest{}, "admin"))
+	if err != nil {
+		t.Fatalf("empty registry: %v, want an empty list", err)
+	}
+	if got := len(res.Msg.GetClusters()); got != 0 {
+		t.Fatalf("clusters = %d, want 0", got)
+	}
+	// A role with no Kubernetes permission is still denied: an empty deployment
+	// must not turn a denial into a success.
+	if _, err := neolinev1connect.NewKubernetesServiceClient(srv.Client(), srv.URL+BasePath).
+		ListClusters(context.Background(), withAuth(&pb.ListClustersRequest{}, "iploop")); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("unrelated role: %v, want permission_denied", err)
 	}
 }
 
@@ -510,24 +545,46 @@ func TestListMcpTokensReportsHistoricalDefaultAsNone(t *testing.T) {
 }
 
 // newConsoleRegistry builds a registry with two clusters, each on its own fake
-// API server with its own kubeconfig and token.
+// API server with its own inline kubeconfig and token.
 func newConsoleRegistry(t *testing.T) *k8s.Registry {
 	t.Helper()
-	dir := t.TempDir()
 	air := newConsoleFakeServerNamed(t, "air")
 	tiger := newConsoleFakeServerNamed(t, "tiger")
 
-	airPath := writeConsoleKubeconfig(t, dir, "air", air.URL, "MARKER-air-token", air.caPEM())
-	tigerPath := writeConsoleKubeconfig(t, dir, "tiger", tiger.URL, "MARKER-tiger-token", tiger.caPEM())
-
-	reg, err := k8s.Load(k8s.KubernetesConfig{Clusters: []k8s.ClusterConfig{
-		{ID: "air", Name: "Air", KubeconfigPath: airPath},
-		{ID: "tiger", Name: "Tiger", KubeconfigPath: tigerPath},
-	}})
-	if err != nil {
-		t.Fatalf("load registry: %v", err)
-	}
+	reg := k8s.LoadRecords([]store.KubernetesCluster{
+		consoleClusterRecord("air", "Air", air.URL, "MARKER-air-token", air.caPEM()),
+		consoleClusterRecord("tiger", "Tiger", tiger.URL, "MARKER-tiger-token", tiger.caPEM()),
+	})
 	return reg
+}
+
+// consoleClusterRecord builds one stored cluster record carrying an inline
+// kubeconfig document.
+//
+// The credential is inline because the feature no longer accepts a file path or an
+// environment variable: a fixture that needed one would be exercising a capability
+// the code deliberately does not have.
+func consoleClusterRecord(id, name, serverURL, token, caData string) store.KubernetesCluster {
+	return store.KubernetesCluster{
+		ID:         id,
+		Name:       name,
+		AuthType:   store.KubernetesAuthKubeconfig,
+		Enabled:    true,
+		ServerHost: serverURL,
+		Kubeconfig: fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: %[1]s
+  cluster: {server: %[2]s, certificate-authority-data: %[5]s}
+contexts:
+- name: %[1]s
+  context: {cluster: %[1]s, user: %[1]s-user}
+current-context: %[1]s
+users:
+- name: %[1]s-user
+  user: {token: %[4]s}
+`, id, serverURL, id, token, caData),
+	}
 }
 
 type consoleFakeServer struct {
@@ -752,28 +809,6 @@ func (s *consoleFakeServer) caPEM() string {
 		return ""
 	}
 	return base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
-}
-
-func writeConsoleKubeconfig(t *testing.T, dir, name, serverURL, token, caData string) string {
-	t.Helper()
-	doc := fmt.Sprintf(`apiVersion: v1
-kind: Config
-clusters:
-- name: %[1]s
-  cluster: {server: %[2]s, certificate-authority-data: %[5]s}
-contexts:
-- name: %[1]s
-  context: {cluster: %[1]s, user: %[1]s-user}
-current-context: %[1]s
-users:
-- name: %[1]s-user
-  user: {token: %[4]s}
-`, name, serverURL, name, token, caData)
-	path := filepath.Join(dir, name+".kubeconfig")
-	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
-		t.Fatalf("write kubeconfig: %v", err)
-	}
-	return path
 }
 
 // consoleCodecs decodes and encodes the objects the console fixture serves.

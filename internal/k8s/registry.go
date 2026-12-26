@@ -1,17 +1,15 @@
 package k8s
 
 import (
-	"encoding/base64"
 	"errors"
 	"log/slog"
-	"net/url"
-	"os"
 	"sort"
 	"strings"
+	"sync"
 
+	"github.com/orvice/neo-line/internal/store"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 // Cluster is one loaded cluster connection. Its credential material lives only
@@ -35,8 +33,8 @@ func (c *Cluster) ID() string { return c.id }
 func (c *Cluster) Name() string { return c.name }
 
 // ServerHost returns the display form of the API server: scheme and host only.
-// It never contains userinfo, a path, a query or a fragment, so it cannot carry
-// a credential embedded in the URL.
+// It never contains userinfo, a path, a query or a fragment, so it cannot carry a
+// credential embedded in the URL.
 func (c *Cluster) ServerHost() string { return c.server }
 
 // Clientset returns the Kubernetes client for this cluster. Each cluster has its
@@ -61,15 +59,33 @@ func (c *Cluster) info() Info {
 }
 
 // Registry holds every configured cluster, keyed by id. A cluster whose
-// credentials failed to load stays in the registry as unavailable: requests
+// credentials failed to build stays in the registry as unavailable: requests
 // against it fail closed with the recorded sentinel instead of falling back to a
 // default kubeconfig or to another cluster.
+//
+// It is safe for concurrent use. The console hot-reloads it whenever a cluster is
+// created, edited, rotated, enabled, disabled or deleted, while request handlers
+// read it on every call, so the map and the order slice are guarded by one
+// RWMutex. Reads take the read lock and return already-built values: a *Cluster's
+// own fields are immutable after construction, so a handler that resolved a
+// cluster can keep using it even if a reload replaces it mid-request. That
+// replacement is the desired behaviour — an in-flight request finishes against
+// the connection it authorized, and the next one sees the new credentials.
 type Registry struct {
-	order    []string
+	mu    sync.RWMutex
+	order []string
+	// clusters holds every configured cluster, enabled or not.
 	clusters map[string]*Cluster
-	// failures holds the sentinel for a cluster whose credentials could not be
-	// loaded. It is a sentinel, never the client-go error, which embeds paths.
+	// failures holds the sentinel for a cluster that could not be built. It is a
+	// sentinel, never the client-go error, which embeds paths.
 	failures map[string]error
+	// servers holds each cluster's redacted server host even when the cluster
+	// could not be built, so an operator can still see where a broken connection
+	// points.
+	servers map[string]string
+	// logger reports per-cluster load outcomes. It is written once at
+	// construction and never mutated, so reading it without the lock is safe.
+	logger *slog.Logger
 }
 
 // Option customises loading.
@@ -86,232 +102,229 @@ func WithLogger(logger *slog.Logger) Option {
 	return func(o *loadOptions) { o.logger = logger }
 }
 
-// Load builds a registry from configuration. Structural problems (a missing id,
-// a duplicate id, a cluster declaring two credential sources) are returned as an
-// error: the deployment's configuration is wrong and starting with an ambiguous
-// cluster would be unsafe.
-//
-// A cluster that is merely unusable — a disabled cluster, a missing kubeconfig
-// file, an unresolvable environment credential — is not an error. It is recorded
-// as unavailable so the rest of the service keeps running and requests against
-// that cluster fail closed. This mirrors how the other optional capabilities in
-// this codebase behave: an unconfigured feature is absent, not fatal.
-func Load(cfg KubernetesConfig, opts ...Option) (*Registry, error) {
-	o := loadOptions{}
+func newLoadOptions(opts []Option) loadOptions {
+	var o loadOptions
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&o)
 		}
 	}
-	if err := cfg.Validate(); err != nil {
-		return nil, err
-	}
+	return o
+}
 
+// NewRegistry returns an empty, usable registry.
+//
+// An empty registry is not "unconfigured": it is a deployment that has not added
+// a cluster yet, which is the normal state right after the migration from static
+// configuration. Service.ListClusters reports an empty list for it rather than a
+// failed precondition, so an administrator can add the first cluster from the
+// console.
+func NewRegistry(opts ...Option) *Registry {
+	o := newLoadOptions(opts)
 	reg := &Registry{
-		clusters: make(map[string]*Cluster, len(cfg.Clusters)),
-		failures: make(map[string]error, len(cfg.Clusters)),
+		clusters: map[string]*Cluster{},
+		failures: map[string]error{},
+		servers:  map[string]string{},
 	}
-	for _, clusterCfg := range cfg.Clusters {
-		id := strings.TrimSpace(clusterCfg.ID)
-		cluster := &Cluster{
-			id:      id,
-			name:    clusterCfg.DisplayName(),
-			enabled: clusterCfg.IsEnabled(),
-		}
-		reg.order = append(reg.order, id)
-		reg.clusters[id] = cluster
+	reg.logger = o.logger
+	return reg
+}
 
-		if !cluster.enabled {
-			reg.failures[id] = ErrClusterDisabled
-			continue
-		}
-		if err := cluster.connect(clusterCfg); err != nil {
-			// Only the sentinel is kept and logged: the underlying client-go
-			// error embeds the kubeconfig path and is dropped here for good.
-			reg.failures[id] = err
+// LoadRecords builds a registry from stored cluster records.
+//
+// Structural problems that make an individual record unusable (a disabled
+// cluster, an invalid id, a credential that will not build) are recorded per
+// cluster so the rest of the deployment keeps working and requests against that
+// cluster fail closed. They are not returned as an error: a single damaged
+// document in the database must not stop the service from starting, and the
+// operator fixes it from the console rather than by editing a file.
+//
+// A duplicate id across records cannot happen through the store (the unique index
+// forbids it), but it is still detected: the first record wins and the second is
+// reported as unavailable rather than silently replacing a live connection.
+func LoadRecords(records []store.KubernetesCluster, opts ...Option) *Registry {
+	o := newLoadOptions(opts)
+	reg := NewRegistry(opts...)
+	seen := make(map[string]struct{}, len(records))
+	for _, record := range records {
+		id := strings.TrimSpace(record.ID)
+		if id == "" {
 			if o.logger != nil {
-				o.logger.Warn("kubernetes cluster unavailable", "cluster_id", id, "reason", err.Error())
+				o.logger.Warn("kubernetes cluster record has no id", "reason", ErrClusterIDRequired.Error())
 			}
 			continue
 		}
-		if o.logger != nil {
-			o.logger.Info("kubernetes cluster ready", "cluster_id", id)
+		if _, dup := seen[id]; dup {
+			reg.mu.Lock()
+			reg.failures[id] = ErrClusterDuplicate
+			reg.mu.Unlock()
+			if o.logger != nil {
+				o.logger.Warn("kubernetes cluster id is duplicated", "cluster_id", id, "reason", ErrClusterDuplicate.Error())
+			}
+			continue
 		}
+		seen[id] = struct{}{}
+		reg.upsertRecord(record, o.logger)
 	}
-	return reg, nil
+	return reg
 }
 
-// connect loads exactly the credential source the cluster declares and builds
-// that cluster's own REST config and clientset.
-func (c *Cluster) connect(cfg ClusterConfig) error {
-	src, err := cfg.source()
-	if err != nil {
-		return err
-	}
-	restConfig, err := restConfigFor(cfg, src)
-	if err != nil {
-		return err
-	}
-	clientset, err := kubernetes.NewForConfig(restConfig)
-	if err != nil {
-		return ErrKubeconfigInvalid
-	}
-	c.restConfig = restConfig
-	c.clientset = clientset
-	c.server = displayServer(restConfig.Host)
-	return nil
-}
+// logger is kept on the registry so a hot upsert can report its outcome the same
+// way a load does.
 
-// restConfigFor builds one cluster's REST config from its declared source.
+// Upsert adds or replaces one cluster from a stored record and returns the
+// sentinel that now describes it (nil when it is usable).
 //
-// Every branch reads only what the cluster itself declares. There is no branch
-// that consults KUBECONFIG or ~/.kube/config, which is what guarantees a
-// misconfigured cluster fails closed instead of silently borrowing the host's or
-// a neighbouring cluster's credentials.
-func restConfigFor(cfg ClusterConfig, src credentialSource) (*rest.Config, error) {
-	switch src {
-	case sourceKubeconfig:
-		raw, err := os.ReadFile(cfg.KubeconfigPath)
-		if err != nil {
-			return nil, ErrKubeconfigUnavailable
-		}
-		return restConfigFromKubeconfigBytes(raw, cfg.KubeconfigContext)
-	case sourceEnv:
-		raw := os.Getenv(strings.TrimSpace(cfg.KubeconfigEnv))
-		if strings.TrimSpace(raw) == "" {
-			return nil, ErrCredentialUnavailable
-		}
-		return restConfigFromKubeconfigBytes([]byte(raw), cfg.KubeconfigContext)
-	case sourceParts:
-		return restConfigFromParts(cfg)
-	default:
-		return nil, ErrKubeconfigUnavailable
+// It is the hot-reload primitive: the cluster manager calls it after every write,
+// so the console and MCP see a new cluster, a rotated credential, a toggled
+// enabled flag or a renamed cluster immediately, without a restart. The returned
+// error is the cluster's availability, not a failure of the upsert: a record that
+// cannot be built is still stored in the registry as unavailable, which is what
+// makes the list page able to show why.
+func (r *Registry) Upsert(record store.KubernetesCluster) error {
+	if r == nil {
+		return ErrRegistryNotConfigured
 	}
+	return r.upsertRecord(record, r.logger)
 }
 
-// restConfigFromKubeconfigBytes parses a kubeconfig document and resolves the
-// requested context inside it.
-func restConfigFromKubeconfigBytes(raw []byte, contextName string) (*rest.Config, error) {
-	apiConfig, err := clientcmd.Load(raw)
-	if err != nil {
-		return nil, ErrKubeconfigInvalid
+// upsertRecord does the work of Upsert without a second lock acquisition.
+func (r *Registry) upsertRecord(record store.KubernetesCluster, logger *slog.Logger) error {
+	id := strings.TrimSpace(record.ID)
+	if id == "" {
+		return ErrClusterIDRequired
 	}
-	contextName = strings.TrimSpace(contextName)
-	if contextName == "" {
-		// Falling back to an empty context would produce a client with no
-		// authentication, so an absent current-context is an error.
-		contextName = apiConfig.CurrentContext
-		if contextName == "" {
-			return nil, ErrContextNotFound
-		}
-	}
-	if _, ok := apiConfig.Contexts[contextName]; !ok {
-		return nil, ErrContextNotFound
+	spec := SpecFromRecord(record)
+	spec.ID = id
+
+	cluster := &Cluster{
+		id:      id,
+		name:    spec.DisplayName(),
+		enabled: record.Enabled,
+		server:  displayServer(record.ServerHost),
 	}
 
-	// A DirectClientConfig built from the parsed document has no loading rules at
-	// all, so it can only ever see this one document. configAccess is nil, which
-	// also disables auth-provider persistence.
-	clientConfig := clientcmd.NewNonInteractiveClientConfig(*apiConfig, contextName, &clientcmd.ConfigOverrides{}, nil)
-	restConfig, err := clientConfig.ClientConfig()
-	if err != nil {
-		return nil, ErrKubeconfigInvalid
-	}
-	if err := checkUsable(restConfig); err != nil {
-		return nil, err
-	}
-	return restConfig, nil
-}
-
-// restConfigFromParts assembles a REST config from individually supplied pieces.
-func restConfigFromParts(cfg ClusterConfig) (*rest.Config, error) {
-	server := strings.TrimSpace(cfg.APIServer)
-	if server == "" {
-		return nil, ErrKubeconfigInvalid
-	}
-	parsed, err := url.Parse(server)
-	if err != nil || parsed.Host == "" {
-		return nil, ErrKubeconfigInvalid
-	}
-	if parsed.User != nil {
-		// Credentials in the URL would end up in errors and audit records.
-		return nil, ErrKubeconfigInvalid
-	}
-
-	restConfig := &rest.Config{Host: server}
-
-	tokenEnv := strings.TrimSpace(cfg.BearerTokenEnv)
-	if tokenEnv == "" {
-		return nil, ErrCredentialUnavailable
-	}
-	token := strings.TrimSpace(os.Getenv(tokenEnv))
-	if token == "" {
-		return nil, ErrCredentialUnavailable
-	}
-	restConfig.BearerToken = token
-
+	var failure error
 	switch {
-	case strings.TrimSpace(cfg.CACertData) != "":
-		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cfg.CACertData))
+	case !record.Enabled:
+		failure = ErrClusterDisabled
+	default:
+		restConfig, err := BuildRESTConfig(spec)
 		if err != nil {
-			return nil, ErrKubeconfigInvalid
+			failure = err
+			break
 		}
-		restConfig.TLSClientConfig.CAData = decoded
-	case strings.TrimSpace(cfg.CACertEnv) != "":
-		raw := strings.TrimSpace(os.Getenv(strings.TrimSpace(cfg.CACertEnv)))
-		if raw == "" {
-			return nil, ErrCredentialUnavailable
-		}
-		decoded, err := base64.StdEncoding.DecodeString(raw)
+		clientset, err := kubernetes.NewForConfig(restConfig)
 		if err != nil {
-			return nil, ErrKubeconfigInvalid
+			// NewForConfig's error can embed config fields, so it is replaced.
+			failure = ErrKubeconfigInvalid
+			break
 		}
-		restConfig.TLSClientConfig.CAData = decoded
-	case strings.TrimSpace(cfg.CACertPath) != "":
-		pem, err := os.ReadFile(cfg.CACertPath)
-		if err != nil {
-			return nil, ErrKubeconfigUnavailable
+		cluster.restConfig = restConfig
+		cluster.clientset = clientset
+		if cluster.server == "" {
+			cluster.server = displayServer(restConfig.Host)
 		}
-		restConfig.TLSClientConfig.CAData = pem
 	}
 
-	if err := checkUsable(restConfig); err != nil {
-		return nil, err
+	r.mu.Lock()
+	if _, exists := r.clusters[id]; !exists {
+		r.order = append(r.order, id)
 	}
-	return restConfig, nil
+	r.clusters[id] = cluster
+	r.servers[id] = cluster.server
+	if failure != nil {
+		r.failures[id] = failure
+	} else {
+		delete(r.failures, id)
+	}
+	r.mu.Unlock()
+
+	if logger != nil {
+		if failure != nil {
+			logger.Warn("kubernetes cluster unavailable", "cluster_id", id, "reason", failure.Error())
+		} else {
+			logger.Info("kubernetes cluster ready", "cluster_id", id)
+		}
+	}
+	return failure
 }
 
-// checkUsable rejects a REST config that could not authenticate or that has no
-// endpoint. An unauthenticated client is refused rather than allowed to try:
-// some clusters accept anonymous requests, and silently succeeding that way is
-// exactly the "missing credential" case this feature must fail closed on.
-func checkUsable(cfg *rest.Config) error {
-	if cfg == nil || strings.TrimSpace(cfg.Host) == "" {
-		return ErrKubeconfigInvalid
+// Remove drops one cluster from the registry.
+//
+// The removal is immediate and unconditional: a deleted cluster stops answering
+// on the next request, and an MCP token that still lists it in allowed_clusters
+// simply finds nothing there. Nothing rewrites the token, which is the decided
+// behaviour — a stale grant must not keep a connection alive, and silently
+// editing another object's authorization would hide the change.
+func (r *Registry) Remove(id string) bool {
+	if r == nil {
+		return false
 	}
-	hasAuth := cfg.BearerToken != "" ||
-		cfg.BearerTokenFile != "" ||
-		cfg.Username != "" ||
-		len(cfg.CertData) > 0 ||
-		cfg.CertFile != "" ||
-		cfg.ExecProvider != nil ||
-		cfg.AuthProvider != nil
-	if !hasAuth {
-		return ErrCredentialUnavailable
+	id = strings.TrimSpace(id)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.clusters[id]; !ok {
+		return false
 	}
-	return nil
+	delete(r.clusters, id)
+	delete(r.failures, id)
+	delete(r.servers, id)
+	for i, existing := range r.order {
+		if existing == id {
+			r.order = append(r.order[:i], r.order[i+1:]...)
+			break
+		}
+	}
+	return true
 }
 
-// displayServer reduces an API server URL to scheme://host, dropping userinfo,
-// path, query and fragment so a credential or internal path cannot ride along
-// into a response, log line or audit row.
-func displayServer(host string) string {
-	parsed, err := url.Parse(strings.TrimSpace(host))
-	if err != nil || parsed.Host == "" {
-		return ""
+// ClusterStatus is the redacted availability of one cluster.
+type ClusterStatus struct {
+	ID   string
+	Name string
+	// ServerHost is the redacted scheme://host, present even when the cluster is
+	// unusable so an operator can see where it points.
+	ServerHost string
+	// Enabled reports the stored flag.
+	Enabled bool
+	// Usable reports whether a clientset was built, i.e. whether a request
+	// against this cluster can be served.
+	Usable bool
+	// Reason is the controlled sentinel explaining why the cluster is not usable.
+	// It is nil for a usable cluster and always a sentinel, never an upstream
+	// error.
+	Reason error
+}
+
+// Status returns the redacted availability of one cluster. An unknown id reports
+// ErrClusterUnknown rather than an empty status, so a caller can tell "broken"
+// from "never configured".
+func (r *Registry) Status(id string) (ClusterStatus, error) {
+	if r == nil {
+		return ClusterStatus{}, ErrRegistryNotConfigured
 	}
-	out := url.URL{Scheme: parsed.Scheme, Host: parsed.Host}
-	return out.String()
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ClusterStatus{}, ErrClusterIDRequired
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	cluster, ok := r.clusters[id]
+	if !ok {
+		return ClusterStatus{}, ErrClusterUnknown
+	}
+	status := ClusterStatus{
+		ID:         id,
+		Name:       cluster.name,
+		ServerHost: r.servers[id],
+		Enabled:    cluster.enabled,
+		Usable:     cluster.clientset != nil,
+	}
+	if failure, failed := r.failures[id]; failed {
+		status.Reason = failure
+	}
+	return status, nil
 }
 
 // ErrRegistryNotConfigured is returned by accessors on a nil registry.
@@ -333,6 +346,8 @@ func (r *Registry) Get(id string) (*Cluster, error) {
 	if id == "" {
 		return nil, ErrClusterIDRequired
 	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	cluster, ok := r.clusters[id]
 	if !ok {
 		return nil, ErrClusterUnknown
@@ -348,15 +363,20 @@ func (r *Registry) Has(id string) bool {
 	if r == nil {
 		return false
 	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	_, ok := r.clusters[strings.TrimSpace(id)]
 	return ok
 }
 
-// Configured reports whether any cluster is configured at all. Callers use it to
-// decide whether to mount the Kubernetes surface, the same way the SSH and
-// CloudSigma features are mounted only when configured.
+// Configured reports whether any cluster is configured at all.
+//
+// It is deliberately not a mount decision any more: the Kubernetes surface is
+// mounted unconditionally so an administrator can add the first cluster from the
+// console. It remains for wiring that needs to distinguish "no clusters yet" from
+// "clusters exist but none are usable", such as a startup log line.
 func (r *Registry) Configured() bool {
-	return r != nil && len(r.clusters) > 0
+	return r != nil && r.Len() > 0
 }
 
 // Len returns the number of configured clusters, enabled or not.
@@ -364,6 +384,8 @@ func (r *Registry) Len() int {
 	if r == nil {
 		return 0
 	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return len(r.clusters)
 }
 
@@ -374,6 +396,8 @@ func (r *Registry) All() []*Cluster {
 	if r == nil {
 		return nil
 	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	out := make([]*Cluster, 0, len(r.clusters))
 	for _, id := range r.order {
 		out = append(out, r.clusters[id])
@@ -391,6 +415,7 @@ func (r *Registry) ListVisible(p Principal) []Info {
 	if r == nil {
 		return nil
 	}
+	r.mu.RLock()
 	out := make([]Info, 0, len(r.clusters))
 	for _, id := range r.order {
 		if _, failed := r.failures[id]; failed {
@@ -401,6 +426,7 @@ func (r *Registry) ListVisible(p Principal) []Info {
 		}
 		out = append(out, r.clusters[id].info())
 	}
+	r.mu.RUnlock()
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Name != out[j].Name {
 			return out[i].Name < out[j].Name

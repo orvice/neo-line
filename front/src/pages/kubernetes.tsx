@@ -13,12 +13,15 @@ import {
   Database,
   Layers,
   LoaderCircle,
+  Plus,
   RefreshCw,
   Search,
+  ServerCog,
   ShieldAlert,
 } from "lucide-react"
 
 import { ApiError } from "@/lib/api"
+import { useAuth } from "@/lib/auth"
 import {
   defaultKubernetesKind,
   isKubernetesKind,
@@ -104,8 +107,10 @@ function ExtraCell({ row }: { row: KubernetesResourceSummary }) {
 // previous cluster's namespace and detail state cannot survive it.
 export function KubernetesPage() {
   const params = useParams()
+  const { user } = useAuth()
   const clusterId = params.clusterId ?? ""
   const rawKind = params.kind ?? ""
+  const isAdmin = user?.role === "admin"
 
   const clustersQuery = useQuery({
     queryKey: kubernetesQueryKeys.clusters,
@@ -139,14 +144,27 @@ export function KubernetesPage() {
 
   return (
     <div className="animate-enter flex flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <Boxes className="text-brand size-5" />
-          <h1 className="text-2xl font-semibold">Kubernetes</h1>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <Boxes className="text-brand size-5" />
+            <h1 className="text-2xl font-semibold">Kubernetes</h1>
+          </div>
+          <p className="text-muted-foreground text-sm">
+            多集群资源浏览、排障与临时修改。每个请求显式指定集群，命名空间级资源显式指定 namespace。
+          </p>
         </div>
-        <p className="text-muted-foreground text-sm">
-          多集群资源浏览、排障与临时修改。每个请求显式指定集群，命名空间级资源显式指定 namespace。
-        </p>
+        {/* Cluster connection management decides which clusters exist at all, so
+            the entry is shown only to admin. A k8s_operator or k8s_viewer keeps
+            full access to cluster resources and sees no management affordance. */}
+        {isAdmin ? (
+          <Button asChild variant="outline" size="sm">
+            <Link to={kubernetesPaths.clusters}>
+              <ServerCog className="size-4" />
+              管理集群
+            </Link>
+          </Button>
+        ) : null}
       </div>
 
       {clustersQuery.isLoading ? (
@@ -160,12 +178,30 @@ export function KubernetesPage() {
         <ClusterError error={clustersQuery.error} />
       ) : clusters.length === 0 ? (
         <Card>
-          <CardContent className="text-muted-foreground flex flex-col items-center gap-2 py-12 text-center text-sm">
+          <CardContent className="text-muted-foreground flex flex-col items-center gap-3 py-14 text-center text-sm">
             <Database className="size-8 opacity-40" />
-            <p>没有可访问的集群</p>
-            <p className="text-xs">
-              后端 `kubernetes.clusters` 未配置集群，或当前账号的集群白名单为空。
-            </p>
+            <div className="flex flex-col gap-1">
+              <p className="text-foreground font-medium">还没有可用的集群</p>
+              {isAdmin ? (
+                <p className="max-w-md text-xs">
+                  集群连接保存在 MongoDB 中，添加后立即生效，无需重启服务。
+                  第一个集群添加完成后，本页的集群浏览与 MCP 的 k8s_* 工具即可使用。
+                </p>
+              ) : (
+                <p className="max-w-md text-xs">
+                  当前没有可访问的集群。集群连接由管理员在「管理集群」中添加；
+                  若已存在集群，请确认你的账号已被授予相应集群的访问权限。
+                </p>
+              )}
+            </div>
+            {isAdmin ? (
+              <Button asChild size="sm">
+                <Link to={kubernetesPaths.clusters}>
+                  <Plus className="size-4" />
+                  添加集群
+                </Link>
+              </Button>
+            ) : null}
           </CardContent>
         </Card>
       ) : cluster && isKubernetesKind(rawKind) ? (
@@ -191,7 +227,7 @@ function ClusterError({ error }: { error: unknown }) {
   const status = error instanceof ApiError ? error.status : 0
   const message = error instanceof ApiError ? error.message : ""
   const notConfigured =
-    /not configured|kubeconfig|kubernetes is not configured/i.test(message)
+    /not configured|kubernetes is not configured/i.test(message)
   return (
     <Card>
       <CardContent className="flex flex-col gap-2 py-10 text-sm">
@@ -200,7 +236,7 @@ function ClusterError({ error }: { error: unknown }) {
           {status === 403
             ? "当前账号没有 Kubernetes 访问权限"
             : notConfigured
-              ? "后端未配置可用的 Kubernetes 集群"
+              ? "后端 Kubernetes 能力未接线"
               : "加载集群列表失败"}
         </div>
         <p className="text-muted-foreground">
@@ -210,7 +246,7 @@ function ClusterError({ error }: { error: unknown }) {
           {status === 403
             ? "控制台角色需为 admin、k8s_operator（读写）或 k8s_viewer（只读）。"
             : notConfigured
-              ? "集群连接由部署环境配置在 `kubernetes.clusters`，凭据不进入数据库；配置错误的集群会 fail-closed 而不出现在列表里。"
+              ? "这是部署侧的接线问题，请联系运维确认后端已启用 Kubernetes 能力；集群连接本身由管理员在「管理集群」中添加。"
               : "可刷新重试；若持续失败请检查后端与集群连通性。"}
         </p>
       </CardContent>

@@ -173,6 +173,13 @@ func requiresAdmin(procedure string) bool {
 	switch service {
 	case "SshService", "McpTokenService", "DataService", "CertificateAccessTokenService", "DNSProviderAccountService", "CertificateIssuerService", "ManagedCertificateService", "GrafanaAlertService", "IPRotationService", "IPRotationPolicyService":
 		return true
+	// Kubernetes cluster connection management decides which clusters exist at
+	// all, so it is strictly admin-only. It is a separate service from
+	// KubernetesService precisely so this arm can be structural: the Kubernetes
+	// permission ladder below grants k8s_operator and k8s_viewer access to
+	// resources, never to the connections themselves.
+	case "KubernetesClusterService":
+		return true
 	}
 	// Kubernetes access is decided by the shared permission ladder below, not by
 	// the admin role: k8s_viewer and k8s_operator are deliberately non-admin. The
@@ -278,7 +285,10 @@ func (s *Service) auditInterceptor() connect.UnaryInterceptorFunc {
 			//     behaviour for every service;
 			//   - a permission denial from the auth interceptor, where the handler
 			//     never ran but the attempt must still be recorded with its target.
-			if isKubernetesProcedure(procedure) {
+			//
+			// The cluster-management surface follows the same rule for the same
+			// reason: k8s.ClusterManager writes one complete row per management call.
+			if isKubernetesProcedure(procedure) || isKubernetesClusterManagementProcedure(procedure) {
 				if connect.CodeOf(err) == connect.CodeUnauthenticated {
 					// Fall through to the generic writer below.
 				} else {
@@ -453,6 +463,12 @@ func auditResourceType(procedure string) string {
 		return "server_ip_history"
 	case "KubernetesService":
 		return "kubernetes_cluster"
+	case "KubernetesClusterService":
+		// The connection-management surface writes its own row through the
+		// manager, with auth type, enabled flag and rotation outcome. Filing it
+		// under the same resource type as cluster access keeps one audit filter
+		// covering both, while the action name distinguishes them.
+		return "kubernetes_cluster"
 	default:
 		return ""
 	}
@@ -553,6 +569,19 @@ func auditStatusCode(err error) int {
 func isKubernetesProcedure(procedure string) bool {
 	service, _ := splitProcedure(procedure)
 	return service == "KubernetesService"
+}
+
+// isKubernetesClusterManagementProcedure reports whether a procedure belongs to
+// KubernetesClusterService.
+//
+// The management surface writes its own audit row inside the domain manager, for
+// the same reason KubernetesService does: the row carries the auth type, the
+// enabled flag and whether a credential was rotated, none of which the interceptor
+// can see. A generic row alongside it would double-count every call and carry none
+// of that.
+func isKubernetesClusterManagementProcedure(procedure string) bool {
+	service, _ := splitProcedure(procedure)
+	return service == "KubernetesClusterService"
 }
 
 // interceptedBeforeHandler reports whether an error was produced before the
@@ -659,9 +688,17 @@ func kubernetesAuditSubject(procedure string, msg any) k8s.AuditSubject {
 	type namespace interface{ GetNamespace() string }
 	type name interface{ GetName() string }
 	type kind interface{ GetKind() string }
+	// The cluster-management requests identify their target differently: create
+	// names the new id directly, and the others name cluster_id.
+	type directID interface{ GetId() string }
 	if subject.ClusterID == "" {
 		if v, ok := msg.(clusterID); ok {
 			subject.ClusterID = v.GetClusterId()
+		}
+	}
+	if subject.ClusterID == "" {
+		if v, ok := msg.(directID); ok {
+			subject.ClusterID = v.GetId()
 		}
 	}
 	if subject.Namespace == "" {
@@ -724,7 +761,31 @@ func nestedWriteTarget(msg any) *pb.KubernetesWriteRequestBase {
 // kubernetesOperation maps a procedure to the audit operation name the domain
 // service uses, so a denial and a success of the same call share one vocabulary.
 func kubernetesOperation(procedure string) string {
-	_, method := splitProcedure(procedure)
+	service, method := splitProcedure(procedure)
+	// The cluster-connection management surface has its own operation vocabulary.
+	// Without this arm a denial would record the raw PascalCase method name, which
+	// the audit page's actionLabels cannot map to a Chinese label, so an operator
+	// would see "CreateKubernetesCluster" instead of "创建集群连接".
+	if service == "KubernetesClusterService" {
+		switch method {
+		case "ListKubernetesClusters":
+			return k8s.OperationListClustersManagement
+		case "GetKubernetesCluster":
+			return k8s.OperationGetClusterManagement
+		case "CreateKubernetesCluster":
+			return k8s.OperationCreateCluster
+		case "UpdateKubernetesCluster":
+			return k8s.OperationUpdateCluster
+		case "DeleteKubernetesCluster":
+			return k8s.OperationDeleteCluster
+		case "TestKubernetesClusterConnection":
+			return k8s.OperationTestCluster
+		case "ParseKubeconfigContexts":
+			// Parsing is a read-only preview: it stores nothing and contacts no
+			// cluster, so it is filed as the read it is.
+			return k8s.OperationParseKubeconfigContexts
+		}
+	}
 	switch method {
 	case "ListClusters":
 		return k8s.OperationListClusters

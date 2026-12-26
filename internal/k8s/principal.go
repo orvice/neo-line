@@ -126,6 +126,10 @@ type Principal struct {
 	// secret is never part of a Principal.
 	TokenName   string
 	TokenPrefix string
+	// Role is the console session role. It is empty for an MCP token, which has
+	// no role: a token's authority comes from its permission and allowlist, never
+	// from a role it could impersonate.
+	Role string
 	// Permission is the principal's Kubernetes access level.
 	Permission Permission
 	// AllowedClusters is the explicit cluster allowlist. An empty list means "no
@@ -153,6 +157,7 @@ func ConsolePrincipal(session store.Session) Principal {
 		Source:     SourceAPI,
 		ActorID:    session.UserID,
 		ActorEmail: session.Email,
+		Role:       session.Role,
 		Permission: perm,
 	}
 	if perm != PermissionNone {
@@ -225,6 +230,28 @@ func (p Principal) Authorize(clusterID string, want Permission) error {
 		return ErrPermissionDenied
 	}
 	if !p.clusterAllowed(clusterID) {
+		return ErrPermissionDenied
+	}
+	return nil
+}
+
+// AuthorizeManagement enforces that the caller may manage cluster connections.
+//
+// Managing a connection is not a Kubernetes permission: adding, rotating or
+// deleting a cluster is an infrastructure change that decides which clusters exist
+// at all. It is therefore gated on the console admin role, which is a strictly
+// smaller set than k8s_operator, and no MCP token can ever hold it — an MCP caller
+// has Source SourceMCP, and the token's permission ladder tops out at write.
+//
+// The check is duplicated here rather than relying only on the Connect
+// interceptor's requiresAdmin arm, because the domain manager is also reachable
+// from tests and from any future entrypoint; a role check that lives only in one
+// transport is a check a second transport can forget.
+func (p Principal) AuthorizeManagement() error {
+	if p.Source == SourceMCP {
+		return ErrPermissionDenied
+	}
+	if p.Role != store.RoleAdmin {
 		return ErrPermissionDenied
 	}
 	return nil

@@ -2,6 +2,18 @@
 
 ## 状态
 
+**已被替代（由 [ADR-0010](./0010-kubernetes-clusters-console-mongodb.md) 替代，2026-12）。**
+
+本 ADR 的**隔离性原则仍然有效**并被 ADR-0010 原样保留：每集群独立 `rest.Config` 与 `Clientset`、绝不回退 `~/.kube/config` 或 `KUBECONFIG`、指定的 context 不存在时 fail-closed 不回退、凭据不进入响应/错误/日志/审计、集群摘要只暴露脱敏 `server_host`。
+
+被替代的是**载体决策**：「集群连接只存在于 `config.yaml` 的 `kubernetes.clusters`，不写入 MongoDB，不做 CRUD」。ADR-0010 改为「Web 控制台管理 + MongoDB `kubernetes_clusters` 持久化 + 运行期热刷新 `Registry`」，原因是静态配置要求每次集群变更都改文件并重启服务、要求把集群管理员级凭据挂进宿主机或部署环境变量，且 0 集群时无法从界面添加第一个集群。凭据存储取舍沿用 [ADR-0001](./0001-plaintext-secrets-in-mongodb.md)（明文存 MongoDB + 读接口永不回显 + 归档与导出不含凭据）。
+
+**本文件保留不删**：`internal/store/ip_rotation_automation_doc_test.go` 校验其存在，且多处代码注释以 ADR-0008 指代「凭据不得进入响应/错误/日志/审计」这条至今有效的规则。下文为原始内容，仅状态一节被更新。
+
+---
+
+## 原始状态（历史记录）
+
 已接受（2026-12）。与 [ADR-0006](./0006-ip-rotation-no-authorization-in-mongodb.md) 同一原则，适用于新增的 Kubernetes 多集群管理。
 
 ## 背景

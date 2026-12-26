@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react"
+import { Link } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   Check,
@@ -363,7 +364,13 @@ export function McpPage() {
                 至少为 <code className="bg-muted rounded px-1">read</code>。所有调用都显式传{" "}
                 <code className="bg-muted rounded px-1">cluster_id</code>；命名空间级资源还必须传{" "}
                 <code className="bg-muted rounded px-1">namespace</code>，集群级资源必须留空（服务端会拒绝带 namespace 的集群级请求）。
-                工具仅在服务端配置了集群时注册。
+                这些工具在服务端启用 Kubernetes 能力后<strong>始终注册</strong>；尚无任何集群时{" "}
+                <code className="bg-muted rounded px-1">k8s_list_clusters</code> 返回空列表，
+                其余工具 fail-closed。集群由管理员在{" "}
+                <Link to="/kubernetes/clusters" className="text-primary underline-offset-2 hover:underline">
+                  Kubernetes → 管理集群
+                </Link>{" "}
+                中添加，添加后即时可用，无需重启。
               </p>
             </TabsContent>
             <TabsContent value="k8s-write">

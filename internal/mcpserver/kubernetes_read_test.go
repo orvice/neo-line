@@ -383,19 +383,35 @@ func TestMCPK8sReadToolsAreAudited(t *testing.T) {
 	}
 }
 
-// TestMCPK8sReadToolsAbsentWhenUnconfigured proves a deployment with no cluster
-// registers no read tools.
-func TestMCPK8sReadToolsAbsentWhenUnconfigured(t *testing.T) {
+// TestMCPK8sReadToolsMountWithoutClusters proves the read tools are registered on
+// a wired service with no cluster yet, and each one fails closed with a
+// permission sentence rather than a missing-tool error: the capability exists and
+// the answer is "not authorized", which is a different fact from "not offered".
+func TestMCPK8sReadToolsMountWithoutClusters(t *testing.T) {
 	t.Setenv("MCP_AUTH_TOKEN", "")
 	t.Setenv("MCP_ALLOW_ANONYMOUS", "")
 	st := newK8sTestStore()
 	st.addToken("mcp_any", store.McpToken{ID: "tok", Name: "any", K8sPermission: "write", AllowedClusters: []string{k8s.EveryCluster}})
 
-	env := newK8sEnvWithoutClusters(t, st)
+	env := newK8sEnvWithService(t, st, k8s.NewService(k8s.NewRegistry()))
 	session := env.client(t, "mcp_any")
-	for _, tool := range []string{listResourcesToolName, getResourceToolName, listEventsToolName, getPodLogsToolName} {
-		if _, err := callTool(t, session, tool, map[string]any{"cluster_id": "air", "kind": "Pod", "namespace": "prod"}); err == nil {
-			t.Errorf("%s must not be registered without a configured cluster", tool)
+	// Each call is schema-valid so it reaches the domain service: the point is
+	// that a registered tool answers a controlled denial, not a schema error.
+	calls := map[string]map[string]any{
+		listResourcesToolName: {"cluster_id": "air", "kind": "Pod", "namespace": "prod"},
+		getResourceToolName:   {"cluster_id": "air", "kind": "Pod", "namespace": "prod", "name": "api-0"},
+		listEventsToolName:    {"cluster_id": "air", "kind": "Pod", "namespace": "prod", "name": "api-0"},
+		getPodLogsToolName:    {"cluster_id": "air", "namespace": "prod", "pod_name": "api-0"},
+	}
+	for tool, args := range calls {
+		_, err := callTool(t, session, tool, args)
+		if err == nil {
+			t.Errorf("%s must fail closed for a cluster that does not exist", tool)
+			continue
+		}
+		// The tool ran: it is the domain service that denied, not a missing tool.
+		if !strings.Contains(strings.ToLower(err.Error()), "permission denied") {
+			t.Errorf("%s error = %q, want the controlled permission sentence", tool, err)
 		}
 	}
 }

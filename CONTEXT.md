@@ -254,15 +254,19 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 
 ## KubernetesCluster
 
-**KubernetesCluster** 是部署配置中声明的一个可访问 Kubernetes 集群，由 `config.yaml` 的 `kubernetes.clusters` 静态定义，包含唯一 `id`、展示名 `name`、启用开关与**互斥**的凭据来源之一：`kubeconfig_path`（+ 可选 `kubeconfig_context`）、`kubeconfig_env`，或 `api_server` + `ca_cert_*` + `bearer_token_env`。
+**KubernetesCluster** 是一个可在 NeoLine 中访问的 Kubernetes 集群连接。它由 `admin` 在 Web 控制台（`/kubernetes/clusters`）管理，持久化在 MongoDB 的 `kubernetes_clusters` 集合中，包含唯一 `id`（不可变 slug）、展示名 `name`、启用开关 `enabled` 与**互斥**的认证方式之一：`kubeconfig`（+ 可选 `kubeconfig_context`）、`api_server_token`，或 `api_server_client_cert`（mTLS）。
 
 要点：
 
-- 集群连接是**基础设施配置**，只存在于运行时配置与部署环境，**不写入 MongoDB**。凭据、kubeconfig 内容与路径不进入响应、错误、结构化日志、审计或测试样本。
+- 集群连接是**运行期数据**，存于 MongoDB 并在创建/更新/轮换/启停/删除后**立即热生效**，无需重启。`config.yaml` 的 `kubernetes.clusters` 静态配置段已移除，不保留兼容路径。
+- 凭据以明文字段存于 MongoDB（沿用 [ADR-0001](./docs/adr/0001-plaintext-secrets-in-mongodb.md)），全部 `json:"-"`；读接口**只返回布尔派生值**（`credential_configured` / `ca_configured`）。凭据不进入响应、错误、结构化日志、审计、S3 归档或 `DataService` 配置导出。
 - 每个集群构建独立的 REST config 与 `Clientset`；凭据不跨集群复用，**不回退**宿主机 `~/.kube/config` 或 `KUBECONFIG`。
-- 凭据缺失、来源互斥冲突、`id` 缺失或重复、context 不存在时该集群 **fail-closed**（启动即失败或不加载），其他集群不受影响。
+- 凭据缺失、来源互斥冲突、`id` 缺失或重复、context 不存在时该集群 **fail-closed**（该集群不可用），其他集群与服务不受影响。
 - 对外只暴露脱敏摘要：`id`、`name`、`server_host`（去掉 userinfo/path/query 的 `scheme://host`）。
-- 代码只能保证每个集群只使用**自己声明**的来源；无法阻止运维把两个集群配成同一份 kubeconfig —— 这是已知边界，记录于 ADR-0008。
+- **只有 `admin` 能管理集群连接**（`KubernetesClusterService` 独占）；`k8s_operator` / `k8s_viewer` 只能访问集群资源（`KubernetesService`），MCP Token 两者皆不可管理连接。
+- 禁止服务端本地文件路径与环境变量名；kubeconfig 扫描整个文档，拒绝 `exec` / `auth-provider` / `tokenFile` / 本地证书路径。凭据留空保留、轮换失败不覆写。
+- `insecure_skip_tls_verify` 在请求中具备 presence（proto3 `optional bool`）：未传 = 保持已存值且不探测；传不同值 = 一次 TLS 变更并探测。
+- 代码只能保证每个集群只使用**自己声明**的凭据；无法阻止管理员把两个集群配成指向同一集群的两份凭据 —— 这是已知边界，记录于 [ADR-0010](./docs/adr/0010-kubernetes-clusters-console-mongodb.md)（承接已被替代的 ADR-0008 的同一条边界）。
 
 ## KubernetesResource
 
@@ -322,5 +326,6 @@ MongoDB collection：`managed_certificates`（active/previous **不** 拆为独�
 - [ADR-0005：IP 轮换的单槽位互斥与不明结果](./docs/adr/0005-ip-rotation-single-slot-and-unknown-outcome.md)
 - [ADR-0006：IP 轮换配置不在 MongoDB 中保存授权材料](./docs/adr/0006-ip-rotation-no-authorization-in-mongodb.md)
 - [ADR-0007：IP 轮换的至多一次执行与预检确认](./docs/adr/0007-ip-rotation-at-most-once-execution.md)
-- [ADR-0008：Kubernetes 凭据只在部署环境按集群隔离](./docs/adr/0008-kubernetes-credentials-deployment-only.md)
+- [ADR-0008：Kubernetes 凭据只在部署环境按集群隔离](./docs/adr/0008-kubernetes-credentials-deployment-only.md) — **已被 ADR-0010 替代**；「按集群隔离、无隐式回退」要求仍然有效
 - [ADR-0009：IP 轮换自动化的解耦消费、授权与审批分离、发前重查与 MCP 零绕过](./docs/adr/0009-ip-rotation-automation-policy.md)
+- [ADR-0010：Kubernetes 集群连接改由 Web 控制台管理并存于 MongoDB](./docs/adr/0010-kubernetes-clusters-console-mongodb.md)

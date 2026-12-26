@@ -117,8 +117,7 @@ func toK8sConnectError(err error) error {
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("kubernetes cluster rejected the request"))
 	case errors.Is(err, k8s.ErrRegistryNotConfigured):
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("kubernetes is not configured"))
-	case errors.Is(err, k8s.ErrKubeconfigUnavailable),
-		errors.Is(err, k8s.ErrKubeconfigInvalid),
+	case errors.Is(err, k8s.ErrKubeconfigInvalid),
 		errors.Is(err, k8s.ErrContextNotFound),
 		errors.Is(err, k8s.ErrCredentialUnavailable):
 		// The sentinel text names no path and no credential, so it is safe to

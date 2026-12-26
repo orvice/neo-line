@@ -9,14 +9,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/orvice/neo-line/internal/k8s"
+	"github.com/orvice/neo-line/internal/store"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
@@ -27,8 +26,8 @@ import (
 var mcpCodecs = serializer.NewCodecFactory(clientscheme.Scheme)
 
 // Fixtures shared by the Kubernetes MCP tests. Every cluster is a local
-// httptest TLS server and every kubeconfig a temporary file with a fictional
-// token, so no test reaches a real cluster or carries a real credential.
+// httptest TLS server and every credential a fictional marker carried inline in a
+// stored record, so no test reaches a real cluster or carries a real credential.
 
 // fakeK8sServer is a minimal Kubernetes API endpoint that serves the ten kinds.
 // It exists so a cluster in these tests is a genuine, loadable connection rather
@@ -44,6 +43,12 @@ type fakeK8sServer struct {
 	mu      sync.Mutex
 	objects map[string]string
 	logs    map[string]string
+	// status, when non-zero, is returned for every request so a test can drive a
+	// credential rejection or an outage deterministically.
+	status int
+	// tokens records the Authorization header of every request, so a test can
+	// prove which credential a call presented after a rotation.
+	tokens []string
 }
 
 func newFakeK8sServer(t *testing.T) *fakeK8sServer {
@@ -57,14 +62,33 @@ func newFakeK8sServerNamed(t *testing.T, name string) *fakeK8sServer {
 	populateMCPCluster(s)
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
+		s.tokens = append(s.tokens, r.Header.Get("Authorization"))
+		status := s.status
 		body, hasBody := s.objects[r.URL.Path]
 		logBody, hasLog := s.logs[mcpLogKey(r.URL.Path, r.URL.Query().Get("previous"))]
 		s.mu.Unlock()
+
+		// A forced status short-circuits everything, so a test can drive an
+		// upstream credential rejection or outage without changing the fixture.
+		if status != 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Unauthorized","code":` + strconv.Itoa(status) + `}`))
+			return
+		}
 
 		// Writes apply the resourceVersion precondition, so the write tools are
 		// tested against the same semantics a real API server enforces.
 		if r.Method == http.MethodPut {
 			s.handlePut(w, r)
+			return
+		}
+		// The version endpoint is what a connection probe calls. It is served so a
+		// cluster created through the console in an end-to-end test can be verified
+		// exactly as it would be in production.
+		if r.URL.Path == "/version" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"major":"1","minor":"31","gitVersion":"v1.31.0"}`))
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/log") && hasLog {
@@ -247,6 +271,40 @@ func (s *fakeK8sServer) addLog(path, previous, body string) {
 	s.logs[mcpLogKey(path, previous)] = body
 }
 
+// setStatus makes every subsequent request answer with the given HTTP status.
+// It is how a test drives a credential rejection or an outage: the cluster stays
+// otherwise identical, so the only variable is whether it accepts the request.
+func (s *fakeK8sServer) setStatus(status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.status = status
+}
+
+// seenTokens returns the Authorization header of every request received.
+func (s *fakeK8sServer) seenTokens() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.tokens...)
+}
+
+// lastToken returns the most recent Authorization header, or "" if none arrived.
+func (s *fakeK8sServer) lastToken() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.tokens) == 0 {
+		return ""
+	}
+	return s.tokens[len(s.tokens)-1]
+}
+
+// resetTokens clears the recorded Authorization headers, so a test can assert on
+// the credentials one call presented.
+func (s *fakeK8sServer) resetTokens() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tokens = nil
+}
+
 // caPEM returns the base64-encoded CA that trusts exactly this server.
 func (s *fakeK8sServer) caPEM() string {
 	cert := s.Certificate()
@@ -257,31 +315,30 @@ func (s *fakeK8sServer) caPEM() string {
 }
 
 // newTwoClusterRegistry builds a registry with the air and tiger clusters, each
-// with its own kubeconfig and its own API server, so a test that mixes them up
-// would reach the wrong server with the wrong token.
+// with its own inline kubeconfig and its own API server, so a test that mixes them
+// up would reach the wrong server with the wrong token.
 func newTwoClusterRegistry(t *testing.T) *k8s.Registry {
 	t.Helper()
-	dir := t.TempDir()
 	air := newFakeK8sServerNamed(t, "air")
 	tiger := newFakeK8sServerNamed(t, "tiger")
 
-	airPath := writeTestKubeconfig(t, dir, "air", air.URL, "MARKER-air-token", air.caPEM())
-	tigerPath := writeTestKubeconfig(t, dir, "tiger", tiger.URL, "MARKER-tiger-token", tiger.caPEM())
-
-	reg, err := k8s.Load(k8s.KubernetesConfig{Clusters: []k8s.ClusterConfig{
-		{ID: "air", Name: "Air", KubeconfigPath: airPath},
-		{ID: "tiger", Name: "Tiger", KubeconfigPath: tigerPath},
-	}})
-	if err != nil {
-		t.Fatalf("load registry: %v", err)
-	}
+	reg := k8s.LoadRecords([]store.KubernetesCluster{
+		mcpClusterRecord("air", "Air", air.URL, "MARKER-air-token", air.caPEM()),
+		mcpClusterRecord("tiger", "Tiger", tiger.URL, "MARKER-tiger-token", tiger.caPEM()),
+	})
 	return reg
 }
 
-// writeTestKubeconfig writes one cluster's dedicated kubeconfig.
-func writeTestKubeconfig(t *testing.T, dir, name, serverURL, token, caData string) string {
-	t.Helper()
-	doc := fmt.Sprintf(`apiVersion: v1
+// mcpClusterRecord builds one stored cluster record carrying an inline kubeconfig
+// document. The credential is inline because the feature accepts nothing else.
+func mcpClusterRecord(id, name, serverURL, token, caData string) store.KubernetesCluster {
+	return store.KubernetesCluster{
+		ID:         id,
+		Name:       name,
+		AuthType:   store.KubernetesAuthKubeconfig,
+		Enabled:    true,
+		ServerHost: serverURL,
+		Kubeconfig: fmt.Sprintf(`apiVersion: v1
 kind: Config
 clusters:
 - name: %[1]s
@@ -295,10 +352,6 @@ current-context: %[1]s
 users:
 - name: %[1]s-user
   user: {token: %[4]s}
-`, name, serverURL, name, token, caData)
-	path := filepath.Join(dir, name+".kubeconfig")
-	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
-		t.Fatalf("write kubeconfig: %v", err)
+`, id, serverURL, id, token, caData),
 	}
-	return path
 }
