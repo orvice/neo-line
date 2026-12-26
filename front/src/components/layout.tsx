@@ -4,6 +4,7 @@ import { Activity } from "lucide-react"
 
 import { ConsoleSidebar } from "@/components/console-sidebar"
 import { ConsoleTopBar } from "@/components/console-top-bar"
+import { MobileNavDrawer } from "@/components/mobile-nav-drawer"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Button } from "@/components/ui/button"
 import { useAuth } from "@/lib/auth"
@@ -100,6 +101,7 @@ export function Layout() {
           collapsed={collapsed}
           onToggleCollapsed={toggleCollapsed}
           moduleName={resolveCurrentModule(location.pathname)}
+          menuTrigger={<MobileNavDrawer />}
         />
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
           <Outlet />

@@ -117,4 +117,31 @@
   .animate-enter {
     animation: enter-up 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
   }
+
+  /* Mobile console drawer. The project has no tw-animate-css, so the sheet
+     slides in from the left edge with a plain keyframe. It only runs while the
+     dialog is mounted (the closed state unmounts immediately), and the whole
+     block is skipped when the visitor asks for reduced motion. */
+  @keyframes drawer-slide-in {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: none;
+    }
+  }
+  @keyframes drawer-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  .animate-drawer-in {
+    animation: drawer-slide-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .animate-drawer-overlay-in {
+    animation: drawer-fade-in 0.18s ease-out both;
+  }
 }
