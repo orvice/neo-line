@@ -4,7 +4,7 @@ import (
 	"net/netip"
 	"syscall"
 
-	"github.com/orvice/neo-line/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation"
 )
 
 // ErrDestinationBlocked is returned by the dialer when the resolved address is

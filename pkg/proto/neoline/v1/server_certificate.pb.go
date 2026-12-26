@@ -355,7 +355,7 @@ const file_neoline_v1_server_certificate_proto_rawDesc = "" +
 	"\x06bundle\x18\x01 \x01(\v2\x1d.neoline.v1.CertificateBundleR\x06bundle2\x99\x02\n" +
 	"\x18ServerCertificateService\x12_\n" +
 	"\x10ListCertificates\x12#.neoline.v1.ListCertificatesRequest\x1a$.neoline.v1.ListCertificatesResponse\"\x00\x12\x9b\x01\n" +
-	"\x14GetCertificateBundle\x12?.neoline.v1.ServerCertificateServiceGetCertificateBundleRequest\x1a@.neoline.v1.ServerCertificateServiceGetCertificateBundleResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x14GetCertificateBundle\x12?.neoline.v1.ServerCertificateServiceGetCertificateBundleRequest\x1a@.neoline.v1.ServerCertificateServiceGetCertificateBundleResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_server_certificate_proto_rawDescOnce sync.Once

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/iprotation/policy"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/iprotation/policy"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // This file is the offline regression suite for the Phase C review findings

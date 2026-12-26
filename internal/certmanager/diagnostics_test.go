@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/go-acme/lego/v4/challenge"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 func diagnosticTestLogger(buf *bytes.Buffer) *slog.Logger {

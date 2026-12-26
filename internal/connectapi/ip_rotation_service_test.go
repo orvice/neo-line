@@ -10,11 +10,11 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/gin-gonic/gin"
-	"github.com/orvice/neo-line/internal/iprotation"
-	"github.com/orvice/neo-line/internal/iprotation/executor"
-	"github.com/orvice/neo-line/internal/store"
-	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
-	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
+	"github.com/orvice/FishOps/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation/executor"
+	"github.com/orvice/FishOps/internal/store"
+	pb "github.com/orvice/FishOps/pkg/proto/neoline/v1"
+	"github.com/orvice/FishOps/pkg/proto/neoline/v1/neolinev1connect"
 )
 
 // TestIPRotationIsAdminOnly proves the whole IP rotation surface needs the admin

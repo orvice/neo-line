@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 const maxRevokeReason = 10

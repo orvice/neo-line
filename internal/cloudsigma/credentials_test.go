@@ -57,8 +57,8 @@ func TestValidateCredentialRefRejectsUnsafeNames(t *testing.T) {
 // reference maps to the documented variable names.
 func TestEnvResolverResolvesRegisteredReference(t *testing.T) {
 	env := map[string]string{
-		"NEOLINE_CLOUDSIGMA_CLARK_PROD_EMAIL":    "ops@example.com",
-		"NEOLINE_CLOUDSIGMA_CLARK_PROD_PASSWORD": "fictional-password",
+		"FISHOPS_CLOUDSIGMA_CLARK_PROD_EMAIL":    "ops@example.com",
+		"FISHOPS_CLOUDSIGMA_CLARK_PROD_PASSWORD": "fictional-password",
 	}
 	resolver, err := NewEnvCredentialResolver("clark-prod")
 	if err != nil {
@@ -75,6 +75,42 @@ func TestEnvResolverResolvesRegisteredReference(t *testing.T) {
 	email, secret := credential.basicAuthParts()
 	if email != "ops@example.com" || secret != "fictional-password" {
 		t.Fatal("resolved credential does not match the configured environment")
+	}
+}
+
+// TestEnvResolverReadsLegacyPrefix keeps an un-migrated deployment working: the
+// pre-rename NEOLINE_ spelling still resolves when the FISHOPS_ one is absent.
+func TestEnvResolverReadsLegacyPrefix(t *testing.T) {
+	env := map[string]string{
+		"NEOLINE_CLOUDSIGMA_CLARK_PROD_EMAIL":    "ops@example.com",
+		"NEOLINE_CLOUDSIGMA_CLARK_PROD_PASSWORD": "fictional-password",
+	}
+	resolver, err := NewEnvCredentialResolver("clark-prod")
+	if err != nil {
+		t.Fatalf("NewEnvCredentialResolver: %v", err)
+	}
+	resolver.LookupEnv = func(key string) (string, bool) {
+		value, ok := env[key]
+		return value, ok
+	}
+	credential, err := resolver.ResolveCredential(context.Background(), "clark-prod")
+	if err != nil {
+		t.Fatalf("ResolveCredential: %v", err)
+	}
+	if email, secret := credential.basicAuthParts(); email != "ops@example.com" || secret != "fictional-password" {
+		t.Fatal("legacy variable names did not resolve")
+	}
+
+	// The new spelling wins when both are set, so an operator can migrate
+	// without the two values silently disagreeing.
+	env["FISHOPS_CLOUDSIGMA_CLARK_PROD_EMAIL"] = "new@example.com"
+	env["FISHOPS_CLOUDSIGMA_CLARK_PROD_PASSWORD"] = "new-password"
+	credential, err = resolver.ResolveCredential(context.Background(), "clark-prod")
+	if err != nil {
+		t.Fatalf("ResolveCredential: %v", err)
+	}
+	if email, secret := credential.basicAuthParts(); email != "new@example.com" || secret != "new-password" {
+		t.Fatalf("the FISHOPS_ spelling must win, got %q", email)
 	}
 }
 
@@ -101,10 +137,10 @@ func TestEnvResolverRejectsUnregisteredReference(t *testing.T) {
 func TestEnvResolverRejectsMissingVariables(t *testing.T) {
 	cases := map[string]map[string]string{
 		"no variables":    {},
-		"empty email":     {"NEOLINE_CLOUDSIGMA_CLARK_EMAIL": "", "NEOLINE_CLOUDSIGMA_CLARK_PASSWORD": "x"},
-		"no password":     {"NEOLINE_CLOUDSIGMA_CLARK_EMAIL": "ops@example.com"},
-		"blank email":     {"NEOLINE_CLOUDSIGMA_CLARK_EMAIL": "   ", "NEOLINE_CLOUDSIGMA_CLARK_PASSWORD": "x"},
-		"newline in pass": {"NEOLINE_CLOUDSIGMA_CLARK_EMAIL": "ops@example.com", "NEOLINE_CLOUDSIGMA_CLARK_PASSWORD": "a\nb"},
+		"empty email":     {"FISHOPS_CLOUDSIGMA_CLARK_EMAIL": "", "FISHOPS_CLOUDSIGMA_CLARK_PASSWORD": "x"},
+		"no password":     {"FISHOPS_CLOUDSIGMA_CLARK_EMAIL": "ops@example.com"},
+		"blank email":     {"FISHOPS_CLOUDSIGMA_CLARK_EMAIL": "   ", "FISHOPS_CLOUDSIGMA_CLARK_PASSWORD": "x"},
+		"newline in pass": {"FISHOPS_CLOUDSIGMA_CLARK_EMAIL": "ops@example.com", "FISHOPS_CLOUDSIGMA_CLARK_PASSWORD": "a\nb"},
 	}
 	for name, env := range cases {
 		resolver, err := NewEnvCredentialResolver("clark")

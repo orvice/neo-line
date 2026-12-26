@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	nlssh "github.com/orvice/neo-line/internal/ssh"
+	nlssh "github.com/orvice/FishOps/internal/ssh"
 )
 
 type sshExecInput struct {
@@ -57,7 +57,7 @@ func (t *tools) sshTestConnection(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err != nil {
 		return nil, sshTestOutput{}, err
 	}
-	res, err := t.ssh.Exec(ctx, target, "echo neo-line-ssh-ok", 15*time.Second)
+	res, err := t.ssh.Exec(ctx, target, "echo fishops-ssh-ok", 15*time.Second)
 	if err != nil {
 		return nil, sshTestOutput{}, err
 	}

@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // The KON-353 acceptance tests: the three authentication types, the strict
@@ -50,7 +50,7 @@ func clientPair(t *testing.T) (certPEM, keyPEM string) {
 	}
 	template := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "neo-line-test"},
+		Subject:               pkix.Name{CommonName: "fishops-test"},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(time.Hour),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,

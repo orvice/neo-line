@@ -4,7 +4,7 @@ package neoline.v1;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+option go_package = "github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1";
 
 // ServerIPObservationHealth is the outcome of the most recent DDNS observation
 // for one Server. It never describes the Server's own health status.

@@ -1,7 +1,7 @@
 package policy
 
 import (
-	neolinev1 "github.com/orvice/neo-line/pkg/proto/neoline/v1"
+	neolinev1 "github.com/orvice/FishOps/pkg/proto/neoline/v1"
 )
 
 // The maps below are the single translation point between the persisted string

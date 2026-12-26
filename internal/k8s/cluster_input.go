@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // This file is the write-side validation for a console-managed cluster

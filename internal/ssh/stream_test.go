@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/ssh/sshtest"
+	"github.com/orvice/FishOps/internal/ssh/sshtest"
 )
 
 func newStreamRunner(t *testing.T) (*Runner, *sshtest.Server, Target) {

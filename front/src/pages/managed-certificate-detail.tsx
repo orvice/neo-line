@@ -847,7 +847,7 @@ export function ManagedCertificateDetailPage() {
         open={deleteConfirmOpen}
         onOpenChange={setDeleteConfirmOpen}
         title="删除托管证书？"
-        description="此操作仅删除 neo-line 中的 desired config、active/previous 版本、operations 与通知节流状态；不会向 CA 隐式吊销证书。audit_logs 与 Server 的 CertificateAccessToken 不会被删除。此操作不可恢复。"
+        description="此操作仅删除 FishOps 中的 desired config、active/previous 版本、operations 与通知节流状态；不会向 CA 隐式吊销证书。audit_logs 与 Server 的 CertificateAccessToken 不会被删除。此操作不可恢复。"
         confirmText="确认删除本地记录"
         pending={deleteMutation.isPending}
         onConfirm={() => deleteMutation.mutate()}

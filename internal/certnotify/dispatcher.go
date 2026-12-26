@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/orvice/neo-line/internal/certstate"
-	"github.com/orvice/neo-line/internal/notify"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/certstate"
+	"github.com/orvice/FishOps/internal/notify"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Store is the persistence slice certnotify needs for NotifyGroup resolution

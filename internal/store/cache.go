@@ -9,6 +9,9 @@ import (
 )
 
 // cacheKeyPrefix namespaces ephemeral cache entries in the shared Redis instance.
+// It keeps the pre-rename spelling: changing it would orphan the live status-page
+// cache, and during a rolling upgrade the old and new replicas would each write
+// their own namespace instead of sharing one.
 const cacheKeyPrefix = "neo-line:cache:"
 
 // CacheGet returns the raw bytes stored under key. found is false on a cache miss

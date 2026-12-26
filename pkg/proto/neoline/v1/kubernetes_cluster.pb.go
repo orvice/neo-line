@@ -1263,7 +1263,7 @@ const file_neoline_v1_kubernetes_cluster_proto_rawDesc = "" +
 	"\x17UpdateKubernetesCluster\x12*.neoline.v1.UpdateKubernetesClusterRequest\x1a+.neoline.v1.UpdateKubernetesClusterResponse\"\x00\x12t\n" +
 	"\x17DeleteKubernetesCluster\x12*.neoline.v1.DeleteKubernetesClusterRequest\x1a+.neoline.v1.DeleteKubernetesClusterResponse\"\x00\x12\x8c\x01\n" +
 	"\x1fTestKubernetesClusterConnection\x122.neoline.v1.TestKubernetesClusterConnectionRequest\x1a3.neoline.v1.TestKubernetesClusterConnectionResponse\"\x00\x12t\n" +
-	"\x17ParseKubeconfigContexts\x12*.neoline.v1.ParseKubeconfigContextsRequest\x1a+.neoline.v1.ParseKubeconfigContextsResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x17ParseKubeconfigContexts\x12*.neoline.v1.ParseKubeconfigContextsRequest\x1a+.neoline.v1.ParseKubeconfigContextsResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_kubernetes_cluster_proto_rawDescOnce sync.Once

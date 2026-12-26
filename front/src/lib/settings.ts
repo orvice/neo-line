@@ -4,7 +4,7 @@ import { api } from "./api"
 import type { Settings } from "./types"
 
 const DEFAULT_SETTINGS: Settings = {
-  site_name: "neo-line",
+  site_name: "FishOps",
   status_page_title: "服务状态",
 }
 

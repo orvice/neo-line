@@ -11,9 +11,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/orvice/neo-line/internal/k8s"
-	"github.com/orvice/neo-line/internal/store"
-	"github.com/orvice/neo-line/internal/store/storetest"
+	"github.com/orvice/FishOps/internal/k8s"
+	"github.com/orvice/FishOps/internal/store"
+	"github.com/orvice/FishOps/internal/store/storetest"
 )
 
 // The Stage 3 end-to-end acceptance tests.

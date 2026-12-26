@@ -1,5 +1,5 @@
 // Package bootstrap wires DDNS IP tracking runtime components for the
-// neo-line server entrypoint.
+// FishOps server entrypoint.
 package bootstrap
 
 import (
@@ -8,8 +8,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/orvice/neo-line/internal/iphistory"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/iphistory"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // EnsureServerIPHistoryIndexes creates the MongoDB indexes backing DDNS IP

@@ -10,6 +10,8 @@ import {
 type Theme = "light" | "dark" | "system"
 type ResolvedTheme = "light" | "dark"
 
+// STORAGE_KEY keeps its pre-rename value so an operator's theme choice survives
+// the rename. It is a browser-side preference, not user-visible naming.
 const STORAGE_KEY = "neo-line-theme"
 
 interface ThemeContextValue {

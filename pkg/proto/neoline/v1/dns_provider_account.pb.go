@@ -650,7 +650,7 @@ const file_neoline_v1_dns_provider_account_proto_rawDesc = "" +
 	"\x18CreateDNSProviderAccount\x12+.neoline.v1.CreateDNSProviderAccountRequest\x1a,.neoline.v1.CreateDNSProviderAccountResponse\"\x00\x12n\n" +
 	"\x15GetDNSProviderAccount\x12(.neoline.v1.GetDNSProviderAccountRequest\x1a).neoline.v1.GetDNSProviderAccountResponse\"\x00\x12w\n" +
 	"\x18UpdateDNSProviderAccount\x12+.neoline.v1.UpdateDNSProviderAccountRequest\x1a,.neoline.v1.UpdateDNSProviderAccountResponse\"\x00\x12w\n" +
-	"\x18DeleteDNSProviderAccount\x12+.neoline.v1.DeleteDNSProviderAccountRequest\x1a,.neoline.v1.DeleteDNSProviderAccountResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x18DeleteDNSProviderAccount\x12+.neoline.v1.DeleteDNSProviderAccountRequest\x1a,.neoline.v1.DeleteDNSProviderAccountResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_dns_provider_account_proto_rawDescOnce sync.Once

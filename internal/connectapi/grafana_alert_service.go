@@ -5,8 +5,8 @@ import (
 	"errors"
 
 	"connectrpc.com/connect"
-	"github.com/orvice/neo-line/internal/grafanawebhook"
-	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
+	"github.com/orvice/FishOps/internal/grafanawebhook"
+	pb "github.com/orvice/FishOps/pkg/proto/neoline/v1"
 )
 
 // This file serves the read-only Grafana alert queries (KON-313).

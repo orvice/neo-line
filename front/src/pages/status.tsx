@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query"
 import {
-  Activity,
   AlertTriangle,
   CheckCircle2,
   CircleDashed,
@@ -44,6 +43,7 @@ import {
   statusLabels,
   visibilityLabels,
 } from "@/lib/format"
+import { BrandMark } from "@/components/brand-mark"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 
@@ -286,8 +286,8 @@ export function StatusPage() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-normal text-primary">
-              <Activity className="size-4" />
-              Neo Line Status
+              <BrandMark className="size-4" decorative />
+              FishOps Status
             </div>
             <h1 className="mt-2 text-2xl font-semibold tracking-normal text-foreground sm:text-3xl">
               {settings.status_page_title}

@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/orvice/neo-line/internal/configio"
-	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
+	"github.com/orvice/FishOps/internal/configio"
+	pb "github.com/orvice/FishOps/pkg/proto/neoline/v1"
 )
 
 // ExportConfig returns all monitoring configuration as a JSON document. The

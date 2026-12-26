@@ -13,7 +13,7 @@ import (
 )
 
 // This file implements the controlled local instance binding configuration. It is
-// the only place a caller can declare which CloudSigma instances NeoLine may read.
+// the only place a caller can declare which CloudSigma instances FishOps may read.
 //
 // The configuration is deliberately closed. A binding file can express a server
 // id, a region, an instance uuid, a credential reference, an optional expected
@@ -44,7 +44,7 @@ type BindingFile struct {
 // secret, a username, a password, or a URL, and unknown keys are rejected at
 // decode time, so the file cannot be used to smuggle either in.
 type BindingEntry struct {
-	// ServerID is the NeoLine server identifier. It is the only lookup key a
+	// ServerID is the FishOps server identifier. It is the only lookup key a
 	// caller may supply.
 	ServerID string `yaml:"server_id"`
 	// Region selects the API root from the compiled-in whitelist. Only "crk" is

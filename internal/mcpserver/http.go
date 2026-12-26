@@ -10,12 +10,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/orvice/neo-line/internal/iphistory"
-	"github.com/orvice/neo-line/internal/iprotation/executor"
-	"github.com/orvice/neo-line/internal/k8s"
-	nlssh "github.com/orvice/neo-line/internal/ssh"
-	"github.com/orvice/neo-line/internal/sshjob"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/iphistory"
+	"github.com/orvice/FishOps/internal/iprotation/executor"
+	"github.com/orvice/FishOps/internal/k8s"
+	nlssh "github.com/orvice/FishOps/internal/ssh"
+	"github.com/orvice/FishOps/internal/sshjob"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 const (

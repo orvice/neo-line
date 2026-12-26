@@ -3635,7 +3635,7 @@ const file_neoline_v1_kubernetes_proto_rawDesc = "" +
 	"\x13UpdateWorkloadImage\x12&.neoline.v1.UpdateWorkloadImageRequest\x1a'.neoline.v1.UpdateWorkloadImageResponse\"\x00\x12V\n" +
 	"\rScaleWorkload\x12 .neoline.v1.ScaleWorkloadRequest\x1a!.neoline.v1.ScaleWorkloadResponse\"\x00\x12\\\n" +
 	"\x0fRestartWorkload\x12\".neoline.v1.RestartWorkloadRequest\x1a#.neoline.v1.RestartWorkloadResponse\"\x00\x12V\n" +
-	"\rUpdateIngress\x12 .neoline.v1.UpdateIngressRequest\x1a!.neoline.v1.UpdateIngressResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\rUpdateIngress\x12 .neoline.v1.UpdateIngressRequest\x1a!.neoline.v1.UpdateIngressResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_kubernetes_proto_rawDescOnce sync.Once

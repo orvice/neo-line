@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orvice/neo-line/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation"
 )
 
 // Bounds and defaults for the policy's numeric fields. They are exported so the

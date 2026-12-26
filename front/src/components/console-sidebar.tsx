@@ -1,6 +1,7 @@
 import { Link, useLocation } from "react-router-dom"
-import { Activity, PanelLeftClose, PanelLeftOpen } from "lucide-react"
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react"
 
+import { BrandMark } from "@/components/brand-mark"
 import {
   consoleNavGroups,
   isNavItemActive,
@@ -120,7 +121,7 @@ export function ConsoleSidebar({ collapsed }: { collapsed: boolean }) {
           title={collapsed ? settings.site_name : undefined}
           className="flex min-w-0 items-center gap-2 font-semibold"
         >
-          <Activity className="size-5 shrink-0 text-brand" aria-hidden="true" />
+          <BrandMark decorative />
           <span
             className={cn(
               "truncate whitespace-nowrap",

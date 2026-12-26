@@ -1,5 +1,5 @@
 // Package metric defines and registers the Prometheus metrics exposed by
-// neo-line. Metrics are registered against the Butterfly-managed Prometheus
+// FishOps. Metrics are registered against the Butterfly-managed Prometheus
 // registry, which the framework serves at /metrics on its dedicated port.
 package metric
 
@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	"butterfly.orx.me/core/observe/otel"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

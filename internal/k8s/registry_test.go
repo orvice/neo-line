@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Test doubles and helpers for the multi-cluster isolation tests.

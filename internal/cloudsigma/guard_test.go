@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/cloudsigma/cloudsigmatest"
+	"github.com/orvice/FishOps/internal/cloudsigma/cloudsigmatest"
 )
 
 // countingTransport records how many requests reached it, so a guard test can

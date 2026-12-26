@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // The manual recovery test.

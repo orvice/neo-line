@@ -8,12 +8,12 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/orvice/neo-line/internal/grafanawebhook"
-	"github.com/orvice/neo-line/internal/iprotation"
-	"github.com/orvice/neo-line/internal/iprotation/executor"
-	"github.com/orvice/neo-line/internal/iprotation/policy"
-	"github.com/orvice/neo-line/internal/iprotation/policy/automation"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/grafanawebhook"
+	"github.com/orvice/FishOps/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation/executor"
+	"github.com/orvice/FishOps/internal/iprotation/policy"
+	"github.com/orvice/FishOps/internal/iprotation/policy/automation"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // This file pins the MCP half of the automation boundary:

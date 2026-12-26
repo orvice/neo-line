@@ -4,7 +4,7 @@ package certstate
 import (
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // VersionDistributable reports whether a certificate version can be served.

@@ -617,7 +617,7 @@ Ingress 的变更把整条路由渲染成可比较的字符串，例如 `host=ai
 
 - **测试连接**：探测已保存的集群（用已存凭据），成功则刷新 `last_verified_at`。停用的集群不可测试（按钮禁用并说明原因）。
 - **编辑**：打开表单，见下。
-- **删除**：确认弹窗明确「仅移除 NeoLine 中的集群连接配置，**不会影响或修改远端 Kubernetes 集群**」，并说明引用该 id 的 MCP Token 不会被改写、其 `allowed_clusters` 该项自动失效（fail-closed）。
+- **删除**：确认弹窗明确「仅移除 FishOps 中的集群连接配置，**不会影响或修改远端 Kubernetes 集群**」，并说明引用该 id 的 MCP Token 不会被改写、其 `allowed_clusters` 该项自动失效（fail-closed）。
 
 管理视图**包含**已停用与当前不可用的集群：隐藏一个坏集群等于隐藏唯一需要修的那个。
 
@@ -672,7 +672,7 @@ MCP 的 Kubernetes 工具**只**由领域服务写审计，不再叠加通用 MC
 
 ## 最小权限 Kubernetes RBAC
 
-NeoLine 只用两个 ServiceAccount 级别的凭据即可满足首版全部能力：一个只读、一个可写。两者都**不授予** Secret 读取权限——本功能没有任何路径读取 Secret 内容，Ingress 的 TLS 只保存引用名。
+FishOps 只用两个 ServiceAccount 级别的凭据即可满足首版全部能力：一个只读、一个可写。两者都**不授予** Secret 读取权限——本功能没有任何路径读取 Secret 内容，Ingress 的 TLS 只保存引用名。
 
 ### 只读角色（10 类资源 + Events + Pod 日志）
 
@@ -719,7 +719,7 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: neoline-k8s-viewer
-    namespace: neo-line
+    namespace: FishOps
 ```
 
 ### 写入角色（只读 + 指定工作负载与 Ingress）
@@ -769,7 +769,7 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: neoline-k8s-operator
-    namespace: neo-line
+    namespace: FishOps
 ```
 
 ### 收窄到指定命名空间
@@ -814,7 +814,7 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: neoline-k8s-operator
-    namespace: neo-line
+    namespace: FishOps
 ```
 
 ### 绝不要授予的权限
@@ -830,14 +830,14 @@ subjects:
 
 ```bash
 # 1. 创建 ServiceAccount（token 由集群签发，无需手工保存私钥）。
-kubectl -n neo-line create serviceaccount neoline-k8s-viewer
+kubectl -n FishOps create serviceaccount neoline-k8s-viewer
 
 # 2. 绑定上面的 ClusterRole。
 kubectl apply -f neoline-k8s-viewer-rbac.yaml
 
 # 3. 为它生成一个 kubeconfig 文档并打印到标准输出。
 #    使用 TokenRequest 签发短期 token（1.24+ 默认不再自动创建长期 Secret）。
-TOKEN=$(kubectl -n neo-line create token neoline-k8s-viewer --duration=8760h)
+TOKEN=$(kubectl -n FishOps create token neoline-k8s-viewer --duration=8760h)
 APISERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
 CA=$(kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
 
@@ -903,7 +903,7 @@ kubeconfig 指向不同集群——代码只能保证每个集群只使用自己
 列出工具：
 
 ```bash
-curl -sN https://neo-line.example.com/api/mcp \
+curl -sN https://fishops.example.com/api/mcp \
   -H "Authorization: Bearer $MCP_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
@@ -913,7 +913,7 @@ curl -sN https://neo-line.example.com/api/mcp \
 列出集群（先确认 Token 被授予了哪些集群）：
 
 ```bash
-curl -sN https://neo-line.example.com/api/mcp \
+curl -sN https://fishops.example.com/api/mcp \
   -H "Authorization: Bearer $MCP_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
@@ -926,7 +926,7 @@ curl -sN https://neo-line.example.com/api/mcp \
 列出某集群某命名空间的 Deployment：
 
 ```bash
-curl -sN https://neo-line.example.com/api/mcp \
+curl -sN https://fishops.example.com/api/mcp \
   -H "Authorization: Bearer $MCP_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
@@ -941,7 +941,7 @@ curl -sN https://neo-line.example.com/api/mcp \
 读取 Pod 的上一次运行日志（crash loop 排障）：
 
 ```bash
-curl -sN https://neo-line.example.com/api/mcp \
+curl -sN https://fishops.example.com/api/mcp \
   -H "Authorization: Bearer $MCP_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
@@ -958,7 +958,7 @@ curl -sN https://neo-line.example.com/api/mcp \
 
 ```bash
 # 1. 先读详情拿到 resource_version。
-curl -sN https://neo-line.example.com/api/mcp \
+curl -sN https://fishops.example.com/api/mcp \
   -H "Authorization: Bearer $MCP_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
@@ -971,7 +971,7 @@ curl -sN https://neo-line.example.com/api/mcp \
 # 响应中的 summary.resource_version 即下一步要回传的值。
 
 # 2. 携带该版本提交。版本过期会返回 Aborted（并发冲突），不会静默覆盖。
-curl -sN https://neo-line.example.com/api/mcp \
+curl -sN https://fishops.example.com/api/mcp \
   -H "Authorization: Bearer $MCP_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
@@ -1117,7 +1117,7 @@ curl -sN https://neo-line.example.com/api/mcp \
 | I13 编辑一个 `api_server_token` 集群，把 `api_server` 改成另一个**可连通**的地址并保存 | 保存前执行在线探测；成功后列表 `server_host` 变为新地址，后续资源请求打到新集群且仍用原凭据 |
 | I14 把 `api_server` 改成一个不可连通的地址并保存 | 保存失败（受控错误摘要）；**列表 `server_host` 仍是旧值**，原连接仍可用 |
 | I15 编辑一个 `kubeconfig` 集群，尝试在 API Server 字段填地址 | kubeconfig Tab 无该字段；服务端对「kubeconfig + api_server」返回冲突错误 |
-| I16 删除一个集群，读确认弹窗 | 明确「仅移除 NeoLine 中的集群连接配置，不会影响或修改远端 Kubernetes 集群」，并说明引用该 id 的 MCP Token 不会被改写 |
+| I16 删除一个集群，读确认弹窗 | 明确「仅移除 FishOps 中的集群连接配置，不会影响或修改远端 Kubernetes 集群」，并说明引用该 id 的 MCP Token 不会被改写 |
 | I17 确认删除 | 列表移除该集群；`/kubernetes` 下拉与 `/mcp` 的 `allowed_clusters` 选项同步移除；原 Token 访问该集群被拒（fail-closed） |
 | I18 用 `kubectl` 核对被删除的远端集群 | 远端集群**完全未变** |
 | I19 打开「审计」页，资源类型填 `kubernetes_cluster` | 能看到 `create_cluster` / `update_cluster` / `delete_cluster` / `test_cluster_connection` 的中文标签 |

@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Delivery is the rendered content passed to a channel adapter. WebhookJSON is

@@ -3,27 +3,26 @@ package store
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/orvice/neo-line/internal/iprotation/policy"
+	"github.com/orvice/FishOps/internal/iprotation/policy"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// newPolicyTestStore connects to the MongoDB named by NEOLINE_TEST_MONGO_URI and
+// newPolicyTestStore connects to the MongoDB named by FISHOPS_TEST_MONGO_URI and
 // uses a throwaway database, exactly like the other IP Rotation integration
 // tests. The tests skip when it is unset, so `go test ./...` needs no database.
 func newPolicyTestStore(t *testing.T) *MongoStore {
 	t.Helper()
-	uri := os.Getenv("NEOLINE_TEST_MONGO_URI")
+	uri := testMongoURI()
 	if uri == "" {
-		t.Skip("NEOLINE_TEST_MONGO_URI not set")
+		t.Skip("FISHOPS_TEST_MONGO_URI not set")
 	}
 	ctx := context.Background()
 	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetServerSelectionTimeout(5 * time.Second))

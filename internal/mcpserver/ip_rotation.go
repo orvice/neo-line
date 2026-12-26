@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/orvice/neo-line/internal/iprotation/executor"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/iprotation/executor"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // registerIPRotationTools adds the IP rotation tools. They share the executor

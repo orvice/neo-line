@@ -1,6 +1,6 @@
 # ACME Certificate Issuer 管理
 
-本文档说明 neo-line 首版 **CertificateIssuer**（ACME 签发账户）的配置字段、内置 CA preset、EAB 要求、Terms of Service 同意语义，以及自定义 ACME Directory 的信任限制。
+本文档说明 FishOps 首版 **CertificateIssuer**（ACME 签发账户）的配置字段、内置 CA preset、EAB 要求、Terms of Service 同意语义，以及自定义 ACME Directory 的信任限制。
 
 CertificateIssuer 数据保存在 MongoDB `certificate_issuers` collection。ACME account private key、EAB KID/HMAC 以明文字段存储；注册成功后 CA 返回的 ACME account URI 也会作为内部字段持久化。上述字段**永远不会**通过 Connect 读取接口或审计日志返回。
 

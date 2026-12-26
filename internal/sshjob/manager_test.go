@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	nlssh "github.com/orvice/neo-line/internal/ssh"
-	"github.com/orvice/neo-line/internal/ssh/sshtest"
+	nlssh "github.com/orvice/FishOps/internal/ssh"
+	"github.com/orvice/FishOps/internal/ssh/sshtest"
 )
 
 type env struct {

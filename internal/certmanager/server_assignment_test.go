@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 func TestUpdateManagedCertificateServerAssignmentNoExtraIssue(t *testing.T) {

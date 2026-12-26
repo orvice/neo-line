@@ -5,7 +5,7 @@ package neoline.v1;
 import "google/protobuf/timestamp.proto";
 import "neoline/v1/ip_rotation.proto";
 
-option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+option go_package = "github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1";
 
 // IPRotationPolicyMode decides what a trusted Grafana alert may do to a Server
 // that has an IP Rotation config. The zero value is deliberately DISABLED, and

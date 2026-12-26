@@ -6,10 +6,10 @@ import (
 	"log/slog"
 
 	"connectrpc.com/connect"
-	"github.com/orvice/neo-line/internal/certmanager"
-	"github.com/orvice/neo-line/internal/iphistory"
-	"github.com/orvice/neo-line/internal/k8s"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/certmanager"
+	"github.com/orvice/FishOps/internal/iphistory"
+	"github.com/orvice/FishOps/internal/k8s"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // toConnectError maps store-layer errors onto Connect status codes, mirroring

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // ManagedCertificateInput is the mutable desired-config fields from API callers.

@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/orvice/neo-line/internal/metric"
-	"github.com/orvice/neo-line/internal/store"
-	"github.com/orvice/neo-line/pkg/proto/neoline/v1"
-	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
+	"github.com/orvice/FishOps/internal/metric"
+	"github.com/orvice/FishOps/internal/store"
+	"github.com/orvice/FishOps/pkg/proto/neoline/v1"
+	"github.com/orvice/FishOps/pkg/proto/neoline/v1/neolinev1connect"
 )
 
 const (

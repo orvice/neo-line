@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/metric"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/metric"
+	"github.com/orvice/FishOps/internal/store"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 

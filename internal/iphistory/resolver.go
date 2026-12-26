@@ -1,5 +1,5 @@
 // Package iphistory implements the read-only DDNS observation engine behind
-// neo-line's public IP tracking feature.
+// FishOps's public IP tracking feature.
 //
 // It samples the IPv4/IPv6 address set published by one DDNS hostname per
 // Server and records changes. It is completely independent of

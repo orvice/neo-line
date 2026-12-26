@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // newReplica builds a manager that looks like an independent process: its own

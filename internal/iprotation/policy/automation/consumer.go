@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // CursorStore persists the consumer's scan position. The cursor is a performance

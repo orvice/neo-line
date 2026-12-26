@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/orvice/neo-line/internal/sshjob"
+	"github.com/orvice/FishOps/internal/sshjob"
 )
 
 type sshExecStartInput struct {

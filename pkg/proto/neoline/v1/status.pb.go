@@ -506,7 +506,7 @@ const file_neoline_v1_status_proto_rawDesc = "" +
 	"\x19GetStatusOverviewResponse\x12/\n" +
 	"\x06groups\x18\x01 \x03(\v2\x17.neoline.v1.StatusGroupR\x06groups2s\n" +
 	"\rStatusService\x12b\n" +
-	"\x11GetStatusOverview\x12$.neoline.v1.GetStatusOverviewRequest\x1a%.neoline.v1.GetStatusOverviewResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x11GetStatusOverview\x12$.neoline.v1.GetStatusOverviewRequest\x1a%.neoline.v1.GetStatusOverviewResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_status_proto_rawDescOnce sync.Once

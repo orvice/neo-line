@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
-	neolinev1 "github.com/orvice/neo-line/pkg/proto/neoline/v1"
+	neolinev1 "github.com/orvice/FishOps/pkg/proto/neoline/v1"
 )
 
 // B3 (Phase C review): the general policy upsert must not let a caller forge the

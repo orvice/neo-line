@@ -8,8 +8,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/orvice/neo-line/internal/metric"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/metric"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 const (
@@ -63,7 +63,7 @@ func computeRetryDelay(consecutiveFailures uint32, jitter JitterFunc) time.Durat
 func newReplicaID() string {
 	host, _ := os.Hostname()
 	if host == "" {
-		host = "neo-line"
+		host = "fishops"
 	}
 	var buf [8]byte
 	_, _ = rand.Read(buf[:])

@@ -208,6 +208,9 @@ func (a *Authenticator) AuthenticateBody(req *http.Request, body []byte) error {
 //
 // 它把签名密钥派生为独立的 Bearer 值（加域分隔前缀后取 SHA-256），使同一份
 // 密钥不会以两种用途直接复用，也避免把原始密钥写进任何日志。
+//
+// 前缀字符串保留改名前的拼写：它是派生值的域分隔符，改动会让现有部署的派生
+// Bearer 立即失效（上游仍持旧值，本服务却算出新值，结果全量 401）。
 func (a *Authenticator) hmacSecretAsToken() string {
 	digest := sha256.Sum256(append([]byte("neo-line/grafana-webhook/bearer\x00"), a.hmacSecret...))
 	return hex.EncodeToString(digest[:])

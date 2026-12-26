@@ -1,6 +1,6 @@
-# neo-line 文档
+# FishOps 文档
 
-neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控服务。
+FishOps 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控服务。
 
 项目的主要目标是：为服务器添加和管理监控配置，并对服务器暴露的网络服务进行 TCP、URL 和 TLS Port 探测。
 
@@ -8,6 +8,7 @@ neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控�
 
 ## 文档目录
 
+- [从 neo-line 升级](./rename-to-fishops.md) — 更名边界、升级与回滚清单、仓库外部署需调整项
 - [功能说明](./features.md) — 当前已实现能力、规划功能和功能边界
 - [监控配置](./monitoring-configuration.md) — MongoDB 中 Server、TCP、URL、TLS Port、SNI 和证书状态的配置模型
 - [Grafana 告警 Webhook 接收与只读查询](./grafana-webhook-receiver.md) — 事件契约、可信 Server 映射、只读 Admin RPC / MCP、集合与索引、安全默认值、故障恢复与回滚
@@ -32,7 +33,7 @@ neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控�
 
 当前项目已经初始化了 Butterfly 服务，提供 MongoDB API，并运行后台探测调度器：
 
-- 服务名称：`neo-line`
+- 服务名称：`FishOps`
 - HTTP 框架：Gin，由 Butterfly `app` 管理
 - 测试端点：`GET /ping`
 - Connect gRPC-Web API：统一挂载在 `/api/grpc`
@@ -71,7 +72,7 @@ neo-line 是一个基于 Go 和 Butterfly 应用框架构建的服务器监控�
 
 ## 产品范围
 
-neo-line 的核心监控能力包括：
+FishOps 的核心监控能力包括：
 
 - 添加和管理被监控的服务器
 - 为每台服务器添加多个监控配置，配置统一存储在 MongoDB

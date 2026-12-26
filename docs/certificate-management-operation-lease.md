@@ -1,6 +1,6 @@
 # 证书 Operation 多副本 Lease 与恢复
 
-本文档说明 neo-line 多副本部署下 `CertificateOperation` 的 MongoDB lease 竞争、自动退避重试与进程中断恢复语义（#23）。
+本文档说明 FishOps 多副本部署下 `CertificateOperation` 的 MongoDB lease 竞争、自动退避重试与进程中断恢复语义（#23）。
 
 ## 设计原则
 

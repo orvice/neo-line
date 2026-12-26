@@ -5,7 +5,7 @@ package neoline.v1;
 import "google/protobuf/timestamp.proto";
 import "neoline/v1/visibility.proto";
 
-option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+option go_package = "github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1";
 
 // ServerSSH stores per-server SSH execution settings. Empty host/port/user
 // values inherit from the server host and global runtime SSH defaults.

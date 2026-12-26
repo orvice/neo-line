@@ -4,7 +4,7 @@ This file provides project-specific guidance for AI coding agents working in thi
 
 ## Project Overview
 
-neo-line is a Go server monitoring service built on the Butterfly application framework.
+FishOps is a Go server monitoring service built on the Butterfly application framework.
 
 The product goal is to manage monitoring configuration for servers and check network services exposed by those servers, including:
 
@@ -21,7 +21,7 @@ The project documentation is written in Chinese. Keep user-facing documentation 
 ## Current Stack
 
 - Language: Go
-- Module: `github.com/orvice/neo-line`
+- Module: `github.com/orvice/FishOps`
 - Application framework: `butterfly.orx.me/core/app`
 - HTTP router: `github.com/gin-gonic/gin`
 - Monitoring configuration store: MongoDB
@@ -128,11 +128,39 @@ Alerting is driven entirely by `MonitorGroup.AlertPolicy`. A monitor with no `gr
 ## Protobuf Guidelines
 
 - Put protobuf definitions under `proto/`.
-- Follow the current package style, for example `neoline.v1`.
+- The wire package stays `neoline.v1` on purpose: the RPC path
+  `/neoline.v1.<Service>/<Method>` is a published contract that the web console,
+  the Server-side certificate clients and MCP consumers already call. Renaming
+  the proto package or its directory would break every one of them, so the
+  product rename does not touch it.
 - Keep `go_package` aligned with the module path and generated output path:
-  `github.com/orvice/neo-line/pkg/proto/...`
+  `github.com/orvice/FishOps/pkg/proto/...`
 - After changing proto files, regenerate code using the Buf configuration when generation tooling is available.
 - Do not manually edit generated files under `pkg/proto` once generation is introduced.
+  The descriptors embed a length-prefixed copy of `go_package`, so editing those
+  bytes by hand (a search/replace on the module path, for example) corrupts them;
+  always run `buf generate`.
+
+## Naming: product name vs. retained identifiers
+
+The product and repository are named FishOps. These identifiers stay on their
+old `neo-line` / `neoline` spelling because they are persisted or published
+contracts, and changing them would break live deployments:
+
+- MongoDB database `neo_line` and collection names.
+- Connect RPC paths and the `neoline.v1` proto package.
+- Prometheus metric names (`neoline_*`).
+- Certificate access token prefix `nlct_`.
+- The Grafana webhook derived-Bearer seed (`neo-line/grafana-webhook/bearer`).
+- Redis key prefixes (`neo-line:cache:`, `neo-line:session:`,
+  `neo-line:cert-dist:`, `neo-line:ssh-job:`, `neo-line:grafana-webhook:*`).
+- The default admin email `admin@neo-line.local`.
+- Browser localStorage keys (`neo-line.token`, `neo-line-theme`,
+  `neo-line-sidebar-collapsed`).
+
+Do not "finish" the rename by changing any of the above without a migration
+plan. Credential environment variables are the one exception: they read the
+`FISHOPS_` prefix first and fall back to `NEOLINE_`, so both spellings work.
 
 ## Validation Commands
 

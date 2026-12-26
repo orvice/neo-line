@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/configio"
+	"github.com/orvice/FishOps/internal/configio"
 )
 
 // This file is the DataService regression for the automation surface.

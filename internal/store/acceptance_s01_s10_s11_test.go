@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/grafanawebhook"
-	"github.com/orvice/neo-line/internal/iprotation"
-	"github.com/orvice/neo-line/internal/iprotation/policy"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/grafanawebhook"
+	"github.com/orvice/FishOps/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation/policy"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Scenario 1 of the acceptance matrix: default-off and unauthorized interception.

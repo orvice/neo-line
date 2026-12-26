@@ -1,4 +1,4 @@
-// Package mcpserver exposes neo-line monitoring data and configuration over
+// Package mcpserver exposes FishOps monitoring data and configuration over
 // the Model Context Protocol using the official Go SDK. It serves read and
 // write tools backed by the MongoDB store over the streamable HTTP transport.
 package mcpserver
@@ -9,15 +9,15 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/orvice/neo-line/internal/cloudsigma"
-	"github.com/orvice/neo-line/internal/grafanawebhook"
-	"github.com/orvice/neo-line/internal/iphistory"
-	"github.com/orvice/neo-line/internal/iprotation/executor"
-	"github.com/orvice/neo-line/internal/k8s"
-	nlssh "github.com/orvice/neo-line/internal/ssh"
-	"github.com/orvice/neo-line/internal/sshjob"
-	"github.com/orvice/neo-line/internal/statusview"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/cloudsigma"
+	"github.com/orvice/FishOps/internal/grafanawebhook"
+	"github.com/orvice/FishOps/internal/iphistory"
+	"github.com/orvice/FishOps/internal/iprotation/executor"
+	"github.com/orvice/FishOps/internal/k8s"
+	nlssh "github.com/orvice/FishOps/internal/ssh"
+	"github.com/orvice/FishOps/internal/sshjob"
+	"github.com/orvice/FishOps/internal/statusview"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // NewServer builds an MCP server with read and write monitoring tools. When ssh
@@ -34,7 +34,7 @@ import (
 // WithCloudSigma adds the three read-only CloudSigma tools under the same rule.
 func NewServer(st store.Store, ssh *nlssh.Runner, jobs *sshjob.Manager, ipHistory *iphistory.Manager, ipRotation *executor.Service, opts ...ServerOption) *mcp.Server {
 
-	srv := mcp.NewServer(&mcp.Implementation{Name: "neo-line", Version: "v1.0.0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "FishOps", Version: "v1.0.0"}, nil)
 	t := &tools{store: st, ssh: ssh, jobs: jobs, ipHistory: ipHistory, ipRotation: ipRotation}
 	for _, opt := range opts {
 		if opt != nil {

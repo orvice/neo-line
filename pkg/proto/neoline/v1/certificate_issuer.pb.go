@@ -1113,7 +1113,7 @@ const file_neoline_v1_certificate_issuer_proto_rawDesc = "" +
 	"\x14GetCertificateIssuer\x12'.neoline.v1.GetCertificateIssuerRequest\x1a(.neoline.v1.GetCertificateIssuerResponse\"\x00\x12t\n" +
 	"\x17UpdateCertificateIssuer\x12*.neoline.v1.UpdateCertificateIssuerRequest\x1a+.neoline.v1.UpdateCertificateIssuerResponse\"\x00\x12t\n" +
 	"\x17DeleteCertificateIssuer\x12*.neoline.v1.DeleteCertificateIssuerRequest\x1a+.neoline.v1.DeleteCertificateIssuerResponse\"\x00\x12\x95\x01\n" +
-	"\"RetryCertificateIssuerRegistration\x125.neoline.v1.RetryCertificateIssuerRegistrationRequest\x1a6.neoline.v1.RetryCertificateIssuerRegistrationResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\"RetryCertificateIssuerRegistration\x125.neoline.v1.RetryCertificateIssuerRegistrationRequest\x1a6.neoline.v1.RetryCertificateIssuerRegistrationResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_certificate_issuer_proto_rawDescOnce sync.Once

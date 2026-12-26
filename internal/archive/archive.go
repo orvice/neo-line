@@ -11,7 +11,7 @@ package archive
 import (
 	"context"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Archiver receives persisted check results and durably stores them out of band.

@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/orvice/neo-line/internal/k8s"
+	"github.com/orvice/FishOps/internal/k8s"
 )
 
 // The Kubernetes read tools. Each one calls the same k8s.Service the console RPCs

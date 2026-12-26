@@ -3,7 +3,7 @@ package k8s
 import (
 	"strings"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Permission is the Kubernetes access level a principal holds. It is an ordered

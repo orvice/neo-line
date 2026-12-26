@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // probeURL issues an HTTP/HTTPS request and validates the response status code.

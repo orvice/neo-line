@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/iprotation"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/iprotation"
+	"github.com/orvice/FishOps/internal/store"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -132,9 +132,9 @@ func TestFactoryErrorsDoNotLeakSecrets(t *testing.T) {
 }
 
 func TestEnvCredentialResolver(t *testing.T) {
-	env := map[string]string{"NEOLINE_IP_ROTATION_CREDENTIAL_TW1_TOKEN": "  value-from-env \n", "NEOLINE_IP_ROTATION_CREDENTIAL_EMPTY": " "}
+	env := map[string]string{"FISHOPS_IP_ROTATION_CREDENTIAL_TW1_TOKEN": "  value-from-env \n", "FISHOPS_IP_ROTATION_CREDENTIAL_EMPTY": " "}
 	r := EnvCredentialResolver{Lookup: func(k string) (string, bool) { v, ok := env[k]; return v, ok }}
-	if got := r.EnvKey("tw1-token"); got != "NEOLINE_IP_ROTATION_CREDENTIAL_TW1_TOKEN" {
+	if got := r.EnvKey("tw1-token"); got != "FISHOPS_IP_ROTATION_CREDENTIAL_TW1_TOKEN" {
 		t.Fatalf("key = %q", got)
 	}
 	sec, err := r.Resolve(context.Background(), "tw1-token")
@@ -145,6 +145,30 @@ func TestEnvCredentialResolver(t *testing.T) {
 		if _, err := r.Resolve(context.Background(), ref); !errors.Is(err, ErrCredentialUnavailable) {
 			t.Fatalf("ref %q: err = %v", ref, err)
 		}
+	}
+}
+
+// TestEnvCredentialResolverReadsTheLegacyPrefix proves an existing deployment
+// that has not moved its secrets to the FISHOPS_ prefix keeps working, and that
+// the new spelling wins when both are set.
+func TestEnvCredentialResolverReadsTheLegacyPrefix(t *testing.T) {
+	legacy := map[string]string{"NEOLINE_IP_ROTATION_CREDENTIAL_TW1_TOKEN": "legacy-secret"}
+	r := EnvCredentialResolver{Lookup: func(k string) (string, bool) { v, ok := legacy[k]; return v, ok }}
+	if got := r.LegacyEnvKey("tw1-token"); got != "NEOLINE_IP_ROTATION_CREDENTIAL_TW1_TOKEN" {
+		t.Fatalf("legacy key = %q", got)
+	}
+	sec, err := r.Resolve(context.Background(), "tw1-token")
+	if err != nil || sec.Reveal() != "legacy-secret" {
+		t.Fatalf("legacy resolve: %v", err)
+	}
+
+	both := map[string]string{
+		"FISHOPS_IP_ROTATION_CREDENTIAL_TW1_TOKEN": "new-secret",
+		"NEOLINE_IP_ROTATION_CREDENTIAL_TW1_TOKEN": "legacy-secret",
+	}
+	r = EnvCredentialResolver{Lookup: func(k string) (string, bool) { v, ok := both[k]; return v, ok }}
+	if sec, err := r.Resolve(context.Background(), "tw1-token"); err != nil || sec.Reveal() != "new-secret" {
+		t.Fatalf("the FISHOPS_ spelling must win: %v %q", err, sec.Reveal())
 	}
 }
 

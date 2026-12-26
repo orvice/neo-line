@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 func seedRevokeTestCert(t *testing.T, st *managedCertFakeStore, activeID string) string {

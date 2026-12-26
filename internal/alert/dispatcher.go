@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/orvice/neo-line/internal/notify"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/notify"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Store is the slice of the monitoring store the dispatcher needs: resolving
@@ -233,7 +233,7 @@ func (d *Dispatcher) deliver(channel store.AlertChannel, payload Payload) {
 // channels (telegram, discord, mastodon).
 func formatMessage(p Payload) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "[neo-line] %s: %s → %s", p.MonitorName, p.PreviousStatus, p.CurrentStatus)
+	fmt.Fprintf(&b, "[FishOps] %s: %s → %s", p.MonitorName, p.PreviousStatus, p.CurrentStatus)
 	if p.GroupName != "" {
 		fmt.Fprintf(&b, "\nGroup: %s", p.GroupName)
 	}

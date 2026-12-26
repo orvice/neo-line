@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // This file is the write-side lifecycle of a console-managed cluster connection:

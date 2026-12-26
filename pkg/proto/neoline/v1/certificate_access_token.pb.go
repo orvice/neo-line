@@ -450,7 +450,7 @@ const file_neoline_v1_certificate_access_token_proto_rawDesc = "" +
 	"\x1dCertificateAccessTokenService\x12\x80\x01\n" +
 	"\x1bListCertificateAccessTokens\x12..neoline.v1.ListCertificateAccessTokensRequest\x1a/.neoline.v1.ListCertificateAccessTokensResponse\"\x00\x12\x83\x01\n" +
 	"\x1cCreateCertificateAccessToken\x12/.neoline.v1.CreateCertificateAccessTokenRequest\x1a0.neoline.v1.CreateCertificateAccessTokenResponse\"\x00\x12\x83\x01\n" +
-	"\x1cDeleteCertificateAccessToken\x12/.neoline.v1.DeleteCertificateAccessTokenRequest\x1a0.neoline.v1.DeleteCertificateAccessTokenResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x1cDeleteCertificateAccessToken\x12/.neoline.v1.DeleteCertificateAccessTokenRequest\x1a0.neoline.v1.DeleteCertificateAccessTokenResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_certificate_access_token_proto_rawDescOnce sync.Once

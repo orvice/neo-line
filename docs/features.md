@@ -1,6 +1,6 @@
 # 功能说明
 
-neo-line 是一个面向 server 状态监控的项目。核心关注点是：
+FishOps 是一个面向 server 状态监控的项目。核心关注点是：
 
 - 记录 server 是否可用、是否异常、异常原因是什么。
 - 对 server 暴露的端口进行探测。
@@ -25,7 +25,7 @@ neo-line 是一个面向 server 状态监控的项目。核心关注点是：
 
 当前信息：
 
-- Module：`github.com/orvice/neo-line`
+- Module：`github.com/orvice/FishOps`
 - 应用框架：`butterfly.orx.me/core/app`
 - HTTP Router：`github.com/gin-gonic/gin`
 - 入口文件：`cmd/server/main.go`
@@ -63,7 +63,7 @@ GET /ping
 - HTTP 服务生命周期管理
 - 初始化和退出清理 hooks
 
-这些能力由框架提供。neo-line 自身的 server 状态监控和端口探测逻辑后续将在此基础上实现。
+这些能力由框架提供。FishOps 自身的 server 状态监控和端口探测逻辑后续将在此基础上实现。
 
 ## 配置来源
 
@@ -71,7 +71,7 @@ GET /ping
 
 **状态：** 已实现（初始 API 读写能力）
 
-neo-line 的监控业务配置统一从 MongoDB 读取。Server、monitor、探测参数、阈值、启用状态和告警策略都以 MongoDB 中的数据为准。
+FishOps 的监控业务配置统一从 MongoDB 读取。Server、monitor、探测参数、阈值、启用状态和告警策略都以 MongoDB 中的数据为准。
 
 当前实现：
 
@@ -98,7 +98,7 @@ neo-line 的监控业务配置统一从 MongoDB 读取。Server、monitor、探�
 
 **状态：** 已实现
 
-neo-line 会为 Connect API 和 MCP tool 调用记录操作日志：
+FishOps 会为 Connect API 和 MCP tool 调用记录操作日志：
 
 - 运行日志：通过 `slog` 输出，包含来源、动作、资源类型、资源 ID、状态、耗时等字段。
 - 持久化日志：写入 MongoDB `audit_logs` collection。审计写入失败只记录错误日志，不阻塞原 API 或 MCP 操作。
@@ -142,7 +142,7 @@ neo-line 会为 Connect API 和 MCP tool 调用记录操作日志：
 
 **状态：** 已实现（调度器周期探测并聚合健康状态）
 
-Server 是 neo-line 的主要被监控对象。系统需要持续回答以下问题：
+Server 是 FishOps 的主要被监控对象。系统需要持续回答以下问题：
 
 - 这台 server 当前是否可用？
 - 哪些端口或 endpoint 正常？
@@ -279,7 +279,7 @@ Down > Critical > Warning > Unknown > Healthy
 
 **状态：** 已实现（基础 CRUD 与结果查询 API）
 
-Monitor 用于描述 neo-line 需要探测的目标，以及如何判断探测结果。Monitor 配置存储在 MongoDB 中，运行时从 MongoDB 读取。
+Monitor 用于描述 FishOps 需要探测的目标，以及如何判断探测结果。Monitor 配置存储在 MongoDB 中，运行时从 MongoDB 读取。
 
 通用字段：
 
@@ -486,7 +486,7 @@ TLS Port 探测需要记录证书状态。HTTPS URL 探测也可以记录证书�
 
 **状态：** 已实现
 
-neo-line 在 Butterfly 框架自动暴露的 Prometheus registry 上注册自身业务指标。框架默认在专用端口 `2223` 上暴露 `/metrics`，可通过 `curl http://localhost:2223/metrics` 抓取。
+FishOps 在 Butterfly 框架自动暴露的 Prometheus registry 上注册自身业务指标。框架默认在专用端口 `2223` 上暴露 `/metrics`，可通过 `curl http://localhost:2223/metrics` 抓取。
 
 调度器在每次 reconcile 和每次探测完成时更新以下指标：
 
@@ -568,7 +568,7 @@ label_replace(
 )
 ```
 
-如果同一个 neo-line 被多个实例（多副本）抓取，请在 `on(...)` 里加上 `instance`（`on (instance, server_id, monitor_id)`），避免不同副本的元数据互相匹配。
+如果同一个 FishOps 被多个实例（多副本）抓取，请在 `on(...)` 里加上 `instance`（`on (instance, server_id, monitor_id)`），避免不同副本的元数据互相匹配。
 
 #### Grafana 接入示例
 
@@ -665,7 +665,7 @@ neoline_monitor_status
 
 #### Grafana 配置
 
-可直接导入的配置在 [`docs/grafana/neoline-filter-example.json`](grafana/neoline-filter-example.json)（Grafana → Dashboards → Import）。它包含：
+可直接导入的配置在 [`docs/grafana/fishops-filter-example.json`](grafana/fishops-filter-example.json)（Grafana → Dashboards → Import）。它包含：
 
 - 变量 `datasource`、`server_tag`、`group`（Query 类型，`Query result`，多选 + `Include All option`，刷新方式为 Dashboard 加载与时间范围变化时）。`All` 不设自定义值，让 Grafana 展开为全部选项（含 `__untagged__` / `__ungrouped__`）。
 - 「Monitor 健康状态」「证书剩余天数」两个表格，查询为上面的 PromQL。
@@ -720,7 +720,7 @@ neoline_monitor_status
 
 **状态：** 已实现（仅接收、存储与查询）
 
-neo-line 可以接收 Grafana Unified Alerting 的告警生命周期事件，按生命周期幂等去重后落库，并通过 Admin Connect RPC 与 MCP 只读工具查询。**该能力只接收、存储与查询事件：绝不触发换 IP、不接入生产 Grafana、不调用任何 Provider、不执行任何服务器操作。**
+FishOps 可以接收 Grafana Unified Alerting 的告警生命周期事件，按生命周期幂等去重后落库，并通过 Admin Connect RPC 与 MCP 只读工具查询。**该能力只接收、存储与查询事件：绝不触发换 IP、不接入生产 Grafana、不调用任何 Provider、不执行任何服务器操作。**
 
 完整契约与运维说明见 [`docs/grafana-webhook-receiver.md`](./grafana-webhook-receiver.md)。
 
@@ -786,7 +786,7 @@ MCP 只读工具（`/api/mcp`，复用 MCP Token 鉴权）：`list_alert_events`
 
 字段：
 
-- `site_name`：网站名称，显示在顶部导航品牌位以及浏览器标签页标题（`document.title`）。默认 `neo-line`。
+- `site_name`：网站名称，显示在顶部导航品牌位以及浏览器标签页标题（`document.title`）。默认 `FishOps`。
 - `status_page_title`：状态页（首页）顶部的大标题。默认 `服务状态`。
 
 运行行为：
@@ -932,7 +932,7 @@ MonitorGroupService.ListMonitorsByGroup
 
 **状态：** 已实现（Connect API，仅 Admin）
 
-提供 API 用于把监控配置导出为单个 JSON 文件，或把该文件导入到另一个 neo-line 实例（备份、环境迁移、批量编辑）。配置仍以 MongoDB 为唯一权威来源，导入导出只是读写 MongoDB 的一种方式。
+提供 API 用于把监控配置导出为单个 JSON 文件，或把该文件导入到另一个 FishOps 实例（备份、环境迁移、批量编辑）。配置仍以 MongoDB 为唯一权威来源，导入导出只是读写 MongoDB 的一种方式。
 
 ```text
 DataService.ExportConfig
@@ -974,7 +974,7 @@ DataService.ImportConfig
 
 **状态：** 已实现
 
-neo-line 基于官方 `github.com/modelcontextprotocol/go-sdk` 暴露一个 MCP（Model Context Protocol）server，方便 AI 客户端以工具调用方式读写监控配置和监控数据。
+FishOps 基于官方 `github.com/modelcontextprotocol/go-sdk` 暴露一个 MCP（Model Context Protocol）server，方便 AI 客户端以工具调用方式读写监控配置和监控数据。
 
 运行行为：
 
@@ -1051,7 +1051,7 @@ Admin API：
 
 **状态：** 已实现（通过 Connect API 与 MCP 工具，无限制命令执行）
 
-neo-line 支持通过本地 SSH 私钥连接被监控的 server，并通过 Connect API 与 MCP 工具提供远程命令执行能力。私钥本身**不入库**：全局只在运行时配置中指定一个本地私钥路径，MongoDB 中的 server 文档只保存连接目标（host / port / user）等可继承、可覆盖的字段。
+FishOps 支持通过本地 SSH 私钥连接被监控的 server，并通过 Connect API 与 MCP 工具提供远程命令执行能力。私钥本身**不入库**：全局只在运行时配置中指定一个本地私钥路径，MongoDB 中的 server 文档只保存连接目标（host / port / user）等可继承、可覆盖的字段。
 
 运行行为：
 
@@ -1068,7 +1068,7 @@ neo-line 支持通过本地 SSH 私钥连接被监控的 server，并通过 Conn
 Connect API：
 
 - `SshService.Exec`：在指定 server 上执行 shell 命令，入参 `server_id`、`command`、可选 `timeout_seconds`，返回 `host`、`stdout`、`stderr`、`exit_code`。
-- `SshService.TestConnection`：对指定 server 建立 SSH 连接并执行 `echo neo-line-ssh-ok`，返回 `ok` 和输出。
+- `SshService.TestConnection`：对指定 server 建立 SSH 连接并执行 `echo fishops-ssh-ok`，返回 `ok` 和输出。
 - Web 控制台：服务器详情页提供「SSH 运维」tab，可对当前 server 测试连接并执行命令，展示 `stdout`、`stderr` 与 `exit_code`。
 
 MCP 工具：
@@ -1089,9 +1089,9 @@ MCP 工具：
 
 工作方式（服务端后台执行 + Redis 共享状态）：
 
-- 收到 `ssh_exec_start` 的 neo-line 实例在后台 goroutine 中建立并持有真实 SSH 会话，把 `stdout` / `stderr` 实时分块写入 Redis；目标机无需安装 `tmux` / `screen`，也不落地临时文件。
+- 收到 `ssh_exec_start` 的 FishOps 实例在后台 goroutine 中建立并持有真实 SSH 会话，把 `stdout` / `stderr` 实时分块写入 Redis；目标机无需安装 `tmux` / `screen`，也不落地临时文件。
 - 任务元数据、输出与取消信号都存放在 Redis（复用启动时已强依赖的 Redis 客户端，即 `redis.session_client_key` 对应的 `store.redis.<key>`），MongoDB 只保存 `Server` 配置与 `audit_logs`。因此多副本部署时，`ssh_job_get` / `ssh_job_cancel` 落到任意副本都能读取输出或取消任务。
-- 因为会话由启动它的实例持有，neo-line 重启不会让远端命令继续运行：优雅关闭时本实例未完成的任务会被中止并标记为 `lost`。
+- 因为会话由启动它的实例持有，FishOps 重启不会让远端命令继续运行：优雅关闭时本实例未完成的任务会被中止并标记为 `lost`。
 
 MCP 工具（仅当配置了全局 `ssh.key_path` 时才注册；全部经过 MCP token 鉴权，并遵守 `ssh.enabled` 校验）：
 
@@ -1170,7 +1170,7 @@ ssh:
 
 **状态：** 已实现
 
-neo-line 提供基于 email + password 的用户系统，用于保护 Admin 相关接口。
+FishOps 提供基于 email + password 的用户系统，用于保护 Admin 相关接口。
 
 用户信息存储在 MongoDB，登录会话 token 存储在 Redis：
 
@@ -1394,7 +1394,7 @@ Webhook payload 示例：
 
 **状态：** 已实现（基础配置与查询 collection）
 
-MongoDB 是 neo-line 监控业务配置和运行结果的主要存储。
+MongoDB 是 FishOps 监控业务配置和运行结果的主要存储。
 
 需要存储以下数据：
 
@@ -1452,7 +1452,7 @@ store:
     archive:
       endpoint: "s3.amazonaws.com"
       region: "us-east-1"
-      bucket: "neo-line-archive"
+      bucket: "fishops-archive"
       access_key_id: "AKIAIOSFODNN7EXAMPLE"
       secret_access_key: "wJalrXUtnFEMI/K7MDENG"
       use_ssl: true

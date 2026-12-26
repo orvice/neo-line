@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )

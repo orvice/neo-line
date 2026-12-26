@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	nlssh "github.com/orvice/neo-line/internal/ssh"
-	"github.com/orvice/neo-line/internal/store"
+	nlssh "github.com/orvice/FishOps/internal/ssh"
+	"github.com/orvice/FishOps/internal/store"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 

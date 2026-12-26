@@ -1,6 +1,6 @@
 # CloudSigma Clark 只读接入与 PH1 换 IP 预检
 
-本文档说明 neo-line 的 CloudSigma Clark 只读接入能力：受保护的凭据引用、区域与端点
+本文档说明 FishOps 的 CloudSigma Clark 只读接入能力：受保护的凭据引用、区域与端点
 白名单、PH1 换 IP 前置预检、受控本地实例绑定配置、仅管理员可用的只读 Admin API 与
 三个只读 MCP 工具。
 
@@ -196,7 +196,7 @@ NEOLINE_CLOUDSIGMA_CLARK_PROD_PASSWORD=<API 密码>
 
 ```yaml
 cloudsigma:
-  bindings_path: "/etc/neo-line/cloudsigma-bindings.yaml"
+  bindings_path: "/etc/fishops/cloudsigma-bindings.yaml"
   timeout_seconds: 15          # 单次上游请求超时，默认 15
 ```
 
@@ -204,7 +204,7 @@ cloudsigma:
 
 ```yaml
 bindings:
-  - server_id: "srv-example-01"                       # NeoLine 侧 server id
+  - server_id: "srv-example-01"                       # FishOps 侧 server id
     region: "crk"                                     # 仅支持 Clark
     instance_uuid: "4e31777b-92b5-4633-9f31-c28443a63cfd"
     credential_ref: "clark-prod"                      # 对应 NEOLINE_CLOUDSIGMA_CLARK_PROD_*
@@ -296,7 +296,7 @@ URL 全部来自已校验的绑定，请求参数无法指定或覆盖。未绑�
 
 ```bash
 curl -sS -H "Authorization: Bearer $ADMIN_TOKEN" \
-  "https://neo-line.example.com/api/admin/cloudsigma/servers/srv-example-01/precheck"
+  "https://fishops.example.com/api/admin/cloudsigma/servers/srv-example-01/precheck"
 ```
 
 虚构响应（节选）：
@@ -434,7 +434,7 @@ go test -race ./internal/mcpserver/...       # MCP 工具与匿名绕过
 
 ```yaml
 # cloudsigma:
-#   bindings_path: "/etc/neo-line/cloudsigma-bindings.yaml"
+#   bindings_path: "/etc/fishops/cloudsigma-bindings.yaml"
 ```
 
 效果：

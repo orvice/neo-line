@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/orvice/neo-line/internal/iphistory"
-	"github.com/orvice/neo-line/internal/iprotation/executor"
+	"github.com/orvice/FishOps/internal/iphistory"
+	"github.com/orvice/FishOps/internal/iprotation/executor"
 )
 
 // TestBothIPToolFamiliesRegisterTogether guards the merge of the DDNS IP

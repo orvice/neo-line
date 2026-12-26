@@ -7,3 +7,10 @@ lint:
 breaking:
   use:
     - FILE
+  # go_package is a Go codegen option, not wire format: it never appears on the
+  # wire, and every published RPC path, message field and service name is
+  # unchanged by the neo-line -> FishOps module rename. This one rule is
+  # therefore waived; every other FILE-level rule still guards the protocol.
+  ignore_only:
+    FILE_SAME_GO_PACKAGE:
+      - proto/neoline/v1

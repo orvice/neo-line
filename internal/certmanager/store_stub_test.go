@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 type noopIssueStore struct{}

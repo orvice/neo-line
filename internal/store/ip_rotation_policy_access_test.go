@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/iprotation/policy"
+	"github.com/orvice/FishOps/internal/iprotation/policy"
 )
 
 // TestReadOnlyIPRotationPolicyExposesNoWrite proves the MCP-facing projection

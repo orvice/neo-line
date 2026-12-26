@@ -30,6 +30,10 @@ const (
 	// SessionTTL is how long an issued login token stays valid.
 	SessionTTL = 24 * time.Hour
 
+	// sessionKeyPrefix keeps the pre-rename spelling: changing it would log out
+	// every signed-in operator and, during a rolling upgrade, split sessions
+	// across two namespaces so a token issued by one replica would not resolve
+	// on the other.
 	sessionKeyPrefix = "neo-line:session:"
 )
 

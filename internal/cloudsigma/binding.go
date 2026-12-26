@@ -23,7 +23,7 @@ var subscriptionIDPattern = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
 // for an API URL: the endpoint is derived from Region, and the credential from
 // CredentialRef. There is no way to express either inline.
 type InstanceBinding struct {
-	// ServerID is the NeoLine server identifier this binding belongs to.
+	// ServerID is the FishOps server identifier this binding belongs to.
 	ServerID string
 	// CredentialRef names a protected credential. It is resolved at request
 	// time and is the only place a credential is referenced.

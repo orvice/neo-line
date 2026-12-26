@@ -6,7 +6,7 @@ import "google/protobuf/timestamp.proto";
 import "neoline/v1/monitor.proto";
 import "neoline/v1/visibility.proto";
 
-option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+option go_package = "github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1";
 
 // PublicCertificate carries only certificate validity timing, never the
 // subject, issuer, DNS names, or serial that would reveal hostnames.

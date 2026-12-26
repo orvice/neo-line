@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orvice/neo-line/internal/cloudsigma/cloudsigmatest"
+	"github.com/orvice/FishOps/internal/cloudsigma/cloudsigmatest"
 )
 
 // newResolver builds an env resolver with the given references and a lookup that

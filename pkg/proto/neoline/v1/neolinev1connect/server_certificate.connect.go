@@ -8,7 +8,7 @@ import (
 	connect "connectrpc.com/connect"
 	context "context"
 	errors "errors"
-	v1 "github.com/orvice/neo-line/pkg/proto/neoline/v1"
+	v1 "github.com/orvice/FishOps/pkg/proto/neoline/v1"
 	http "net/http"
 	strings "strings"
 )

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/iprotation/policy"
+	"github.com/orvice/FishOps/internal/iprotation/policy"
 )
 
 // The consumer cursor is a compare-and-set hint: one replica advances it, the other

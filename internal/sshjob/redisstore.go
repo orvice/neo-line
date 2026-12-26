@@ -9,6 +9,9 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// keyPrefix keeps the pre-rename spelling: changing it would strand in-flight
+// SSH jobs recorded by the old replicas, and during a rolling upgrade the old and
+// new replicas would not see each other's jobs.
 const keyPrefix = "neo-line:ssh-job:"
 
 // RedisStoreOptions tune retention. Zero values select the defaults.
@@ -24,7 +27,7 @@ type RedisStoreOptions struct {
 }
 
 // RedisStore implements [Store] on Redis using the key layout documented in
-// the neo-line feature docs.
+// the FishOps feature docs.
 type RedisStore struct {
 	rdb  redis.UniversalClient
 	opts RedisStoreOptions

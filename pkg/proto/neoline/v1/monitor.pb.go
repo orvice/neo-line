@@ -1589,7 +1589,7 @@ const file_neoline_v1_monitor_proto_rawDesc = "" +
 	"\rUpdateMonitor\x12 .neoline.v1.UpdateMonitorRequest\x1a!.neoline.v1.UpdateMonitorResponse\"\x00\x12V\n" +
 	"\rDeleteMonitor\x12 .neoline.v1.DeleteMonitorRequest\x1a!.neoline.v1.DeleteMonitorResponse\"\x00\x12_\n" +
 	"\x10ListCheckResults\x12#.neoline.v1.ListCheckResultsRequest\x1a$.neoline.v1.ListCheckResultsResponse\"\x00\x12_\n" +
-	"\x10GetMonitorUptime\x12#.neoline.v1.GetMonitorUptimeRequest\x1a$.neoline.v1.GetMonitorUptimeResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x10GetMonitorUptime\x12#.neoline.v1.GetMonitorUptimeRequest\x1a$.neoline.v1.GetMonitorUptimeResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_monitor_proto_rawDescOnce sync.Once

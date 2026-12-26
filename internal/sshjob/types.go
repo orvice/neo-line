@@ -1,5 +1,5 @@
 // Package sshjob runs long SSH commands in the background and tracks them in a
-// shared store so that any neo-line replica can report progress or cancel a job
+// shared store so that any FishOps replica can report progress or cancel a job
 // that another replica owns.
 //
 // The instance that starts a job holds the real SSH session in a goroutine and

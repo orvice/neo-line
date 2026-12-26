@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 func seedServerCert(st *managedCertFakeStore, cert store.ManagedCertificate) {

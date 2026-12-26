@@ -12,7 +12,7 @@
 
 要点：
 
-- Monitor 上的 `CertificateInfo` 只反映 **线上已部署** 证书的观测结果，与 neo-line 是否托管该证书无关。
+- Monitor 上的 `CertificateInfo` 只反映 **线上已部署** 证书的观测结果，与 FishOps 是否托管该证书无关。
 - ManagedCertificate 的 desired config 变更 **不会** 立即向 CA 下单；需显式 Issue（或创建时自动首次 Issue）才会产生 `CertificateOperation`。
 - Server 分发接口（#19 起）只暴露 **active** CertificateVersion，不返回尚未发布的 desired config。
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { Link, Outlet, useLocation } from "react-router-dom"
-import { Activity } from "lucide-react"
 
+import { BrandMark } from "@/components/brand-mark"
 import { ConsoleSidebar } from "@/components/console-sidebar"
 import { ConsoleTopBar } from "@/components/console-top-bar"
 import { MobileNavDrawer } from "@/components/mobile-nav-drawer"
@@ -30,7 +30,7 @@ function StatusHeader() {
           to="/"
           className="flex min-w-0 items-center gap-2 font-semibold whitespace-nowrap"
         >
-          <Activity className="size-5 shrink-0 text-brand" aria-hidden="true" />
+          <BrandMark decorative />
           <span className="truncate">{settings.site_name}</span>
         </Link>
         <div className="flex shrink-0 items-center gap-2">

@@ -1377,7 +1377,7 @@ const file_neoline_v1_server_ip_history_proto_rawDesc = "" +
 	"\x0fRefreshServerIP\x12\".neoline.v1.RefreshServerIPRequest\x1a#.neoline.v1.RefreshServerIPResponse\"\x00\x12z\n" +
 	"\x19ListServerIPRefreshGrants\x12,.neoline.v1.ListServerIPRefreshGrantsRequest\x1a-.neoline.v1.ListServerIPRefreshGrantsResponse\"\x00\x12k\n" +
 	"\x14GrantServerIPRefresh\x12'.neoline.v1.GrantServerIPRefreshRequest\x1a(.neoline.v1.GrantServerIPRefreshResponse\"\x00\x12n\n" +
-	"\x15RevokeServerIPRefresh\x12(.neoline.v1.RevokeServerIPRefreshRequest\x1a).neoline.v1.RevokeServerIPRefreshResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x15RevokeServerIPRefresh\x12(.neoline.v1.RevokeServerIPRefreshRequest\x1a).neoline.v1.RevokeServerIPRefreshResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_server_ip_history_proto_rawDescOnce sync.Once

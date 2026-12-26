@@ -376,7 +376,7 @@ export function KubernetesClustersPage() {
         <div className="text-muted-foreground flex flex-col gap-1.5 text-xs">
           <p className="flex items-center gap-1.5">
             <CircleSlash className="size-3.5" />
-            停用集群只影响 NeoLine 的连接，不会修改远端集群；删除同理。
+            停用集群只影响 FishOps 的连接，不会修改远端集群；删除同理。
           </p>
         </div>
       ) : null}
@@ -396,7 +396,7 @@ export function KubernetesClustersPage() {
         description={
           <div className="flex flex-col gap-2">
             <p>
-              仅移除 NeoLine 中的集群连接配置，<strong>不会影响或修改远端 Kubernetes
+              仅移除 FishOps 中的集群连接配置，<strong>不会影响或修改远端 Kubernetes
               集群</strong>。远端集群的工作负载、命名空间与凭据保持不变。
             </p>
             <p>

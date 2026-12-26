@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
-	"github.com/orvice/neo-line/internal/k8s"
-	"github.com/orvice/neo-line/internal/store"
-	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
+	"github.com/orvice/FishOps/internal/k8s"
+	"github.com/orvice/FishOps/internal/store"
+	pb "github.com/orvice/FishOps/pkg/proto/neoline/v1"
 )
 
 // KubernetesClusterService is the admin surface that manages cluster

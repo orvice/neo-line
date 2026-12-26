@@ -13,8 +13,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/orvice/neo-line/internal/k8s"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/k8s"
+	"github.com/orvice/FishOps/internal/store"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
@@ -504,8 +504,8 @@ func TestMapK8sErrorHidesDetails(t *testing.T) {
 		t.Errorf("unmapped = %q, want the fixed fallback sentence", got)
 	}
 	// Even an error that embeds a path is reduced to that sentence.
-	leaky := fmt.Errorf("open /etc/neo-line/kubeconfig/air: %w", k8s.ErrKubeconfigUnsafe)
-	if got := mapK8sError(leaky).Error(); strings.Contains(got, "/etc/neo-line") {
+	leaky := fmt.Errorf("open /etc/fishops/kubeconfig/air: %w", k8s.ErrKubeconfigUnsafe)
+	if got := mapK8sError(leaky).Error(); strings.Contains(got, "/etc/fishops") {
 		t.Errorf("the default branch leaked a path: %q", got)
 	}
 	// A wrapped sentinel is recognised.

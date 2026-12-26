@@ -8,14 +8,25 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/orvice/neo-line/internal/bootstrap"
-	"github.com/orvice/neo-line/internal/grafanawebhook"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/bootstrap"
+	"github.com/orvice/FishOps/internal/grafanawebhook"
+	"github.com/orvice/FishOps/internal/store"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// newAcceptanceStore connects to NEOLINE_TEST_MONGO_URI and returns a store over a
+// testMongoURI returns the MongoDB URI the integration tests should use.
+// FISHOPS_TEST_MONGO_URI is the current name; the pre-rename
+// NEOLINE_TEST_MONGO_URI is still honoured so an existing CI or developer shell
+// keeps running the real-MongoDB matrix instead of silently skipping it.
+func testMongoURI() string {
+	if uri := os.Getenv("FISHOPS_TEST_MONGO_URI"); uri != "" {
+		return uri
+	}
+	return os.Getenv("NEOLINE_TEST_MONGO_URI")
+}
+
+// newAcceptanceStore connects to FISHOPS_TEST_MONGO_URI and returns a store over a
 // throwaway database plus the raw database handle, so an end-to-end acceptance test
 // can also read the webhook collections and audit logs.
 //
@@ -25,9 +36,9 @@ import (
 // provide without an import cycle.
 func newAcceptanceStore(t *testing.T) (*store.MongoStore, *mongo.Database) {
 	t.Helper()
-	uri := os.Getenv("NEOLINE_TEST_MONGO_URI")
+	uri := testMongoURI()
 	if uri == "" {
-		t.Skip("NEOLINE_TEST_MONGO_URI not set")
+		t.Skip("FISHOPS_TEST_MONGO_URI not set")
 	}
 	ctx := context.Background()
 	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetServerSelectionTimeout(5 * time.Second))

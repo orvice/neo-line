@@ -6,7 +6,7 @@
 
 ## 背景
 
-neo-line 首版 ACME 证书管理需要在 MongoDB 中持久化 fullchain、证书私钥、ACME account key、EAB 与 Cloudflare API Token，以支撑签发、续期、吊销与 Server 分发。KMS、Vault 或字段级加密尚未纳入产品范围。
+FishOps 首版 ACME 证书管理需要在 MongoDB 中持久化 fullchain、证书私钥、ACME account key、EAB 与 Cloudflare API Token，以支撑签发、续期、吊销与 Server 分发。KMS、Vault 或字段级加密尚未纳入产品范围。
 
 ## 决策
 

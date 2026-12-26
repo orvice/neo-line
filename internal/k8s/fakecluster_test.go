@@ -433,7 +433,7 @@ func errorBodyForStatus(status int) string {
 		reason = "Conflict"
 	}
 	return fmt.Sprintf(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":%q,`+
-		`"message":"operation failed for /etc/neo-line/kubeconfig/MARKER-secret-path","code":%d}`, reason, status)
+		`"message":"operation failed for /etc/fishops/kubeconfig/MARKER-secret-path","code":%d}`, reason, status)
 }
 
 // seenPaths returns every request path this cluster received.

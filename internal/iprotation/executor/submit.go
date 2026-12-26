@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orvice/neo-line/internal/iprotation"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/iprotation"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Preflight is the redacted, confirmable summary of what a rotation will do.

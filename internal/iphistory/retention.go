@@ -3,7 +3,7 @@ package iphistory
 import (
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Retention is the history retention window. MongoDB enforces it with a TTL

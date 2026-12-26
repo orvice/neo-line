@@ -12,10 +12,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	nlssh "github.com/orvice/neo-line/internal/ssh"
-	"github.com/orvice/neo-line/internal/ssh/sshtest"
-	"github.com/orvice/neo-line/internal/sshjob"
-	"github.com/orvice/neo-line/internal/store"
+	nlssh "github.com/orvice/FishOps/internal/ssh"
+	"github.com/orvice/FishOps/internal/ssh/sshtest"
+	"github.com/orvice/FishOps/internal/sshjob"
+	"github.com/orvice/FishOps/internal/store"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
@@ -85,7 +85,7 @@ func newJobsEnv(t *testing.T) *jobsEnv {
 	return &jobsEnv{ssh: srv, st: st, jobStore: sshjob.NewMemoryStore(), runner: runner}
 }
 
-// replica starts one neo-line instance (HTTP /api/mcp) and returns an MCP
+// replica starts one FishOps instance (HTTP /api/mcp) and returns an MCP
 // client connected to it with the bearer token.
 func (e *jobsEnv) replica(t *testing.T, instance string, cfg sshjob.Config) *client {
 	t.Helper()

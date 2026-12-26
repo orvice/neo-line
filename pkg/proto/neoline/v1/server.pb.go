@@ -1222,7 +1222,7 @@ const file_neoline_v1_server_proto_rawDesc = "" +
 	"\fUpdateServer\x12\x1f.neoline.v1.UpdateServerRequest\x1a .neoline.v1.UpdateServerResponse\"\x00\x12S\n" +
 	"\fDeleteServer\x12\x1f.neoline.v1.DeleteServerRequest\x1a .neoline.v1.DeleteServerResponse\"\x00\x12\\\n" +
 	"\x0fGetServerHealth\x12\".neoline.v1.GetServerHealthRequest\x1a#.neoline.v1.GetServerHealthResponse\"\x00\x12_\n" +
-	"\x10ListServerEvents\x12#.neoline.v1.ListServerEventsRequest\x1a$.neoline.v1.ListServerEventsResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x10ListServerEvents\x12#.neoline.v1.ListServerEventsRequest\x1a$.neoline.v1.ListServerEventsResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_server_proto_rawDescOnce sync.Once

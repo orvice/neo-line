@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // OperationListClusters is the audit action for cluster listing. It is shared by

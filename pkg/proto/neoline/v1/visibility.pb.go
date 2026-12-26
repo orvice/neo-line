@@ -88,7 +88,7 @@ const file_neoline_v1_visibility_proto_rawDesc = "" +
 	"Visibility\x12\x1a\n" +
 	"\x16VISIBILITY_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11VISIBILITY_PUBLIC\x10\x01\x12\x1d\n" +
-	"\x19VISIBILITY_LOGIN_REQUIRED\x10\x02B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x19VISIBILITY_LOGIN_REQUIRED\x10\x02B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_visibility_proto_rawDescOnce sync.Once

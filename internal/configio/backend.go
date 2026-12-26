@@ -3,7 +3,7 @@ package configio
 import (
 	"context"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Store is the subset of store.Store that configio needs. store.Store (and so

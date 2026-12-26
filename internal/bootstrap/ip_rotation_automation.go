@@ -1,4 +1,4 @@
-// Package bootstrap wires runtime components for the neo-line server
+// Package bootstrap wires runtime components for the FishOps server
 // entrypoint.
 package bootstrap
 
@@ -9,11 +9,11 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/orvice/neo-line/internal/grafanawebhook"
-	"github.com/orvice/neo-line/internal/iprotation/executor"
-	"github.com/orvice/neo-line/internal/iprotation/policy/automation"
-	"github.com/orvice/neo-line/internal/notify"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/grafanawebhook"
+	"github.com/orvice/FishOps/internal/iprotation/executor"
+	"github.com/orvice/FishOps/internal/iprotation/policy/automation"
+	"github.com/orvice/FishOps/internal/notify"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // IPRotationAutomationConfig holds the runtime parameters of the automation

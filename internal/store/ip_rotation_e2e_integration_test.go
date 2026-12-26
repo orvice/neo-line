@@ -12,16 +12,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/orvice/neo-line/internal/iprotation"
-	"github.com/orvice/neo-line/internal/iprotation/httppost"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/iprotation"
+	"github.com/orvice/FishOps/internal/iprotation/httppost"
+	"github.com/orvice/FishOps/internal/store"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -29,14 +28,14 @@ import (
 
 // End-to-end IP Rotation credential protection against a real (throwaway,
 // local) MongoDB. Every endpoint is an httptest simulator and every value is
-// fictional. The tests skip only when NEOLINE_TEST_MONGO_URI is unset, exactly
+// fictional. The tests skip only when FISHOPS_TEST_MONGO_URI is unset, exactly
 // like the other IP Rotation integration tests.
 
 func newE2EStore(t *testing.T) (*store.MongoStore, *mongo.Database) {
 	t.Helper()
-	uri := os.Getenv("NEOLINE_TEST_MONGO_URI")
+	uri := testMongoURI()
 	if uri == "" {
-		t.Skip("NEOLINE_TEST_MONGO_URI not set")
+		t.Skip("FISHOPS_TEST_MONGO_URI not set")
 	}
 	ctx := context.Background()
 	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetServerSelectionTimeout(5 * time.Second))

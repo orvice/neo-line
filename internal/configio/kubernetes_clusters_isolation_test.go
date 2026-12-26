@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
@@ -172,7 +172,7 @@ func TestImportThenExportRoundTripDropsNoMonitoringConfig(t *testing.T) {
 	document := []byte(`{
 		"version": 1,
 		"exported_at": "2026-01-01T00:00:00Z",
-		"settings": {"site_name": "NeoLine", "status_page_title": "Status"},
+		"settings": {"site_name": "FishOps", "status_page_title": "Status"},
 		"notify_groups": [{"id": "ng-1", "name": "ops", "channels": [{"type": "webhook", "target": "https://example.test/hook"}]}],
 		"servers": [{"id": "srv-1", "name": "web-1", "host": "10.0.0.1", "enabled": true}]
 	}`)
@@ -192,7 +192,7 @@ func TestImportThenExportRoundTripDropsNoMonitoringConfig(t *testing.T) {
 	if err := json.Unmarshal(exported, &decoded); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if decoded.Settings == nil || decoded.Settings.SiteName != "NeoLine" {
+	if decoded.Settings == nil || decoded.Settings.SiteName != "FishOps" {
 		t.Errorf("settings = %+v", decoded.Settings)
 	}
 	if len(decoded.NotifyGroups) != 1 {

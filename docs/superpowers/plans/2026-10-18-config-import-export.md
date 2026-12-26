@@ -66,7 +66,7 @@ syntax = "proto3";
 
 package neoline.v1;
 
-option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+option go_package = "github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1";
 
 // ImportMode controls how ImportConfig treats resources that already exist.
 enum ImportMode {
@@ -177,7 +177,7 @@ git commit -m "feat: add DataService proto for config import/export"
 - [ ] **Step 1: 写 `internal/configio/file.go`**
 
 ```go
-// Package configio exports and imports neo-line monitoring configuration as a
+// Package configio exports and imports FishOps monitoring configuration as a
 // single versioned JSON document. It depends only on the narrow Store
 // interface so it can be tested without MongoDB.
 package configio
@@ -190,7 +190,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 const (
@@ -435,7 +435,7 @@ package configio
 import (
 	"context"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Store is the subset of store.Store that configio needs. store.Store (and so
@@ -494,7 +494,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
@@ -769,7 +769,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 func TestExportOmitsComputedFieldsAndKeepsSecrets(t *testing.T) {
@@ -864,7 +864,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Export serialises all monitoring configuration into a version-1 JSON
@@ -964,7 +964,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 func sampleFile() File {
@@ -1290,7 +1290,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Mode controls how Import treats resources that already exist.
@@ -1754,7 +1754,7 @@ package connectapi
 import (
 	"testing"
 
-	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
+	"github.com/orvice/FishOps/pkg/proto/neoline/v1/neolinev1connect"
 )
 
 func TestDataServiceRequiresAdmin(t *testing.T) {
@@ -1862,8 +1862,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/orvice/neo-line/internal/configio"
-	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
+	"github.com/orvice/FishOps/internal/configio"
+	pb "github.com/orvice/FishOps/pkg/proto/neoline/v1"
 )
 
 // ExportConfig returns all monitoring configuration as a JSON document. The
@@ -1950,10 +1950,10 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/gin-gonic/gin"
-	"github.com/orvice/neo-line/internal/configio"
-	"github.com/orvice/neo-line/internal/store"
-	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
-	"github.com/orvice/neo-line/pkg/proto/neoline/v1/neolinev1connect"
+	"github.com/orvice/FishOps/internal/configio"
+	"github.com/orvice/FishOps/internal/store"
+	pb "github.com/orvice/FishOps/pkg/proto/neoline/v1"
+	"github.com/orvice/FishOps/pkg/proto/neoline/v1/neolinev1connect"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
@@ -2113,7 +2113,7 @@ git commit -m "feat: add admin-only DataService for config import/export"
 
 **状态：** 已实现（Connect API，仅 Admin）
 
-提供 API 用于把监控配置导出为单个 JSON 文件，或把该文件导入到另一个 neo-line 实例（备份、环境迁移、批量编辑）。配置仍以 MongoDB 为唯一权威来源，导入导出只是读写 MongoDB 的一种方式。
+提供 API 用于把监控配置导出为单个 JSON 文件，或把该文件导入到另一个 FishOps 实例（备份、环境迁移、批量编辑）。配置仍以 MongoDB 为唯一权威来源，导入导出只是读写 MongoDB 的一种方式。
 
 ```text
 DataService.ExportConfig
@@ -2160,13 +2160,13 @@ DataService.ImportConfig
 ````markdown
 ## 配置导入导出文件格式
 
-`DataService.ExportConfig` 生成、`DataService.ImportConfig` 读取的是单个 JSON 文件，顶层 `version` 固定为 `1`。下面是字段结构示例（不是本地配置文件，neo-line 不会从磁盘读取它）：
+`DataService.ExportConfig` 生成、`DataService.ImportConfig` 读取的是单个 JSON 文件，顶层 `version` 固定为 `1`。下面是字段结构示例（不是本地配置文件，FishOps 不会从磁盘读取它）：
 
 ```json
 {
   "version": 1,
   "exported_at": "2026-10-18T00:00:00Z",
-  "settings": { "site_name": "neo-line", "status_page_title": "服务状态" },
+  "settings": { "site_name": "FishOps", "status_page_title": "服务状态" },
   "notify_groups": [
     {
       "id": "ntf_ops",

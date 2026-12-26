@@ -676,7 +676,7 @@ const file_neoline_v1_notify_group_proto_rawDesc = "" +
 	"\x11CreateNotifyGroup\x12$.neoline.v1.CreateNotifyGroupRequest\x1a%.neoline.v1.CreateNotifyGroupResponse\"\x00\x12Y\n" +
 	"\x0eGetNotifyGroup\x12!.neoline.v1.GetNotifyGroupRequest\x1a\".neoline.v1.GetNotifyGroupResponse\"\x00\x12b\n" +
 	"\x11UpdateNotifyGroup\x12$.neoline.v1.UpdateNotifyGroupRequest\x1a%.neoline.v1.UpdateNotifyGroupResponse\"\x00\x12b\n" +
-	"\x11DeleteNotifyGroup\x12$.neoline.v1.DeleteNotifyGroupRequest\x1a%.neoline.v1.DeleteNotifyGroupResponse\"\x00B;Z9github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1b\x06proto3"
+	"\x11DeleteNotifyGroup\x12$.neoline.v1.DeleteNotifyGroupRequest\x1a%.neoline.v1.DeleteNotifyGroupResponse\"\x00B:Z8github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1b\x06proto3"
 
 var (
 	file_neoline_v1_notify_group_proto_rawDescOnce sync.Once

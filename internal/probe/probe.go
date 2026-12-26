@@ -18,7 +18,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Error stages recorded on a CheckResult when a probe fails.

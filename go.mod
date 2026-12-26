@@ -1,4 +1,4 @@
-module github.com/orvice/neo-line
+module github.com/orvice/FishOps
 
 go 1.27.4
 

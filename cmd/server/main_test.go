@@ -129,7 +129,7 @@ func TestRuntimeConfigCarriesNoCredentialField(t *testing.T) {
 	// The struct is small enough to assert structurally: a credential or URL field
 	// would show up as a third exported field, and this test would need updating,
 	// which is the point.
-	cfg.BindingsPath = "/etc/neo-line/bindings.yaml"
+	cfg.BindingsPath = "/etc/fishops/bindings.yaml"
 	cfg.TimeoutSeconds = 15
 	if cfg.BindingsPath == "" || cfg.TimeoutSeconds != 15 {
 		t.Fatal("the two supported fields must round-trip")

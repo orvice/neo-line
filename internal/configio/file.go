@@ -1,4 +1,4 @@
-// Package configio exports and imports neo-line monitoring configuration as a
+// Package configio exports and imports FishOps monitoring configuration as a
 // single versioned JSON document. It depends only on the narrow Store
 // interface so it can be tested without MongoDB.
 package configio
@@ -11,7 +11,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 const (

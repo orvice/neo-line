@@ -214,7 +214,7 @@ type AddressReport struct {
 // from an API: every field is either an identifier, an enum, a count, or a fixed
 // package string.
 type Report struct {
-	// ServerID is the NeoLine server the binding belongs to.
+	// ServerID is the FishOps server the binding belongs to.
 	ServerID string `json:"server_id"`
 	// Region is the CloudSigma region identifier.
 	Region string `json:"region"`

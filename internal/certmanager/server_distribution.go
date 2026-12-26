@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/orvice/neo-line/internal/certstate"
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/certstate"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // ErrCertificateNotAuthorized is returned when a certificate is missing or not

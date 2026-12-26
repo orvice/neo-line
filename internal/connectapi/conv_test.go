@@ -3,7 +3,7 @@ package connectapi
 import (
 	"testing"
 
-	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
+	pb "github.com/orvice/FishOps/pkg/proto/neoline/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 

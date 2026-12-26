@@ -13,6 +13,9 @@ import (
 
 // Redis 键前缀。它们与 internal/store 的 neo-line:cache: / neo-line:cert-dist:
 // 完全隔离，避免不同业务域互相覆盖计数。
+//
+// 前缀保留改名前的拼写：改动会丢弃现有防重放窗口与限流计数，滚动升级期间新旧
+// 副本也会各用一套命名空间，等于把配额翻倍。
 const (
 	// ReplayKeyPrefix 是传输级防重放命名空间。
 	ReplayKeyPrefix = "neo-line:grafana-webhook:replay:"

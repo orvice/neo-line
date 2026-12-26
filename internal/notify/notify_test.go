@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 func sampleDelivery() Delivery {
@@ -28,7 +28,7 @@ func sampleDelivery() Delivery {
 	body, _ := json.Marshal(payload)
 	return Delivery{
 		WebhookJSON: body,
-		HumanText:   "[neo-line] api-health: Healthy → Down\nGroup: prod\nServer: srv1\nTime: 2026-05-30T10:00:00Z",
+		HumanText:   "[FishOps] api-health: Healthy → Down\nGroup: prod\nServer: srv1\nTime: 2026-05-30T10:00:00Z",
 	}
 }
 

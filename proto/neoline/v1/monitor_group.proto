@@ -5,7 +5,7 @@ package neoline.v1;
 import "google/protobuf/timestamp.proto";
 import "neoline/v1/monitor.proto";
 
-option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+option go_package = "github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1";
 
 // AlertPolicy is the group-level configuration that drives alert dispatch when
 // any monitor in the group transitions between health states.

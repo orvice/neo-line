@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // configRoundTripStore is the minimal in-memory configio.Store used by the
@@ -20,7 +20,7 @@ func newConfigRoundTripStore() *configRoundTripStore {
 }
 
 func (s *configRoundTripStore) GetSettings(context.Context) (store.Settings, error) {
-	return store.Settings{SiteName: "neo-line", StatusPageTitle: "Status"}, nil
+	return store.Settings{SiteName: "FishOps", StatusPageTitle: "Status"}, nil
 }
 
 func (s *configRoundTripStore) UpdateSettings(_ context.Context, settings store.Settings) (store.Settings, error) {

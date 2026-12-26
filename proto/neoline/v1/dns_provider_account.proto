@@ -4,7 +4,7 @@ package neoline.v1;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/orvice/neo-line/pkg/proto/neoline/v1;neolinev1";
+option go_package = "github.com/orvice/FishOps/pkg/proto/neoline/v1;neolinev1";
 
 // DNSProviderAccount holds reusable DNS-01 provider credentials. Secrets are
 // never returned on read; use token_configured instead.

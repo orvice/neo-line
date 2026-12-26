@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
-	"github.com/orvice/neo-line/internal/certmanager"
-	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
+	"github.com/orvice/FishOps/internal/certmanager"
+	pb "github.com/orvice/FishOps/pkg/proto/neoline/v1"
 )
 
 func (s *Service) ListManagedCertificates(ctx context.Context, req *connect.Request[pb.ListManagedCertificatesRequest]) (*connect.Response[pb.ListManagedCertificatesResponse], error) {

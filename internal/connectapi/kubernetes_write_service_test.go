@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
-	"github.com/orvice/neo-line/internal/k8s"
-	pb "github.com/orvice/neo-line/pkg/proto/neoline/v1"
+	"github.com/orvice/FishOps/internal/k8s"
+	pb "github.com/orvice/FishOps/pkg/proto/neoline/v1"
 )
 
 // The console write contract tests. They run through the Connect handlers so the

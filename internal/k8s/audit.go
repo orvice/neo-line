@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/orvice/neo-line/internal/store"
+	"github.com/orvice/FishOps/internal/store"
 )
 
 // Audit resource types. They are constants so the console interceptor, the MCP
